@@ -490,7 +490,9 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
 
         // 应力可缺:没开 STRESS_TENSOR 的单点照样是好数据,只是没有 virial
         let stress = match (a..hi).find(|&i| {
+            // `Numerical` is STRESS_TENSOR NUMERICAL; it used to be dropped (review 2026-11-13 C1-6)
             starts_with_tokens(lines[i], &["STRESS|", "Analytical", "stress", "tensor"])
+                || starts_with_tokens(lines[i], &["STRESS|", "Numerical", "stress", "tensor"])
                 || starts_with_tokens(lines[i], &["STRESS", "TENSOR"])
         }) {
             // A header with fewer than three rows is a truncated block: the frame is
@@ -685,6 +687,14 @@ mod tests {
     }
 
     /// A run without STRESS_TENSOR is good training data, minus the virial.
+    #[test]
+    fn a_numerical_stress_block_is_read_as_the_analytical_one() {
+        let num = MINI.replace("STRESS| Analytical stress tensor", "STRESS| Numerical stress tensor");
+        assert_ne!(num, MINI);
+        let s = |t: &str| parse_cp2k_sp(t).unwrap().0.frames[0].stress;
+        assert_eq!(s(&num).expect("Numerical stress must be read"), s(MINI).unwrap());
+    }
+
     #[test]
     fn a_missing_stress_block_is_not_a_missing_frame() {
         let cut = MINI.split(" STRESS| Analytical").next().unwrap();

@@ -88,9 +88,11 @@ mod tag {
     /// The second form is CP2K <= 7.1, which printed the block with no `STRESS|`
     /// prefix at all. Without it those releases parse into frames that simply
     /// have no stress — no error, no virial, nothing to notice until the model
-    /// trains badly.
+    /// trains badly. `Numerical` is `STRESS_TENSOR NUMERICAL`, the same block; it used to
+    /// be dropped in silence (review 2026-11-13 C1-6).
     pub const STRESS: &[&[&str]] = &[
         &["STRESS|", "Analytical", "stress", "tensor"],
+        &["STRESS|", "Numerical", "stress", "tensor"],
         &["STRESS", "TENSOR"],
     ];
     /// Any `STRESS|` line — the numeric rows of the block are a subset.
@@ -880,6 +882,14 @@ mod tests {
         let text = format!(" CP2K| version string:                 CP2K version 2024.1\n{MINI}");
         let (t, _) = parse_cp2k_md(&text).unwrap();
         assert_eq!(t.metadata.program.as_deref(), Some("CP2K 2024.1 out"));
+    }
+
+    #[test]
+    fn a_numerical_stress_block_is_read_as_the_analytical_one() {
+        let num = MINI.replace("STRESS| Analytical stress tensor", "STRESS| Numerical stress tensor");
+        assert_ne!(num, MINI);
+        let s = |t: &str| parse_cp2k_md(t).unwrap().0.frames[0].stress;
+        assert_eq!(s(&num).expect("Numerical stress must be read"), s(MINI).unwrap());
     }
 
     #[test]

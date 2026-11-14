@@ -88,6 +88,8 @@ command line alike; regenerate it rather than migrating it.
 - `ferro net`: a pair that is not two names joined by one `-` (`--P-O-Al=2.4`) or that puts one
   element in both roles (`--O-O`, `--P-O` with `--O-P`) is an error; `--P-O-Al=2.4` used to run
   with every P as Q0. An input lacking an element a numeric pair names gets a warning.
+- CP2K: a `Numerical stress tensor` block (`STRESS_TENSOR NUMERICAL`) is read like the
+  analytical one; those frames used to come out with no virial, with exit code 0.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. Such a dump needs no `--units`;
   a `--units` that contradicts it, or a style other than `real` / `metal`, is an error. It used to
   be skipped.

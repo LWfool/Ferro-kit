@@ -506,7 +506,7 @@ files.
 |---|---|---|
 | energy | `ENERGY\| Total FORCE_EVAL ( QS ) energy [hartree]` | eV |
 | force | xyz block, **no unit printed** → atomic units | eV/Å |
-| stress | `STRESS\| Analytical stress tensor [bar]` | eV/Å³ (→ virial in eV) |
+| stress | `STRESS\| Analytical stress tensor [bar]` (or `Numerical`) | eV/Å³ (→ virial in eV) |
 | cell | the 12-field line after the force block | Å |
 
 **Units are read from the text, not inferred from the version.** CP2K's
