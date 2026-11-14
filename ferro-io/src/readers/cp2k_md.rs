@@ -351,30 +351,33 @@ fn parse_step(
         return Ok(());
     };
 
-    // 力块之后第一行非空行是 cell 行: step time + 9 分量 + 体积
+    // The first non-empty line after the force block is the cell line: step, time, nine
+    // components, volume
     let cell_line = lines.iter().take(hi).skip(heads[1].0 + 2 + natoms).find(|l| !l.trim().is_empty());
-    // 读不到 cell 行单独计数（审查 A-17）：多半是没把 &CELL 打到 __STD_OUT__，
-    // 混进 incomplete 时报告说不出缺的是什么
+    // A missing cell line is counted on its own (review A-17): it is mostly &CELL not printed
+    // to __STD_OUT__, which a report lumping it into incomplete could not say
     let Some(cell_fields) = cell_line.map(|l| l.split_whitespace().collect::<Vec<_>>()) else {
         stats.n_no_cell += 1;
         return Ok(());
     };
-    // 末位是体积，它之前的九个是晶胞；从尾部取，前缀多一列少一列都无所谓
+    // The last field is the volume and the nine before it the cell; taken from the end, a
+    // column more or less in front does not matter
     if cell_fields.len() < 10 {
         stats.n_no_cell += 1;
         return Ok(());
     }
     let ten = &cell_fields[cell_fields.len() - 10..];
-    let Ok(mut m) = ten.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>() else {
+    let Ok(m) = ten.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>() else {
         stats.n_no_cell += 1;
         return Ok(());
     };
-    // The volume must be |det| of the nine: with &STRESS but not &CELL printed to stdout, the
-    // line after the force block is the 11-field stress line, and its last ten fields parse as
-    // well (it used to be read as a cell of a = 3010 Å, review 2026-11-13 C1-2)
-    let volume = m.pop().unwrap_or_default();
-    let det = Matrix3::from_row_slice(&m).determinant().abs();
-    if (det - volume).abs() > 1e-6 * volume.abs().max(det) {
+    // The volume must be positive and |det| of the nine: with &STRESS but not &CELL printed to
+    // stdout, the line after the force block is the 11-field stress line, and its last ten
+    // fields parse as well (it used to be read as a cell of a = 3010 Å, review 2026-11-13 C1-2).
+    // Written as `!(.. <= ..)` so that a NaN anywhere fails it too
+    let (h, volume) = (Matrix3::from_row_slice(&m[..9]), m[9]);
+    let det = h.determinant().abs();
+    if !(volume > 0.0 && (det - volume).abs() <= 1e-6 * volume) {
         stats.n_no_cell += 1;
         return Ok(());
     }
@@ -452,7 +455,7 @@ fn parse_step(
 
     let force_factor = HARTREE_TO_EV / BOHR_TO_ANG;
     // pbc is the header's, filled in once the whole file is read
-    let mut frame = Frame::with_cell(Cell::from_matrix(Matrix3::from_row_slice(&m)), [true; 3]);
+    let mut frame = Frame::with_cell(Cell::from_matrix(h), [true; 3]);
     frame.set_atoms(c_syms.iter().zip(&coords).map(|(s, p)| Atom::new(s.as_str(), *p)));
     frame.energy = energy;
     frame.temperature = temperature;
@@ -802,6 +805,14 @@ mod tests {
         assert_eq!(MINI.matches(cell).count(), 1);
         let err = format!("{:#}", parse_cp2k_md(&MINI.replace(cell, stress)).unwrap_err());
         assert!(err.contains("1 no cell line") && err.contains("&CELL"), "{err}");
+
+        // A NaN or an all-zero line fails the check as well
+        let nan = cell.replace("125.0000000000", "NaN");
+        let zero = cell.replace("5.0000000000", "0.0000000000").replace("125.0000000000", "0.0000000000");
+        for bad in [nan, zero] {
+            let err = format!("{:#}", parse_cp2k_md(&MINI.replace(cell, &bad)).unwrap_err());
+            assert!(err.contains("1 no cell line"), "{bad}: {err}");
+        }
     }
 
     // VELOCITIES 也打到 __STD_OUT__ 时多出一个同构 xyz 块；它若排在力块之前，

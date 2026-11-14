@@ -297,13 +297,13 @@ fn read_forces(lines: &[&str], head: usize, hi: usize) -> Result<Option<Vec<Vect
     let mut out: Vec<Vector3<f64>> = Vec::new();
     for l in lines.iter().take(hi).skip(head + 1) {
         let f: Vec<&str> = l.split_whitespace().collect();
-        // 2025+: `FORCES|  <i>  <x> <y> <z> <|f|>`,块尾是 `FORCES| Sum`
+        // 2025+: `FORCES|  <i>  <x> <y> <z> <|f|>`, the block ends at `FORCES| Sum`
         let v = if f.first() == Some(&"FORCES|") {
             if f.len() != 6 || f[1].parse::<usize>().is_err() {
                 if out.is_empty() { continue } else { break }
             }
             Some((f[2], f[3], f[4]))
-        // <=2024: `<i> <kind> <symbol> <x> <y> <z>`,块尾是 `SUM OF ATOMIC FORCES`
+        // <=2024: `<i> <kind> <symbol> <x> <y> <z>`, the block ends at `SUM OF ATOMIC FORCES`
         } else if f.len() == 6
             && f[0].parse::<usize>().is_ok()
             && f[1].parse::<usize>().is_ok()
@@ -458,7 +458,8 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
             continue;
         };
 
-        // 力块紧跟在能量之后;缺力的帧进不了数据集,force.npy 是必需项
+        // The force block follows the energy; a frame without forces cannot enter a dataset,
+        // force.npy is required
         let Some(fhead) = (a..hi).find(|&i| {
             starts_with_tokens(lines[i], &["FORCES|", "Atomic", "forces"])
                 || starts_with_tokens(lines[i], &["ATOMIC", "FORCES", "in"])
