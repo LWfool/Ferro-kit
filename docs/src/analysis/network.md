@@ -223,10 +223,12 @@ At least one pair parameter of the form `--<Former>-<Ligand>=<cutoff>` (element 
 
 `auto` and numbers can be mixed (`--P-O=auto --Zn-O=2.6`); see [Automatic cutoffs](#automatic-cutoffs-auto).
 A cutoff of 0 means the pair never bonds; a negative or non-finite one is an error.
-Both names must be element symbols (`--P-O-Al=2.4` and `--Xx-O=2` are errors), and an
-element is either a former / modifier or a ligand, not both (`--O-O`, or `--P-O` with
-`--O-P`, is an error). An input lacking an element a pair names is analysed as usual,
-with a warning that those pairs count nothing in it.
+A pair is two names joined by one `-` (`--P-O-Al=2.4` is an error), and an element is
+either a former / modifier or a ligand, not both (`--O-O`, or `--P-O` with `--O-P`, is an
+error). The names are the ones in the input, not checked against the periodic table (an
+extxyz species such as `Ow` works): an input lacking a name a numeric pair gives is
+analysed as usual, with a warning that those pairs count nothing in it, which is also
+how a misspelt name shows up.
 
 ### Optional
 

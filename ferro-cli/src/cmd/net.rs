@@ -99,20 +99,22 @@ pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {
     }
 
     print_label_scheme(&params);
+    // Elements of the numeric pairs; an auto pair already says on stdout when it is absent
+    let named: std::collections::BTreeSet<&String> = params.cutoffs.keys()
+        .chain(params.modifier_cutoffs.keys())
+        .filter(|k| !auto.contains(k))
+        .flat_map(|(a, b)| [a, b])
+        .collect();
     // net 没有类型选择,故无 label 段
     let (results, failures, out) = batch::drive(&cmd.common, None, |inp, traj, out| {
         // Analysed as usual (an Al-free sample in a composition scan is common), but said:
-        // a cutoff naming an absent element counts nothing in this input
+        // a cutoff naming an absent element (or a misspelt one) counts nothing in this input
         let present = traj.frames[0].unique_elements(); // read_as refuses a file with no frame
-        let named: std::collections::BTreeSet<&String> = params.cutoffs.keys()
-            .chain(params.modifier_cutoffs.keys())
-            .flat_map(|(a, b)| [a, b])
-            .collect();
-        for e in named.into_iter().filter(|e| !present.contains(e)) {
+        for e in named.iter().filter(|e| !present.contains(e)) {
             crate::report::warn(inp.path.display(), format!(
                 "{e} is named in a cutoff but absent from this input; its pairs count nothing"));
         }
-        let (params, shells) = resolve_auto(&params, &auto, traj, &inp.path)?;
+        let (params, shells) = resolve_auto(&params, &auto, traj, &present, &inp.path)?;
         let result = match cmd.export_traj {
             // One classification feeds both the statistics and the labelled trajectory
             Some(fmt) => {
@@ -375,12 +377,13 @@ fn build_params(
         }
         params = params.with_qn_elements(elems);
     }
-    // The ranges are TypeParams::validate's alone (review C-2); checked here on the given
-    // values, the auto placeholders aside, so a bad cutoff fails before any input is read
+    // The ranges and roles are TypeParams::validate's alone (review C-2); checked here, with
+    // the auto placeholders set to a valid 0 so their pairs still count for the roles, a bad
+    // cutoff fails before any input is read
     let mut given = params.clone();
     for k in &auto {
-        given.cutoffs.remove(k);
-        given.modifier_cutoffs.remove(k);
+        given.cutoffs.entry(k.clone()).and_modify(|c| *c = 0.0);
+        given.modifier_cutoffs.entry(k.clone()).and_modify(|c| *c = 0.0);
     }
     given.validate()?;
     Ok((params, auto))
@@ -394,6 +397,7 @@ fn resolve_auto(
     template: &TypeParams,
     auto: &[(String, String)],
     traj: &Trajectory,
+    present: &[String],
     source: &Path,
 ) -> Result<(TypeParams, Vec<Option<ShellCutoff>>)> {
     if auto.is_empty() {
@@ -402,7 +406,6 @@ fn resolve_auto(
     let pairs: Vec<(&str, &str)> = auto.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
     let found = first_shell_cutoffs(traj, &pairs)?;
 
-    let present = traj.frames[0].unique_elements(); // read_as refuses a file with no frame
     let mut params = template.clone();
     let mut shells = Vec::with_capacity(auto.len());
     for ((a, b), shell) in auto.iter().zip(found) {
@@ -451,12 +454,12 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
         let (former, ligand) = pair.split_once('-')
             .ok_or_else(|| anyhow!("invalid pair argument (missing '-'): {arg}"))?;
         // `--P-O-Al=2.4` used to be the pair P / "O-Al", which no atom matches, so every P
-        // came out Q0 with exit code 0 (review 2026-11-13 C5-2)
-        for e in [former, ligand] {
-            if ferro_core::data::elements::by_symbol(e).is_none() {
-                bail!("--{pair}: {e} is not an element symbol; \
-                       a pair is --Former-Ligand=cutoff, e.g. --P-O=2.3");
-            }
+        // came out Q0 with exit code 0 (review 2026-11-13 C5-2). The names are not checked
+        // against the element table: extxyz keeps a species such as `Ow` as its element, and a
+        // misspelt name is warned about by each input it is absent from
+        if former.is_empty() || ligand.is_empty() || ligand.contains('-') {
+            bail!("invalid pair argument {arg}: a pair is two names joined by one '-', \
+                   --Former-Ligand=cutoff, e.g. --P-O=2.3");
         }
         let cutoff = if cutoff_str == "auto" {
             None
@@ -471,11 +474,6 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
         if map.insert((former.to_string(), ligand.to_string()), cutoff).is_some() {
             bail!("--{former}-{ligand} is given twice");
         }
-    }
-    // An element is a former (or modifier) or a ligand, never both: `--O-O` or `--P-O` with
-    // `--O-P` used to run, counting its atoms in both roles
-    if let Some(e) = map.keys().map(|(f, _)| f).find(|f| map.keys().any(|(_, l)| l == *f)) {
-        bail!("{e} is named both as a former and as a ligand; an element takes one role");
     }
     Ok(map)
 }
@@ -566,17 +564,26 @@ mod tests {
 
     /// Review 2026-11-13 C5-2: these used to run, `--P-O-Al=2.4` with every P as Q0
     #[test]
-    fn pair_names_must_be_two_elements_in_distinct_roles() {
-        for (bad, want) in [
-            (&["--P-O-Al=2.4"][..], "O-Al is not an element symbol"),
-            (&["--Xx-O=2.4"], "Xx is not an element symbol"),
-            (&["--O-O=2.4"], "O is named both as a former and as a ligand"),
-            (&["--P-O=2.3", "--O-P=2.3"], "named both as a former and as a ligand"),
-        ] {
-            let err = parse_pairs(&args(bad)).unwrap_err().to_string();
-            assert!(err.contains(want), "{bad:?}: {err}");
+    fn pair_names_must_be_two_names_in_distinct_roles() {
+        for bad in ["--P-O-Al=2.4", "--P-=2.4", "--P--O=2.4"] {
+            let err = parse_pairs(&args(&[bad])).unwrap_err().to_string();
+            assert!(err.contains("two names joined by one '-'"), "{bad}: {err}");
         }
-        assert_eq!(parse_pairs(&args(&["--P-O=2.3", "--Na-O=3.0"])).unwrap().len(), 2);
+        // Not checked against the element table: extxyz keeps a species such as Ow
+        assert_eq!(parse_pairs(&args(&["--Si-Ow=2.0"])).unwrap().len(), 1);
+
+        let roles = |v: &[&str], modifier: Option<&str>| build_params(&args(v), modifier, None)
+            .map(|_| ()).unwrap_err().to_string();
+        for (bad, modifier) in [
+            (&["--O-O=2.4"][..], None),
+            (&["--P-O=2.3", "--O-P=auto"], None),
+            (&["--P-O=2.3", "--Na-O=3", "--O-Na=3"], Some("Na")),
+        ] {
+            let err = roles(bad, modifier);
+            assert!(err.contains("both on the left of a pair (former or modifier) and on the right"),
+                    "{bad:?}: {err}");
+        }
+        assert!(build_params(&args(&["--P-O=2.3", "--Na-O=3.0"]), Some("Na"), None).is_ok());
     }
 
     #[test]
@@ -642,7 +649,7 @@ mod tests {
     #[test]
     fn test_resolve_auto_fills_the_cutoff_from_the_gap_behind_the_first_shell() {
         let (p, auto) = build_params(&args(&["--P-O=auto"]), None, None).unwrap();
-        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), Path::new("box")).unwrap();
+        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
         let rc = p.cutoffs[&("P".to_string(), "O".to_string())];
         assert!(rc > 1.6 && rc < 4.6, "截断应落在 1.5 Å 壳层之后的空隙里，得到 {rc}");
         let s = shells[0].expect("P-O 有第一壳层");
@@ -654,7 +661,7 @@ mod tests {
     fn test_resolve_auto_skips_a_pair_absent_from_the_input() {
         // 不含 Al 的样品照常分析：与给了定值截断时的行为一致，而不是整个文件失败
         let (p, auto) = build_params(&args(&["--P-O=auto", "--Al-O=auto"]), None, None).unwrap();
-        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), Path::new("box")).unwrap();
+        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
         assert!(shells[0].is_none(), "Al-O 不存在，应记为 None");
         assert_eq!(p.cutoffs[&("Al".to_string(), "O".to_string())], 0.0);
         assert!(p.cutoffs.values().all(|c| c.is_finite()), "NaN 不能留到 calc_network");

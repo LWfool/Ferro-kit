@@ -85,9 +85,19 @@ impl TypeParams {
     /// Every cutoff finite and >= 0; 0 means the pair never bonds. `network` and the
     /// dataset Al6 criterion run it once before classifying, `ferro net` before reading any input (review C-2: a NaN cutoff used to
     /// bond nothing, a negative one bonded at its absolute value).
+    ///
+    /// An element is on the left of its pairs (former or modifier) or on the right (ligand),
+    /// never both: `O-O`, or `P-O` with `O-P`, used to run with its atoms counted in both roles
+    /// (review 2026-11-13 C5-2).
     pub fn validate(&self) -> Result<()> {
         for ((a, b), &c) in self.cutoffs.iter().chain(&self.modifier_cutoffs) {
             crate::check::non_negative(&format!("{a}-{b} cutoff"), c)?;
+        }
+        let pairs = || self.cutoffs.keys().chain(self.modifier_cutoffs.keys());
+        if let Some((e, _)) = pairs().find(|(l, _)| pairs().any(|(_, r)| r == l)) {
+            return Err(ferro_core::ChemError(format!(
+                "{e} is named both on the left of a pair (former or modifier) and on the right \
+                 (ligand); an element takes one role")));
         }
         Ok(())
     }
@@ -595,6 +605,23 @@ mod tests {
         let mut p = params_po_alo();
         p.cutoffs.insert(("P".into(), "O".into()), 0.0);
         assert!(p.validate().is_ok());
+    }
+
+    /// Review 2026-11-13 C5-2: an element on both sides of the pairs used to be classified
+    /// in both roles; a modifier's pairs count as the left side too
+    #[test]
+    fn an_element_in_two_roles_is_refused() {
+        let pair = |a: &str, b: &str| ((a.to_string(), b.to_string()), 2.0);
+        for (formers, modifiers) in [
+            (vec![pair("O", "O")], vec![]),
+            (vec![pair("P", "O"), pair("O", "P")], vec![]),
+            (vec![pair("P", "O")], vec![pair("Na", "O"), pair("O", "Na")]),
+        ] {
+            let p = TypeParams::new(formers.into_iter().collect(), modifiers.into_iter().collect());
+            let err = p.validate().err().map(|e| e.to_string()).unwrap_or_default();
+            assert!(err.contains("an element takes one role"), "{err:?}");
+        }
+        assert!(params_po_alo().validate().is_ok());
     }
 
     #[test]

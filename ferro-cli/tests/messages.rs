@@ -58,6 +58,15 @@ fn analysis_notes_and_warnings() {
         && l.contains("share 2+ ligands")), "{err}");
     assert!(!text(&out.stdout).contains("note:"), "notes left stdout");
 
+    // A numeric pair naming an element the input lacks (review 2026-11-13 C5-2); an auto
+    // pair says so on stdout instead, so Zn gets no warning
+    let out = ferro(&["net", "-i", NPT, "--Zn-O=auto", "--Al-O=2.3", "--Ga-O=2.0", "-o", o]);
+    assert!(out.status.success());
+    let err = text(&out.stderr);
+    assert_eq!(err.lines().filter(|l| l.contains("absent from this input")).collect::<Vec<_>>(),
+               [format!("{NPT}: FerroWarning: Ga is named in a cutoff but absent from this input; \
+                         its pairs count nothing")], "{err}");
+
     let out = ferro(&["traj", "vanhove", "-i", NPT, "--dt", "1", "--r-max", "0.3", "-o", o, "--mkdir"]);
     assert!(out.status.success());
     let err = text(&out.stderr);
