@@ -85,6 +85,10 @@ command line alike; regenerate it rather than migrating it.
 - `ferro dataset filter`: systems that would write the same product (`a`, `a.db` and `a.train`
   in one directory all become `a.train`) are an error before anything is read. Under
   `--overwrite` they used to replace each other, leaving only the last, with exit code 0.
+- `ferro net`: a pair whose names are not two element symbols (`--P-O-Al=2.4`, `--Xx-O=2`) or
+  that puts one element in both roles (`--O-O`, `--P-O` with `--O-P`) is an error;
+  `--P-O-Al=2.4` used to run with every P as Q0. An input lacking an element a pair names gets
+  a warning.
 
 ### Code review fixes (2026-11-10)
 

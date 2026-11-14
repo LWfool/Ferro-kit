@@ -101,6 +101,17 @@ pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {
     print_label_scheme(&params);
     // net 没有类型选择,故无 label 段
     let (results, failures, out) = batch::drive(&cmd.common, None, |inp, traj, out| {
+        // Analysed as usual (an Al-free sample in a composition scan is common), but said:
+        // a cutoff naming an absent element counts nothing in this input
+        let present = traj.frames[0].unique_elements(); // read_as refuses a file with no frame
+        let named: std::collections::BTreeSet<&String> = params.cutoffs.keys()
+            .chain(params.modifier_cutoffs.keys())
+            .flat_map(|(a, b)| [a, b])
+            .collect();
+        for e in named.into_iter().filter(|e| !present.contains(e)) {
+            crate::report::warn(inp.path.display(), format!(
+                "{e} is named in a cutoff but absent from this input; its pairs count nothing"));
+        }
         let (params, shells) = resolve_auto(&params, &auto, traj, &inp.path)?;
         let result = match cmd.export_traj {
             // One classification feeds both the statistics and the labelled trajectory
@@ -439,6 +450,14 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
         let (pair, cutoff_str) = inner.split_once('=').expect("a pair argument holds '='");
         let (former, ligand) = pair.split_once('-')
             .ok_or_else(|| anyhow!("invalid pair argument (missing '-'): {arg}"))?;
+        // `--P-O-Al=2.4` used to be the pair P / "O-Al", which no atom matches, so every P
+        // came out Q0 with exit code 0 (review 2026-11-13 C5-2)
+        for e in [former, ligand] {
+            if ferro_core::data::elements::by_symbol(e).is_none() {
+                bail!("--{pair}: {e} is not an element symbol; \
+                       a pair is --Former-Ligand=cutoff, e.g. --P-O=2.3");
+            }
+        }
         let cutoff = if cutoff_str == "auto" {
             None
         } else {
@@ -452,6 +471,11 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
         if map.insert((former.to_string(), ligand.to_string()), cutoff).is_some() {
             bail!("--{former}-{ligand} is given twice");
         }
+    }
+    // An element is a former (or modifier) or a ligand, never both: `--O-O` or `--P-O` with
+    // `--O-P` used to run, counting its atoms in both roles
+    if let Some(e) = map.keys().map(|(f, _)| f).find(|f| map.keys().any(|(_, l)| l == *f)) {
+        bail!("{e} is named both as a former and as a ligand; an element takes one role");
     }
     Ok(map)
 }
@@ -538,6 +562,21 @@ mod tests {
         let err = build_params(&args(&["--P-O=2.4", "--Zn-O=2.6"]), Some("Zn"), Some("Zn"))
             .unwrap_err();
         assert!(err.to_string().contains("--modifier already claims it"), "{err}");
+    }
+
+    /// Review 2026-11-13 C5-2: these used to run, `--P-O-Al=2.4` with every P as Q0
+    #[test]
+    fn pair_names_must_be_two_elements_in_distinct_roles() {
+        for (bad, want) in [
+            (&["--P-O-Al=2.4"][..], "O-Al is not an element symbol"),
+            (&["--Xx-O=2.4"], "Xx is not an element symbol"),
+            (&["--O-O=2.4"], "O is named both as a former and as a ligand"),
+            (&["--P-O=2.3", "--O-P=2.3"], "named both as a former and as a ligand"),
+        ] {
+            let err = parse_pairs(&args(bad)).unwrap_err().to_string();
+            assert!(err.contains(want), "{bad:?}: {err}");
+        }
+        assert_eq!(parse_pairs(&args(&["--P-O=2.3", "--Na-O=3.0"])).unwrap().len(), 2);
     }
 
     #[test]
