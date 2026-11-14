@@ -92,6 +92,9 @@ command line alike; regenerate it rather than migrating it.
   analytical one; those frames used to come out with no virial, with exit code 0.
 - CP2K MD: two logs of fresh runs concatenated into one file are read; the second run's initial
   configuration used to be taken for VELOCITIES printed to stdout, failing the file.
+- CP2K input: `&CELL SYMMETRY` is checked. CP2K rebuilds the cell in that shape (`HEXAGONAL`
+  sets $\gamma = 60°$), so a cell already in the shape is read as written and any other is an
+  error; `ABC 3 3 5` with `SYMMETRY HEXAGONAL` used to be read as an orthogonal cell.
 - CP2K input: a `&SUBSYS/&PRINT/&CELL` print key written before the real `&CELL` is no longer
   taken for the cell; such inputs used to be refused with an error about the cell.
 - CP2K input: `&KIND` takes `ELEMENT_SYMBOL` (the alias of `ELEMENT`), and the element is
