@@ -305,8 +305,11 @@ fn parse_step(
         return Ok(());
     }
 
-    // 帧的后半在锚点之后，上界是下一个锚点（窗口的末尾）
-    let hi = lines.len();
+    // The second half of the step follows the anchor, bounded by the next anchor (the end of
+    // the window) or by a fresh run's `MD_INI|`: two logs of fresh runs concatenated put the
+    // second run's initial configuration after the first run's last step, and its xyz block
+    // used to be taken for VELOCITIES on stdout (review 2026-11-13 C1-8)
+    let hi = (a..lines.len()).find(|&i| line_matches(lines[i], tag::RESTART)).unwrap_or(lines.len());
     // 温度在锚点之后、坐标块之前。MD_INI| 的那一行在第一个锚点之前，
     // 按锚点定位天然排除，不必像参考脚本那样另做一次掩码
     // Two numbers: instantaneous and running average. The first is taken; the second
@@ -863,6 +866,24 @@ mod tests {
         let text = MINI.replace(coords, &format!("{coords}{coords}"));
         let err = format!("{:#}", parse_cp2k_md(&text).unwrap_err());
         assert!(err.contains("VELOCITIES"), "应点名 VELOCITIES：{err}");
+    }
+
+    /// Review 2026-11-13 C1-8: the second run's initial configuration follows the first run's
+    /// last step, and was taken for a third block (VELOCITIES on stdout)
+    #[test]
+    fn a_fresh_run_appended_is_no_third_block() {
+        let init = concat!(
+            " MD_INI| MD initialization\n",
+            "      2\n",
+            " i =        0, time =        0.000, E =       -10.5000000000\n",
+            " Si         0.0000000000        0.0000000000        0.0000000000\n",
+            "  O         1.0000000000        0.0000000000        0.0000000000\n",
+        );
+        // Both steps converged, so the first run's last step is the one read up to the init block
+        let run = MINI.replace(" SCF run NOT converged\n", " SCF run converged in     5 steps\n");
+        assert_ne!(run, MINI);
+        let (traj, _) = parse_cp2k_md(&format!("{run}{init}{run}")).unwrap();
+        assert_eq!(traj.n_frames(), 4);
     }
 
     #[test]

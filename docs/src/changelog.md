@@ -90,6 +90,8 @@ command line alike; regenerate it rather than migrating it.
   with every P as Q0. An input lacking an element a numeric pair names gets a warning.
 - CP2K: a `Numerical stress tensor` block (`STRESS_TENSOR NUMERICAL`) is read like the
   analytical one; those frames used to come out with no virial, with exit code 0.
+- CP2K MD: two logs of fresh runs concatenated into one file are read; the second run's initial
+  configuration used to be taken for VELOCITIES printed to stdout, failing the file.
 - CP2K input: `&KIND` takes `ELEMENT_SYMBOL` (the alias of `ELEMENT`), and the element is
   capitalised as a symbol: `ELEMENT fe` used to give element `fe`.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
