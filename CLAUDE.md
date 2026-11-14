@@ -72,6 +72,14 @@ ferro-cli / ferro-python        ← 唯一允许组合多个 crate 的层
 内部单位（DeePMD-kit / VASP 约定）：长度 Å · 能量 eV · 力 eV/Å · 应力 eV/Å³ ·
 时间 fs · 质量 amu · 电荷 e · 温度 K。转换走 `units.rs` 的枚举，不引入 `uom`。
 
+## 提交后审查
+
+**每个需求提交后，不等用户开口，自动调用内置 `code-review` 技能，级别 `high`**（用户定 2026-11-14）。
+
+- 一个需求 = 计划里的一项任务（如审查清单的一条），完成并 `git commit` 后立即审
+- 只审这个需求改动的代码，即刚提交的那个 commit（`HEAD~1..HEAD`）
+- 审出的问题**先报给用户，同意后才修**；修复单独提交，不 amend，修复提交不再触发审查
+
 ## 版本规则
 
 版本号在根 `Cargo.toml` 集中管理，各 crate 继承 `workspace.package.version`；
