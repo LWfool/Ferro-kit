@@ -303,20 +303,27 @@ def test_msd_slope_one_guide_follows_the_first_shown_trajectory(tmp_path):
 def test_input_names_that_look_like_numbers_or_na_stay_names(tmp_path):
     # review 2026-11-13 C6-1: `300` was read as an int and `NA` as NaN, so neither matched its
     # [inputs] row or labels.csv key: the fit lines and D vanished and labels.csv grew each run
+    import matplotlib.pyplot as plt
     from ferro.plot import common, msd
-    rows = [f"{n},{t},{t}" for n in ("300", "NA") for t in (1, 10, 100)]
+    names = ("300", "NA", "null")
+    rows = [f"{n},{t},{t}" for n in names for t in (1, 10, 100)]
     header = ("# ferro msd\n# [inputs]\n"
               "# file  status  t_lo  t_hi  slope  intercept  d_ang2_per_fs  d_err  r2\n"
-              "# 300   ok      1     100   1      0          0.1667         0.01   1\n"
-              "# NA    ok      1     100   1      0          0.1667         0.01   1\n# ---\n")
+              + "".join(f"# {n:<5} ok      1     100   1      0          0.1667         0.01   1\n"
+                        for n in names) + "# ---\n")
     (tmp_path / "msd_all.csv").write_text(header + "file,time,msd\n" + "\n".join(rows) + "\n")
     for _ in range(2):
         with common.style():
             frames = common.read_all([str(tmp_path / "msd_all.csv")])
             fig = msd.build_figure(frames, common.context(frames, tmp_path), False, False)
-    labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
-    assert len(labels) == 2 and all("$D = " in t for t in labels), labels
-    assert (tmp_path / "labels.csv").read_text() == "key,label,show\n300,300,1\nNA,NA,1\n"
+        ax = fig.axes[0]
+        labels = [t.get_text() for t in ax.get_legend().get_texts()]
+        fits = [ln for ln in ax.get_lines() if ln.get_linestyle() == "--"]
+        plt.close(fig)
+        assert len(labels) == 3 and all("$D = " in t for t in labels), labels
+        assert len(fits) == 3, "one fit line per input"
+    assert (tmp_path / "labels.csv").read_text() == \
+        "key,label,show\n300,300,1\nNA,NA,1\nnull,null,1\n"
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")

@@ -100,12 +100,13 @@ def read(path):
 
     The ``#`` block is for people (version, shared parameters, the ``[inputs]`` list), so
     ``comment="#"`` drops it whole. A missing value is an empty field → NaN: **do not count it
-    as 0**. Only the empty field is: ``file`` is the input's name and stays a string, so an input
-    named ``300`` or ``NA`` still matches its ``[inputs]`` row and ``labels.csv`` key (review
-    2026-11-13 C6-1: they became an int and NaN, and the msd fit lines and D vanished).
+    as 0**. ``file`` is the input's name and is kept verbatim (a converter sees the raw text,
+    before NA detection), so an input named ``300`` or ``NA`` still matches its ``[inputs]`` row
+    and ``labels.csv`` key (review 2026-11-13 C6-1: they became an int and NaN, and the msd fit
+    lines and D vanished). The other columns keep pandas' NA rules.
     """
     path = Path(path)
-    df = pd.read_csv(path, comment="#", dtype={"file": str}, keep_default_na=False, na_values=[""])
+    df = pd.read_csv(path, comment="#", converters={"file": str})
     if df.empty:
         raise ferro.FerroError(f"{path} has no data rows (only a header?)")
     return df
