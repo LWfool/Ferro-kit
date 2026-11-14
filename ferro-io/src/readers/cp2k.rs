@@ -2,7 +2,7 @@ use std::path::Path;
 use ferro_core::{Atom, Cell, Frame, Trajectory};
 use ferro_core::units::{convert_length, LengthUnit};
 use nalgebra::{Matrix3, Vector3};
-use super::util::element_from_label;
+use super::util::{capitalize_symbol, element_from_label};
 use anyhow::{bail, Context, Result};
 
 pub fn read_cp2k_inp(path: &Path) -> Result<Trajectory> {
@@ -57,9 +57,13 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
                     .with_context(|| format!("&END KIND not found for &KIND {label}"))?;
                 for l in &subsys[j..=end] {
                     let kv: Vec<&str> = l.split_whitespace().collect();
-                    if kv.first().map(|s| s.to_lowercase()) == Some("element".to_string()) {
+                    // ELEMENT_SYMBOL is the keyword's alias and the value is case-free
+                    // (input_cp2k_subsys.F); `ELEMENT fe` used to be stored as `fe`
+                    // (review 2026-11-13 C1-7)
+                    let key = kv.first().map(|s| s.to_lowercase());
+                    if matches!(key.as_deref(), Some("element" | "element_symbol")) {
                         if let Some(elem) = kv.get(1) {
-                            kind_map.insert(label.clone(), elem.to_string());
+                            kind_map.insert(label.clone(), capitalize_symbol(elem));
                         }
                     }
                 }
@@ -397,6 +401,20 @@ mod tests {
         assert_ne!(text, FE_INP);
         let err = format!("{:#}", read_cp2k_inp(&tmp("open_kind.inp", &text)).unwrap_err());
         assert!(err.contains("&END KIND not found for &KIND fe1"), "{err}");
+    }
+
+    /// Review 2026-11-13 C1-7: `ELEMENT_SYMBOL` was not read, and `ELEMENT fe` became element `fe`
+    #[test]
+    fn the_kind_element_takes_its_alias_and_any_case() {
+        for (key, val) in [("ELEMENT", "fe"), ("ELEMENT_SYMBOL", "Fe"), ("element_symbol", "FE")] {
+            // Kinds named so that the label alone gives no element
+            let text = FE_INP.replace("      ELEMENT Fe\n", &format!("      {key} {val}\n"))
+                .replace("Fe1", "Q1").replace("Fe2", "Q2");
+            assert_ne!(text, FE_INP);
+            let traj = read_cp2k_inp(&tmp(&format!("kind_{key}_{val}.inp"), &text)).unwrap();
+            let f = traj.first().unwrap();
+            assert!((0..f.n_atoms()).all(|i| f.element(i) == "Fe"), "{key} {val}: {:?}", f.element(0));
+        }
     }
 
     #[test]
