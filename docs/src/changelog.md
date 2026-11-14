@@ -79,6 +79,9 @@ command line alike; regenerate it rather than migrating it.
   `FORCE_UNIT eV/angstrom` used to have its forces converted from Hartree/Bohr anyway, 51.4×
   too large, with exit code 0; regenerate datasets collected from such runs. A force unit other
   than Hartree/Bohr or eV/Å is an error.
+- CP2K MD: with `&STRESS` but not `&CELL` printed to stdout, the stress line after the force
+  block was read as the cell (`a` of some 3000 Å), with exit code 0. Those frames now count as
+  **no cell line**, as any line whose volume is not the determinant of its nine components does.
 
 ### Code review fixes (2026-11-10)
 

@@ -174,7 +174,9 @@ all going to `__STD_OUT__` rather than to sibling files:
 ```
 
 Each frame is read as: coordinate block, force block, then the cell line. Without
-`&CELL` the frames are dropped and the report counts them under **no cell line**.
+`&CELL` the frames are dropped and the report counts them under **no cell line**;
+so are lines whose last field (the volume) is not the determinant of the nine
+before it, which is how the `&STRESS` line in its place is told apart.
 Do not send `&VELOCITIES` to `__STD_OUT__`: it is a third block of the same shape,
 and since CP2K may print it before the forces, ferro cannot tell which block holds
 the forces — such a file is refused rather than read with velocities as forces.

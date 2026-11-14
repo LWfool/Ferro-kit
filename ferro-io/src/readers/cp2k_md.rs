@@ -364,11 +364,20 @@ fn parse_step(
         stats.n_no_cell += 1;
         return Ok(());
     }
-    let nine = &cell_fields[cell_fields.len() - 10..cell_fields.len() - 1];
-    let Ok(m) = nine.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>() else {
+    let ten = &cell_fields[cell_fields.len() - 10..];
+    let Ok(mut m) = ten.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>() else {
         stats.n_no_cell += 1;
         return Ok(());
     };
+    // The volume must be |det| of the nine: with &STRESS but not &CELL printed to stdout, the
+    // line after the force block is the 11-field stress line, and its last ten fields parse as
+    // well (it used to be read as a cell of a = 3010 Å, review 2026-11-13 C1-2)
+    let volume = m.pop().unwrap_or_default();
+    let det = Matrix3::from_row_slice(&m).determinant().abs();
+    if (det - volume).abs() > 1e-6 * volume.abs().max(det) {
+        stats.n_no_cell += 1;
+        return Ok(());
+    }
 
     // 组成必须与首帧一致；不一致多半是块错位而非体系真变了
     let mut comp: Vec<String> = c_syms.clone();
@@ -774,6 +783,25 @@ mod tests {
         let err = format!("{:#}", parse_cp2k_md(&MINI.replace(cell, "")).unwrap_err());
         assert!(err.contains("1 no cell line") && err.contains("0 incomplete") && err.contains("&CELL"),
                 "缺 cell 行应单独计数并点名 &CELL：{err}");
+    }
+
+    /// With `&STRESS` printed to stdout and `&CELL` not, the stress line (step, time, nine
+    /// components) follows the force block; its volume does not match the nine, so it is no cell.
+    #[test]
+    fn a_stress_line_in_place_of_the_cell_line_is_no_cell() {
+        let cell = concat!(
+            "       1       1.000       5.0000000000        0.0000000000        0.0000000000",
+            "        0.0000000000       5.0000000000        0.0000000000",
+            "        0.0000000000        0.0000000000       5.0000000000          125.0000000000\n",
+        );
+        let stress = concat!(
+            "       1       1.000   3010.0000000000      12.0000000000     -40.0000000000",
+            "      12.0000000000    2950.0000000000      25.0000000000",
+            "     -40.0000000000      25.0000000000    3100.0000000000\n",
+        );
+        assert_eq!(MINI.matches(cell).count(), 1);
+        let err = format!("{:#}", parse_cp2k_md(&MINI.replace(cell, stress)).unwrap_err());
+        assert!(err.contains("1 no cell line") && err.contains("&CELL"), "{err}");
     }
 
     // VELOCITIES 也打到 __STD_OUT__ 时多出一个同构 xyz 块；它若排在力块之前，
