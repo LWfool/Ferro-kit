@@ -73,8 +73,19 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
     }
 
     // ── &CELL ─────────────────────────────────────────────────────────────────
-    let cell_start = subsys.iter().position(|l| l.eq_ignore_ascii_case("&cell"))
-        .context("&CELL not found")?;
+    // Only at &SUBSYS's own level (depth 1): the &SUBSYS/&PRINT/&CELL print key, written
+    // before the real &CELL, used to be taken for it and a valid input refused (review
+    // 2026-11-13 C1-9)
+    let mut depth = 0usize;
+    let cell_start = subsys.iter().position(|l| {
+        let top = depth == 1;
+        if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("&end")) {
+            depth = depth.saturating_sub(1);
+        } else if l.starts_with('&') {
+            depth += 1;
+        }
+        top && l.eq_ignore_ascii_case("&cell")
+    }).context("&CELL not found")?;
     let cell_end = find_end(subsys, cell_start).context("&END CELL not found")?;
     let cell_section: &[&str] = &subsys[cell_start..=cell_end];
 
@@ -401,6 +412,17 @@ mod tests {
         assert_ne!(text, FE_INP);
         let err = format!("{:#}", read_cp2k_inp(&tmp("open_kind.inp", &text)).unwrap_err());
         assert!(err.contains("&END KIND not found for &KIND fe1"), "{err}");
+    }
+
+    /// Review 2026-11-13 C1-9: the &SUBSYS/&PRINT/&CELL print key before the real &CELL was
+    /// taken for the cell, and the input refused
+    #[test]
+    fn the_cell_print_key_is_not_the_cell() {
+        let print = "  &SUBSYS\n    &PRINT\n      &CELL\n        UNIT angstrom\n      &END CELL\n    &END PRINT\n";
+        let text = FE_INP.replace("  &SUBSYS\n", print);
+        assert!(text.contains(print));
+        let traj = read_cp2k_inp(&tmp("print_cell.inp", &text)).unwrap();
+        assert!((traj.first().unwrap().cell.as_ref().unwrap().lengths()[0] - 2.87).abs() < 1e-9);
     }
 
     /// Review 2026-11-13 C1-7: `ELEMENT_SYMBOL` was not read, and `ELEMENT fe` became element `fe`
