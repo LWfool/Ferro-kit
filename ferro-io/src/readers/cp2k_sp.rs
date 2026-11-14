@@ -271,14 +271,31 @@ fn read_cell(lines: &[&str], lo: usize, hi: usize) -> Option<(Matrix3<f64>, [boo
     })
 }
 
-/// Reads the force block starting at `lo`, in whichever of the two formats.
+/// Factor from the unit in the force table header to eV/Å.
 ///
-/// Returns forces in eV/Å. Both formats print Hartree/Bohr; only the 2025 one
-/// says so in its header.
-fn read_forces(lines: &[&str], lo: usize, hi: usize) -> Option<Vec<Vector3<f64>>> {
-    let factor = HARTREE_TO_EV / BOHR_TO_ANG;
+/// `FORCE_EVAL%PRINT%FORCES%FORCE_UNIT` is an input keyword, so the unit is read from the
+/// header (`[hartree/bohr]` in 2025+, `[a.u.]` before), as `stress_unit` reads STRESS_UNIT.
+/// Assuming atomic units read an `eV/angstrom` table 51.4x too large.
+fn force_factor(head: &str) -> Result<f64> {
+    let unit = unit_in_brackets(head).unwrap_or("");
+    match unit.to_ascii_lowercase().as_str() {
+        "hartree/bohr" | "a.u." => Ok(HARTREE_TO_EV / BOHR_TO_ANG),
+        "ev/angstrom" => Ok(1.0),
+        _ => bail!(
+            "unknown force unit `[{unit}]` in: {}; FORCE_UNIT is a CP2K input keyword, \
+             so ferro reads it from the text rather than guessing",
+            head.trim()
+        ),
+    }
+}
+
+/// Reads the force block whose header is at `head`, in whichever of the two formats.
+///
+/// Returns forces in eV/Å, converted from the unit the header names.
+fn read_forces(lines: &[&str], head: usize, hi: usize) -> Result<Option<Vec<Vector3<f64>>>> {
+    let factor = force_factor(lines[head])?;
     let mut out: Vec<Vector3<f64>> = Vec::new();
-    for l in lines.iter().take(hi).skip(lo) {
+    for l in lines.iter().take(hi).skip(head + 1) {
         let f: Vec<&str> = l.split_whitespace().collect();
         // 2025+: `FORCES|  <i>  <x> <y> <z> <|f|>`,块尾是 `FORCES| Sum`
         let v = if f.first() == Some(&"FORCES|") {
@@ -298,14 +315,16 @@ fn read_forces(lines: &[&str], lo: usize, hi: usize) -> Option<Vec<Vector3<f64>>
         };
         match v {
             Some((x, y, z)) => {
-                let (x, y, z) = (x.parse::<f64>().ok()?, y.parse::<f64>().ok()?, z.parse::<f64>().ok()?);
+                let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f64>(), y.parse::<f64>(), z.parse::<f64>()) else {
+                    return Ok(None);
+                };
                 out.push(Vector3::new(x, y, z) * factor);
             }
             None if out.is_empty() => continue,
             None => break,
         }
     }
-    (!out.is_empty()).then_some(out)
+    Ok((!out.is_empty()).then_some(out))
 }
 
 /// Reads the stress tensor whose header is at `head`, in eV/Å³.
@@ -447,7 +466,7 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
             stats.n_incomplete += 1;
             continue;
         };
-        let Some(forces) = read_forces(&lines, fhead + 1, hi) else {
+        let Some(forces) = read_forces(&lines, fhead, hi)? else {
             stats.n_incomplete += 1;
             continue;
         };
@@ -684,6 +703,20 @@ mod tests {
         );
         let err = parse_cp2k_sp(&cut).unwrap_err().to_string();
         assert!(err.contains("1 incomplete"), "{err}");
+    }
+
+    /// FORCE_UNIT is an input keyword: an `eV/angstrom` table is taken as it is, not
+    /// converted from atomic units (it used to come out 51.4x too large), and a unit
+    /// ferro does not know is refused rather than guessed.
+    #[test]
+    fn the_force_unit_is_read_from_the_table_header() {
+        let head = "FORCES| Atomic forces [hartree/bohr]";
+        let fx = |text: &str| parse_cp2k_sp(text).unwrap().0.frames[0].forces().unwrap()[0].x;
+        assert!((fx(&MINI.replace(head, "FORCES| Atomic forces [eV/angstrom]")) - 1e-2).abs() < 1e-15);
+        assert!((fx(MINI) - 1e-2 * HARTREE_TO_EV / BOHR_TO_ANG).abs() < 1e-12);
+
+        let err = parse_cp2k_sp(&MINI.replace(head, "FORCES| Atomic forces [newton]")).unwrap_err().to_string();
+        assert!(err.contains("unknown force unit `[newton]`"), "{err}");
     }
 
     /// `CELL_TOP|` and `CELL_REF|` print the same shape and must not be read.

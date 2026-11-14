@@ -73,6 +73,13 @@ command line alike; regenerate it rather than migrating it.
 - A QE input named `.qein` is recognised, as `.in` and `.qe` are.
 - `ferro-py job` and `ferro-py conv` take `--format-in FMT` too, with the same names.
 
+### Code review fixes (2026-11-13)
+
+- CP2K single point: the force unit is read from the force table header. A run with
+  `FORCE_UNIT eV/angstrom` used to have its forces converted from Hartree/Bohr anyway, 51.4×
+  too large, with exit code 0; regenerate datasets collected from such runs. A force unit other
+  than Hartree/Bohr or eV/Å is an error.
+
 ### Code review fixes (2026-11-10)
 
 - OUTCAR: a lattice component of -10 Å or less, which VASP writes run into the number before it

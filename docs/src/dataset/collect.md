@@ -80,8 +80,10 @@ with no `STRESS|` prefix. Both are still handled — there is a real 6.1 output 
 the test suite — but they are old enough to be out of consideration rather than
 supported.
 
-The unit is always read from the text, never from the version: `STRESS_UNIT` is
-a CP2K *input* keyword, so the same release can print bar or GPa.
+The unit is always read from the text, never from the version: `STRESS_UNIT` and
+`FORCE_UNIT` are CP2K *input* keywords, so the same release can print bar or GPa,
+Hartree/Bohr or eV/Å. Forces in `hartree/bohr` (`a.u.` before 2025) and
+`eV/angstrom` are read; any other force unit is an error.
 
 > **One format per directory.** A real VASP run directory holds `OUTCAR` *and*
 > `vasprun.xml`, and they record the same frames. Since `collect` treats the
