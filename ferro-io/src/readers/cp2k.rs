@@ -406,12 +406,13 @@ mod tests {
     /// Review 2026-11-13 C1-7: `ELEMENT_SYMBOL` was not read, and `ELEMENT fe` became element `fe`
     #[test]
     fn the_kind_element_takes_its_alias_and_any_case() {
-        for (key, val) in [("ELEMENT", "fe"), ("ELEMENT_SYMBOL", "Fe"), ("element_symbol", "FE")] {
+        for (k, (key, val)) in [("ELEMENT", "fe"), ("ELEMENT_SYMBOL", "Fe"), ("element_symbol", "FE")].into_iter().enumerate() {
             // Kinds named so that the label alone gives no element
             let text = FE_INP.replace("      ELEMENT Fe\n", &format!("      {key} {val}\n"))
                 .replace("Fe1", "Q1").replace("Fe2", "Q2");
-            assert_ne!(text, FE_INP);
-            let traj = read_cp2k_inp(&tmp(&format!("kind_{key}_{val}.inp"), &text)).unwrap();
+            assert_eq!(text.matches(&format!("      {key} {val}\n")).count(), 2, "{key} {val}: not substituted");
+            // Names differing only in case are one file on a case-insensitive file system
+            let traj = read_cp2k_inp(&tmp(&format!("kind_{k}.inp"), &text)).unwrap();
             let f = traj.first().unwrap();
             assert!((0..f.n_atoms()).all(|i| f.element(i) == "Fe"), "{key} {val}: {:?}", f.element(0));
         }
