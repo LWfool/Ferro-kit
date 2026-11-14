@@ -300,6 +300,26 @@ def test_msd_slope_one_guide_follows_the_first_shown_trajectory(tmp_path):
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_input_names_that_look_like_numbers_or_na_stay_names(tmp_path):
+    # review 2026-11-13 C6-1: `300` was read as an int and `NA` as NaN, so neither matched its
+    # [inputs] row or labels.csv key: the fit lines and D vanished and labels.csv grew each run
+    from ferro.plot import common, msd
+    rows = [f"{n},{t},{t}" for n in ("300", "NA") for t in (1, 10, 100)]
+    header = ("# ferro msd\n# [inputs]\n"
+              "# file  status  t_lo  t_hi  slope  intercept  d_ang2_per_fs  d_err  r2\n"
+              "# 300   ok      1     100   1      0          0.1667         0.01   1\n"
+              "# NA    ok      1     100   1      0          0.1667         0.01   1\n# ---\n")
+    (tmp_path / "msd_all.csv").write_text(header + "file,time,msd\n" + "\n".join(rows) + "\n")
+    for _ in range(2):
+        with common.style():
+            frames = common.read_all([str(tmp_path / "msd_all.csv")])
+            fig = msd.build_figure(frames, common.context(frames, tmp_path), False, False)
+    labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
+    assert len(labels) == 2 and all("$D = " in t for t in labels), labels
+    assert (tmp_path / "labels.csv").read_text() == "key,label,show\n300,300,1\nNA,NA,1\n"
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
 def test_plot_gr_writes_figure_data_and_labels(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin.isatty", lambda: False)
     (tmp_path / "gr_P-O.csv").write_text(GR_CSV)
