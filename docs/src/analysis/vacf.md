@@ -64,7 +64,8 @@ Units: $D$ in Å²/fs; multiply by 0.1 for cm²/s.
 
 Velocities are used in the internal unit **Å/fs**:
 
-- LAMMPS dumps: `--units real|metal` is required, because a dump does not record its unit system.
+- LAMMPS dumps: `--units real|metal` is required, because a dump does not record its unit system
+  unless written with `dump_modify units yes` (`ITEM: UNITS`, then `--units` may be left out).
   `real` velocities are already Å/fs; `metal` (Å/ps) are converted.  Giving the wrong one makes $C_v$
   off by $10^6$ — check $C_v(0)$ against $3k_BT/m$.
 - Extended XYZ: a `velocities`, `vel` (GPUMD) or `velo` (QUIP) column is taken as it is, assumed Å/fs.

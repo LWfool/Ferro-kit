@@ -12,7 +12,7 @@ macro_rules! read_opts {
         "      --format-in FMT     Read as this format, not by name: qe/in, vasp/outcar,
                           ... (`ferro convert` lists them)
       --atom-style S      LAMMPS data input: atomic | charge | full (required)
-      --units U           Dump vx/fx units: real | metal (required if present)
+      --units U           Dump vx/fx units: real|metal, if no ITEM: UNITS
       --type-map M        Dump without element column: 1=Zr,2=O,..."
     };
 }

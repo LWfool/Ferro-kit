@@ -94,7 +94,7 @@ Parameters:
       --number N        Take this many frames, spread evenly, both ends kept
       --format-in FMT Read every -i as FMT, whatever its name: qe/in, vasp/poscar, ...
       --atom-style S    LAMMPS data input: atomic | charge | full  (required)
-      --units U         Dump vx/fx units: real | metal  (required if present)
+      --units U         Dump vx/fx units: real|metal, if no ITEM: UNITS
       --type-map M      Dump without element column: 1=Zr,2=O,...
       --mkdir           Create -o without asking
   -h, --help            This page
@@ -436,7 +436,7 @@ Parameters:
       --number N        Take this many frames, spread evenly, both ends kept
       --format-in FMT Read every -i as FMT, whatever its name: qe/in, vasp/poscar, ...
       --atom-style S    LAMMPS data input: atomic | charge | full  (required)
-      --units U         Dump vx/fx units: real | metal  (required if present)
+      --units U         Dump vx/fx units: real|metal, if no ITEM: UNITS
       --type-map M      Dump without element column: 1=Zr,2=O,...
       --mkdir           Create -o without asking
   -h, --help            This page

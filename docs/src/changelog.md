@@ -90,9 +90,9 @@ command line alike; regenerate it rather than migrating it.
   with every P as Q0. An input lacking an element a numeric pair names gets a warning.
 - CP2K: a `Numerical stress tensor` block (`STRESS_TENSOR NUMERICAL`) is read like the
   analytical one; those frames used to come out with no virial, with exit code 0.
-- LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. Such a dump needs no `--units`;
-  a `--units` that contradicts it, or a style other than `real` / `metal`, is an error. It used to
-  be skipped.
+- LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
+  without `--units` (writing one still needs it); a `--units` that contradicts it, or a
+  concatenated dump whose units change, is an error. It used to be skipped.
 - `ferro-py plot`: an input named like a number (`300`) or like a missing value (`NA`, `null`)
   keeps its name. `plot msd` used to drop its fit line and D silently, and a second run failed
   with a TypeError after appending duplicate rows to `labels.csv`.

@@ -15,9 +15,10 @@ type AtomRaw = (usize, Atom, Option<Vector3<f64>>, Option<Vector3<f64>>);
 /// - `Real`:  velocities Å/fs, forces kcal/(mol·Å)
 /// - `Metal`: velocities Å/ps, forces eV/Å
 ///
-/// 没有默认值：dump 不记录 `units` 命令，两种体系下速度差 1000 倍、力差 23 倍，
-/// 猜错是静默的（DeePMD 只能跑 metal，而旧默认是 real）。调用者传 `Option`，
-/// `None` 只在文件不含速度/力列时读得通。
+/// No default: a dump records the `units` command only with `dump_modify units yes`
+/// (`ITEM: UNITS`), the two systems differ 1000x in velocity and 23x in force, and a wrong
+/// guess is silent (DeePMD runs only in metal, the old default was real). Callers pass an
+/// `Option`; `None` reads only a file without velocity / force columns or with `ITEM: UNITS`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LammpsUnits {
     Real,
@@ -43,7 +44,8 @@ impl std::str::FromStr for LammpsUnits {
 /// (`P_3` -> element `P`, label `P_3`); the caller prints them, the library never does.
 ///
 /// With `units` `None`, a dump carrying velocity or force columns (`vx`, `fx`, ...) is an
-/// error: their dimensions depend on LAMMPS's `units` command, which the file does not record.
+/// error unless the file carries `ITEM: UNITS`: their dimensions depend on LAMMPS's `units`
+/// command, which a dump records only with `dump_modify units yes`.
 pub fn read_lammps_dump(
     path: &Path,
     units: Option<LammpsUnits>,
@@ -87,6 +89,22 @@ fn parse_lammps_dump(content: &str, units: Option<LammpsUnits>) -> Result<(Traje
 /// the whole file (review C-1 — a 327 MB dump used to cost its size twice over in
 /// text before a single atom was built).
 ///
+/// The units after an `ITEM: UNITS` line naming `style`, given the units in force.
+///
+/// `real` / `metal` are taken, and must agree with units already in force (from the caller or
+/// an earlier `ITEM: UNITS`). Any other style (`lj`, `si`, ...) is no error while nothing is in
+/// force: a positions-only dump reads as before, and velocity / force columns still ask for
+/// units. With units in force it disagrees with them.
+fn units_item(style: &str, units: Option<LammpsUnits>) -> Result<Option<LammpsUnits>> {
+    let file = style.parse::<LammpsUnits>().ok();
+    if let Some(given) = units.filter(|&u| Some(u) != file) {
+        let given = LammpsUnits::NAMES.iter().find(|(_, u)| *u == given).expect("NAMES lists every variant").0;
+        bail!("the dump says ITEM: UNITS {style}, but the units in force are {given} \
+               (from --units / units=, or an earlier ITEM: UNITS)");
+    }
+    Ok(file.or(units))
+}
+
 /// A frame runs from its `ITEM: TIMESTEP` line to the line before the next one, and
 /// [`parse_frame`] sees exactly that slice, so "is another frame after this one"
 /// becomes "did this frame end at a TIMESTEP line rather than at the end of the file".
@@ -102,9 +120,8 @@ fn parse_dump_lines(
     let mut unknown_prefixes: BTreeSet<String> = BTreeSet::new();
 
     // Skip to the first frame; `start` is the 0-based line number of its TIMESTEP line.
-    // `dump_modify units yes` writes `ITEM: UNITS` and the style once, before the first frame:
-    // it is used when no units were given and must agree when they were (it used to be skipped,
-    // review 2026-11-13 C1-5)
+    // `dump_modify units yes` writes `ITEM: UNITS` and the style once, before the first frame
+    // (it used to be skipped, review 2026-11-13 C1-5)
     let mut units = units;
     let mut after_units_item = false;
     let mut start = 0usize;
@@ -114,12 +131,7 @@ fn parse_dump_lines(
             Some(l) if is_step(&l) => break Some(l),
             Some(l) => {
                 if after_units_item {
-                    let file: LammpsUnits = l.trim().parse()
-                        .map_err(|e: String| anyhow::anyhow!("ITEM: UNITS: {e}"))?;
-                    if let Some((given, _)) = LammpsUnits::NAMES.iter().find(|&&(_, u)| units == Some(u) && u != file) {
-                        bail!("the dump says ITEM: UNITS {} but units {given} were given", l.trim());
-                    }
-                    units = Some(file);
+                    units = units_item(l.trim(), units)?;
                 }
                 after_units_item = l.trim() == "ITEM: UNITS";
                 start += 1;
@@ -136,6 +148,11 @@ fn parse_dump_lines(
                 break;
             }
             frame_lines.push(l);
+        }
+        // Concatenated dumps carry the next run's `ITEM: UNITS` at the end of this frame's slice;
+        // a run in other units would otherwise be converted with these
+        if let Some(k) = frame_lines.iter().position(|l| l.trim() == "ITEM: UNITS") {
+            units = units_item(frame_lines.get(k + 1).map_or("", |l| l.trim()), units)?;
         }
         let view: Vec<&str> = frame_lines.iter().map(|l| l.as_str()).collect();
         match parse_frame(&view, next.is_none(), units, &mut site_map, &mut unknown_prefixes) {
@@ -308,7 +325,8 @@ fn parse_frame(
     if units.is_none() && !dynamic.is_empty() {
         return Err(FrameError::Invalid(format!(
             "dump has velocity/force columns ({}) whose unit depends on the LAMMPS `units` \
-             command, which a dump does not record; give it explicitly \
+             command, which this dump does not record (no ITEM: UNITS real|metal; LAMMPS writes \
+             one with `dump_modify units yes`); give it explicitly \
              (CLI: --units real|metal, Python: units=\"real\"|\"metal\")",
             dynamic.join(" ")
         )));
@@ -650,9 +668,20 @@ ITEM: ATOMS id type element x y z vx vy vz
         assert_eq!(metal, vx(&with("metal"), Some(LammpsUnits::Metal)), "agreeing is fine");
 
         let err = parse_lammps_dump(&with("metal"), Some(LammpsUnits::Real)).unwrap_err().to_string();
-        assert!(err.contains("ITEM: UNITS metal but units real"), "{err}");
+        assert!(err.contains("ITEM: UNITS metal, but the units in force are real"), "{err}");
+
+        // Another style: a positions-only dump still reads; velocity columns still ask for units
+        let positions = DUMP_VEL.replace(" vx vy vz", "").replace(" 2.0 0.0 0.0\n", "\n");
+        assert_eq!(parse_lammps_dump(&format!("ITEM: UNITS\nlj\n{positions}"), None).unwrap().0.n_frames(), 1);
         let err = parse_lammps_dump(&with("lj"), None).unwrap_err().to_string();
-        assert!(err.contains("unknown LAMMPS units 'lj'"), "{err}");
+        assert!(err.contains("give it explicitly"), "{err}");
+        let err = parse_lammps_dump(&with("lj"), Some(LammpsUnits::Metal)).unwrap_err().to_string();
+        assert!(err.contains("ITEM: UNITS lj, but the units in force are metal"), "{err}");
+
+        // A concatenated run in other units is refused, not converted with the first run's
+        let err = parse_lammps_dump(&format!("{}{}", with("metal"), with("real")), None).unwrap_err().to_string();
+        assert!(err.contains("ITEM: UNITS real, but the units in force are metal"), "{err}");
+        assert_eq!(parse_lammps_dump(&format!("{}{}", with("metal"), with("metal")), None).unwrap().0.n_frames(), 2);
     }
 
     const DUMP_LABELS: &str = "ITEM: TIMESTEP
