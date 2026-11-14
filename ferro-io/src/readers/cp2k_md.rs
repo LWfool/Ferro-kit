@@ -32,9 +32,9 @@
 //!
 //! The two xyz blocks are byte-for-byte indistinguishable — same atom count,
 //! same `i = …, time = …, E = …` comment, same element column. Only their
-//! ORDER separates them, so the scan is bounded by the next anchor: a frame
-//! whose blocks are missing is dropped rather than silently borrowing the next
-//! frame's data.
+//! ORDER separates them, so the scan is bounded by the neighbouring anchors and
+//! `MD_INI|` lines: a frame whose blocks are missing is dropped rather than
+//! silently borrowing the next frame's data, or a run's initial configuration.
 //!
 //! # What is dropped
 //!
@@ -271,10 +271,18 @@ struct StepAcc {
 /// Parses one MD step from `lines`, the window from the previous step's anchor (or
 /// the start of the file) up to the next anchor (or the end), with this step's
 /// anchor at `a`. `base` is the window's first line in the file, for messages.
+///
+/// `inis` are the window indices of `MD_INI|` lines. The step is read between the last one
+/// before its anchor and the first one after it: a restart or an appended fresh run prints
+/// its initial SCF (energy, stress) and configuration there, which belong to no step. Bounded
+/// by the anchors only, the backward scan took a run's initial stress for a step 1 that
+/// printed none, and the forward scan took the next run's initial configuration for
+/// VELOCITIES on stdout (review 2026-11-13 C1-8).
 fn parse_step(
     lines: &[&str],
     a: usize,
     base: usize,
+    inis: &[usize],
     converged: bool,
     stats: &mut AimdStats,
     acc: &mut StepAcc,
@@ -284,8 +292,9 @@ fn parse_step(
         return Ok(());
     }
 
-    // 帧的前半在锚点之前，下界是上一个锚点（窗口的第 0 行），避免越界抓到别帧的量
-    let lo = 0;
+    // The first half of the step precedes the anchor, bounded by the previous anchor (window
+    // line 0) or a later MD_INI, so that no other step's quantities are taken
+    let lo = inis.iter().rev().find(|&&i| i < a).copied().unwrap_or(0);
     let mut energy = None;
     let mut stress_at = None;
     for i in (lo..a).rev() {
@@ -305,13 +314,10 @@ fn parse_step(
         return Ok(());
     }
 
-    // The second half of the step follows the anchor, bounded by the next anchor (the end of
-    // the window) or by a fresh run's `MD_INI|`: two logs of fresh runs concatenated put the
-    // second run's initial configuration after the first run's last step, and its xyz block
-    // used to be taken for VELOCITIES on stdout (review 2026-11-13 C1-8)
-    let hi = (a..lines.len()).find(|&i| line_matches(lines[i], tag::RESTART)).unwrap_or(lines.len());
-    // 温度在锚点之后、坐标块之前。MD_INI| 的那一行在第一个锚点之前，
-    // 按锚点定位天然排除，不必像参考脚本那样另做一次掩码
+    // The second half follows the anchor, bounded by the next anchor (the end of the window)
+    // or the first MD_INI after it
+    let hi = inis.iter().find(|&&i| i > a).copied().unwrap_or(lines.len());
+    // The temperature follows the anchor and precedes the coordinate block.
     // Two numbers: instantaneous and running average. The first is taken; the second
     // raises no error, it only gives a curve that flattens out
     let temperature = lines.iter().take(hi).skip(a)
@@ -500,6 +506,8 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
     let mut window: Vec<String> = Vec::new();
     let mut base = 0usize;
     let mut pending: Option<(usize, bool)> = None;
+    // Window indices of the `MD_INI|` lines, which bound a step on either side
+    let mut inis: Vec<usize> = Vec::new();
     for l in lines {
         let l = l?;
         // Split once per line: these files run to hundreds of MB (review 2026-11-06 A2-11).
@@ -512,10 +520,12 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
         if is(tag::FRAME) {
             if let Some((a, converged)) = pending.take() {
                 let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
-                parse_step(&view, a, base, converged, &mut stats, &mut acc)?;
+                parse_step(&view, a, base, &inis, converged, &mut stats, &mut acc)?;
                 // The next step's window starts at this step's anchor
                 window.drain(..a);
                 base += a;
+                inis.retain(|&i| i >= a);
+                inis.iter_mut().for_each(|i| *i -= a);
             }
             stats.n_steps += 1;
             // 行末是步号本身；解析不出就不记，锚点本身仍然有效
@@ -534,6 +544,7 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
             last_scf = Some(w.contains(&"converged") && !w.contains(&"NOT"));
         } else if is(tag::RESTART) {
             stats.n_restarts += 1;
+            inis.push(window.len());
         } else if version.is_none() && is(tag::VERSION) {
             // 行尾是版本号本身（`CP2K| version string: CP2K version 2024.1`）
             version = w.last().map(|v| v.to_string());
@@ -550,7 +561,7 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
     stats.n_restarts = stats.n_restarts.saturating_sub(1);
     if let Some((a, converged)) = pending {
         let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
-        parse_step(&view, a, base, converged, &mut stats, &mut acc)?;
+        parse_step(&view, a, base, &inis, converged, &mut stats, &mut acc)?;
     }
     let mut frames = acc.frames;
     for f in &mut frames {
@@ -868,22 +879,38 @@ mod tests {
         assert!(err.contains("VELOCITIES"), "应点名 VELOCITIES：{err}");
     }
 
-    /// Review 2026-11-13 C1-8: the second run's initial configuration follows the first run's
-    /// last step, and was taken for a third block (VELOCITIES on stdout)
+    /// Review 2026-11-13 C1-8: an appended fresh run prints its initial SCF (energy, stress),
+    /// `MD_INI|` and its initial configuration between the first run's last step and its own
+    /// step 1. The configuration was taken for a third block (VELOCITIES on stdout), and the
+    /// initial stress would have gone to a step 1 that prints none.
     #[test]
-    fn a_fresh_run_appended_is_no_third_block() {
+    fn a_fresh_run_appended_is_read_between_its_md_ini_lines() {
         let init = concat!(
+            " SCF run converged in     9 steps\n",
+            " ENERGY| Total FORCE_EVAL ( QS ) energy [hartree]          -99.000000000000000\n",
+            " STRESS| Analytical stress tensor [bar]\n",
+            " STRESS|      x        9.00000000000E+04   0.00000000000E+00   0.00000000000E+00\n",
+            " STRESS|      y        0.00000000000E+00   9.00000000000E+04   0.00000000000E+00\n",
+            " STRESS|      z        0.00000000000E+00   0.00000000000E+00   9.00000000000E+04\n",
             " MD_INI| MD initialization\n",
             "      2\n",
-            " i =        0, time =        0.000, E =       -10.5000000000\n",
+            " i =        0, time =        0.000, E =       -99.0000000000\n",
             " Si         0.0000000000        0.0000000000        0.0000000000\n",
             "  O         1.0000000000        0.0000000000        0.0000000000\n",
         );
         // Both steps converged, so the first run's last step is the one read up to the init block
         let run = MINI.replace(" SCF run NOT converged\n", " SCF run converged in     5 steps\n");
         assert_ne!(run, MINI);
-        let (traj, _) = parse_cp2k_md(&format!("{run}{init}{run}")).unwrap();
+        // The second run's step 1 prints no stress (STRESS each n steps)
+        let first_stress = run.find(" STRESS| Analytical").unwrap();
+        let step1 = run.find(" MD| Step number").unwrap();
+        let run2 = format!("{}{}", &run[..first_stress], &run[step1..]);
+
+        let (traj, _) = parse_cp2k_md(&format!("{run}{init}{run2}")).unwrap();
         assert_eq!(traj.n_frames(), 4);
+        let f = &traj.frames[2];
+        assert!(f.stress.is_none(), "the initial stress went to step 1: {:?}", f.stress);
+        assert!((f.energy.unwrap() - -10.5 * HARTREE_TO_EV).abs() < 1e-9, "{:?}", f.energy);
     }
 
     #[test]
