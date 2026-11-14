@@ -102,6 +102,15 @@ fn version_note(version: Option<&str>) -> Option<String> {
     ))
 }
 
+/// Headers of the stress tensor block, as `cp2k_md`'s `tag::STRESS` (kept per reader, as the
+/// rest of the anchors are). `Numerical` is STRESS_TENSOR NUMERICAL, which used to be dropped
+/// (review 2026-11-13 C1-6); `STRESS TENSOR` is CP2K <= 7.1.
+const STRESS_HEADS: &[&[&str]] = &[
+    &["STRESS|", "Analytical", "stress", "tensor"],
+    &["STRESS|", "Numerical", "stress", "tensor"],
+    &["STRESS", "TENSOR"],
+];
+
 /// True when the line's leading tokens match `tokens`.
 ///
 /// Same three lines as `qe_out.rs::starts_with_tokens`, `cp2k_md.rs::line_matches`
@@ -488,13 +497,9 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
             Some(_) => {}
         }
 
-        // 应力可缺:没开 STRESS_TENSOR 的单点照样是好数据,只是没有 virial
-        let stress = match (a..hi).find(|&i| {
-            // `Numerical` is STRESS_TENSOR NUMERICAL; it used to be dropped (review 2026-11-13 C1-6)
-            starts_with_tokens(lines[i], &["STRESS|", "Analytical", "stress", "tensor"])
-                || starts_with_tokens(lines[i], &["STRESS|", "Numerical", "stress", "tensor"])
-                || starts_with_tokens(lines[i], &["STRESS", "TENSOR"])
-        }) {
+        // Stress may be missing: a single point without STRESS_TENSOR is still good data,
+        // only without a virial
+        let stress = match (a..hi).find(|&i| STRESS_HEADS.iter().any(|t| starts_with_tokens(lines[i], t))) {
             // A header with fewer than three rows is a truncated block: the frame is
             // incomplete, not a frame without stress (review 2026-10-30 A1-L11)
             Some(s) => match read_stress(&lines, s, hi)? {
@@ -686,7 +691,6 @@ mod tests {
         assert!(err.contains("1 SCF"), "{err}");
     }
 
-    /// A run without STRESS_TENSOR is good training data, minus the virial.
     #[test]
     fn a_numerical_stress_block_is_read_as_the_analytical_one() {
         let num = MINI.replace("STRESS| Analytical stress tensor", "STRESS| Numerical stress tensor");
@@ -695,6 +699,7 @@ mod tests {
         assert_eq!(s(&num).expect("Numerical stress must be read"), s(MINI).unwrap());
     }
 
+    /// A run without STRESS_TENSOR is good training data, minus the virial.
     #[test]
     fn a_missing_stress_block_is_not_a_missing_frame() {
         let cut = MINI.split(" STRESS| Analytical").next().unwrap();
