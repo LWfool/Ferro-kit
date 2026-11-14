@@ -82,6 +82,9 @@ command line alike; regenerate it rather than migrating it.
 - CP2K MD: with `&STRESS` but not `&CELL` printed to stdout, the stress line after the force
   block was read as the cell (`a` of some 3000 Å), with exit code 0. Those frames now count as
   **no cell line**, as any line whose volume is not $|\det|$ of its nine components does.
+- `ferro dataset filter`: systems that would write the same product (`a`, `a.db` and `a.train`
+  in one directory all become `a.train`) are an error before anything is read. Under
+  `--overwrite` they used to replace each other, leaving only the last, with exit code 0.
 
 ### Code review fixes (2026-11-10)
 

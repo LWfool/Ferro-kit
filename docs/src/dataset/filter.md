@@ -150,7 +150,9 @@ spread across the sets rather than left as a stub: 410 frames at `--set-size
 400` give 205 + 205, not 400 + 10, because a set of ten frames is useless as a
 validation split.
 
-Writing into an existing non-empty directory requires `--overwrite`.
+Writing into an existing non-empty directory requires `--overwrite`. Two systems
+that would write the same product — `a`, `a.db` and `a.train` side by side all
+become `a.train` — are an error before anything is read, `--overwrite` or not.
 
 ### What gets written: `--type`
 

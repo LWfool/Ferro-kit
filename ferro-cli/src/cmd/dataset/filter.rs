@@ -165,7 +165,18 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
 
     if let Some(out) = &args.output {
         crate::outpath::ensure_dir(out, args.mkdir)?;
-        // Every destination is known from paths alone, so this fails before the first read
+        // Every destination is known from paths alone, so these fail before the first read.
+        // `x`, `x.db` and `x.train` all write `x.train`: under --overwrite they used to replace
+        // each other with exit code 0, so --overwrite does not let this through (review 2026-11-13 C4-1)
+        let mut written_by: BTreeMap<PathBuf, &Path> = BTreeMap::new();
+        for (sys, rel) in &jobs {
+            for t in split_targets(&out.join(rel), &split) {
+                if let Some(other) = written_by.insert(t.clone(), sys) {
+                    bail!("{} and {} would both write {}; filter them into different -o directories",
+                          other.display(), sys.display(), t.display());
+                }
+            }
+        }
         if args.out_type.stress_key().is_none() {
             let targets: Vec<PathBuf> = jobs.iter().flat_map(|(_, rel)| split_targets(&out.join(rel), &split)).collect();
             refuse_writing_over_inputs(&targets, &jobs.iter().map(|(sys, _)| sys.clone()).collect::<Vec<_>>())?;
@@ -710,6 +721,34 @@ mod tests {
             assert!(err.contains("is an input"), "{extra}: {err}");
         }
         assert_eq!(check_ids(&sys), vec![0, 1, 2, 3], "the input was rewritten");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review 2026-11-13 C4-1: `x`, `x.db` and `x.train` all map to `<-o>/x.train`, and
+    /// --overwrite let them replace each other with exit code 0
+    #[test]
+    fn inputs_sharing_a_product_are_refused_before_any_write() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: FilterCmd,
+        }
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ferro_filter_dup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for name in ["x", "x.db", "x.train"] {
+            ferro_io::write_deepmd_npy(&id_system(&[0, 1, 2, 3], &[0, 1, 2]), &root.join("in").join(name)).unwrap();
+        }
+        let out = root.join("out");
+        for (pair, extra) in [(["x", "x.db"], ""), (["x", "x.train"], ""), (["x.db", "x.train"], "--ratio 0.5:0.5:0")] {
+            let mut argv = vec!["filter".to_string(), "-i".into()];
+            argv.extend(pair.iter().map(|n| root.join("in").join(n).to_str().unwrap().to_string()));
+            argv.extend(["-o".into(), out.to_str().unwrap().into(), "--mkdir".into(), "--overwrite".into()]);
+            argv.extend(extra.split_whitespace().map(String::from));
+            let err = format!("{:#}", run_filter(&Wrap::try_parse_from(argv).unwrap().cmd).expect_err(pair[1]));
+            assert!(err.contains("would both write"), "{pair:?}: {err}");
+        }
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing may be written");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
