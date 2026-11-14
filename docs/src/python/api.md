@@ -75,7 +75,7 @@ Format auto-detected from the file name / extension (any case), with the same ta
 | `POSCAR*` / `CONTCAR*` / `.vasp` / `.poscar` / `.pos` | VASP |
 | `.in` / `.qe` / `.qein` | Quantum ESPRESSO input |
 | `.inp` / `.restart` | CP2K input / restart |
-| `.lammpstrj` / `.dump` | LAMMPS dump; **`units` (`"real"` or `"metal"`) is required when it has velocity/force columns**, since a dump does not record its unit system |
+| `.lammpstrj` / `.dump` | LAMMPS dump; **`units` (`"real"` or `"metal"`) is required when it has velocity/force columns**, since a dump does not record its unit system — unless it carries `ITEM: UNITS` (`dump_modify units yes`), which is used and must agree with `units` |
 | `.data` / `.lmp` / `.lammps` | LAMMPS data; **`atom_style` (`"atomic"`, `"charge"` or `"full"`) is required**, never guessed from the `Atoms` comment or the column count |
 | `OUTCAR`, `vasprun.xml`, CP2K / pw.x `.out` | recognised by the program banner, read as `read_output` reads it (unconverged frames dropped) |
 | a directory holding `type.raw` | DeePMD system |

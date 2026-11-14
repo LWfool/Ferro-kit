@@ -101,13 +101,29 @@ fn parse_dump_lines(
     let mut site_map: BTreeMap<String, String> = BTreeMap::new();
     let mut unknown_prefixes: BTreeSet<String> = BTreeSet::new();
 
-    // Skip to the first frame; `start` is the 0-based line number of its TIMESTEP line
+    // Skip to the first frame; `start` is the 0-based line number of its TIMESTEP line.
+    // `dump_modify units yes` writes `ITEM: UNITS` and the style once, before the first frame:
+    // it is used when no units were given and must agree when they were (it used to be skipped,
+    // review 2026-11-13 C1-5)
+    let mut units = units;
+    let mut after_units_item = false;
     let mut start = 0usize;
     let mut next = loop {
         match lines.next().transpose()? {
             None => return Ok((traj, warnings)),
             Some(l) if is_step(&l) => break Some(l),
-            Some(_) => start += 1,
+            Some(l) => {
+                if after_units_item {
+                    let file: LammpsUnits = l.trim().parse()
+                        .map_err(|e: String| anyhow::anyhow!("ITEM: UNITS: {e}"))?;
+                    if let Some((given, _)) = LammpsUnits::NAMES.iter().find(|&&(_, u)| units == Some(u) && u != file) {
+                        bail!("the dump says ITEM: UNITS {} but units {given} were given", l.trim());
+                    }
+                    units = Some(file);
+                }
+                after_units_item = l.trim() == "ITEM: UNITS";
+                start += 1;
+            }
         }
     };
 
@@ -622,6 +638,22 @@ ITEM: BOX BOUNDS pp pp pp
 ITEM: ATOMS id type element x y z vx vy vz
 1 1 Fe 0.0 0.0 0.0 2.0 0.0 0.0
 ";
+
+    /// Review 2026-11-13 C1-5: `ITEM: UNITS` was skipped, so a dump that names its units still
+    /// needed --units, and a --units contradicting it went unnoticed
+    #[test]
+    fn the_units_item_is_used_and_must_agree() {
+        let with = |style: &str| format!("ITEM: UNITS\n{style}\n{DUMP_VEL}");
+        let vx = |text: &str, u| parse_lammps_dump(text, u).unwrap().0.frames[0].velocities().unwrap()[0].x;
+        let metal = vx(&with("metal"), None);
+        assert_eq!(metal, vx(DUMP_VEL, Some(LammpsUnits::Metal)), "taken when none is given");
+        assert_eq!(metal, vx(&with("metal"), Some(LammpsUnits::Metal)), "agreeing is fine");
+
+        let err = parse_lammps_dump(&with("metal"), Some(LammpsUnits::Real)).unwrap_err().to_string();
+        assert!(err.contains("ITEM: UNITS metal but units real"), "{err}");
+        let err = parse_lammps_dump(&with("lj"), None).unwrap_err().to_string();
+        assert!(err.contains("unknown LAMMPS units 'lj'"), "{err}");
+    }
 
     const DUMP_LABELS: &str = "ITEM: TIMESTEP
 0

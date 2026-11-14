@@ -81,7 +81,8 @@ fn check_selection(
 /// (both `UserWarning`s), the path at the front of the text.
 ///
 /// A LAMMPS dump with velocity / force columns needs `units` ("real" / "metal"): the
-/// dump does not record them, and they are never guessed. LAMMPS data needs
+/// dump does not record them unless it carries `ITEM: UNITS`, and they are never guessed.
+/// LAMMPS data needs
 /// `atom_style` ("atomic" / "charge" / "full"), never guessed from the comment or the
 /// column count. A dump without an element column takes `type_map`
 /// (`{1: "Zr", 2: "O"}`), the same function as the CLI's `--type-map`.
