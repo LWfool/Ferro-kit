@@ -164,10 +164,10 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
     }
 
     if let Some(out) = &args.output {
-        crate::outpath::ensure_dir(out, args.mkdir)?;
-        // Every destination is known from paths alone, so these fail before the first read.
-        // `x`, `x.db` and `x.train` all write `x.train`: under --overwrite they used to replace
-        // each other with exit code 0, so --overwrite does not let this through (review 2026-11-13 C4-1)
+        // Every destination is known from paths alone, so these fail before the first read, and
+        // before -o is asked for or created. `x`, `x.db` and `x.train` all write `x.train`: under
+        // --overwrite they used to replace each other with exit code 0, so --overwrite does not
+        // let this through (review 2026-11-13 C4-1)
         let mut written_by: BTreeMap<PathBuf, &Path> = BTreeMap::new();
         for (sys, rel) in &jobs {
             for t in split_targets(&out.join(rel), &split) {
@@ -178,9 +178,10 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
             }
         }
         if args.out_type.stress_key().is_none() {
-            let targets: Vec<PathBuf> = jobs.iter().flat_map(|(_, rel)| split_targets(&out.join(rel), &split)).collect();
+            let targets: Vec<PathBuf> = written_by.into_keys().collect();
             refuse_writing_over_inputs(&targets, &jobs.iter().map(|(sys, _)| sys.clone()).collect::<Vec<_>>())?;
         }
+        crate::outpath::ensure_dir(out, args.mkdir)?;
     } else {
         println!("(read-only: no -o given, nothing will be written)\n");
     }
@@ -740,15 +741,20 @@ mod tests {
             ferro_io::write_deepmd_npy(&id_system(&[0, 1, 2, 3], &[0, 1, 2]), &root.join("in").join(name)).unwrap();
         }
         let out = root.join("out");
-        for (pair, extra) in [(["x", "x.db"], ""), (["x", "x.train"], ""), (["x.db", "x.train"], "--ratio 0.5:0.5:0")] {
+        for (pair, extra) in [
+            (["x", "x.db"], ""),
+            (["x", "x.train"], ""),
+            (["x.db", "x.train"], "--ratio 0.5:0.5:0"),
+            (["x", "x.db"], "--type extxyz"),
+        ] {
             let mut argv = vec!["filter".to_string(), "-i".into()];
             argv.extend(pair.iter().map(|n| root.join("in").join(n).to_str().unwrap().to_string()));
             argv.extend(["-o".into(), out.to_str().unwrap().into(), "--mkdir".into(), "--overwrite".into()]);
             argv.extend(extra.split_whitespace().map(String::from));
-            let err = format!("{:#}", run_filter(&Wrap::try_parse_from(argv).unwrap().cmd).expect_err(pair[1]));
-            assert!(err.contains("would both write"), "{pair:?}: {err}");
+            let err = format!("{:#}", run_filter(&Wrap::try_parse_from(argv).unwrap().cmd).expect_err(extra));
+            assert!(err.contains("would both write"), "{pair:?} {extra}: {err}");
         }
-        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing may be written");
+        assert!(!out.exists(), "-o must not even be created");
         let _ = std::fs::remove_dir_all(&root);
     }
 }
