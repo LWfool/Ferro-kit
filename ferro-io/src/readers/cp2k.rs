@@ -279,32 +279,41 @@ fn parse_cell_section(section: &[&str]) -> Result<(Cell, [bool; 3], [usize; 3])>
 /// runs one with gamma = 60 (review 2026-11-13 C1-3). Names and constraints from CP2K master's
 /// `input_cp2k_subsys.F` / `init_cell`; plain HEXAGONAL is HEXAGONAL_GAMMA_60, TETRAGONAL is
 /// TETRAGONAL_AB.
+///
+/// `init_cell` also rebuilds the orientation (a along x, b in the xy plane), so A/B/C vectors
+/// of the right shape but another orientation are refused too. The tolerances (1e-4 relative,
+/// 0.01°) let hand-rounded vectors through: CP2K symmetrises those by that much.
 fn check_symmetry(sym: &str, cell: &Cell) -> Result<()> {
+    if matches!(sym, "NONE" | "TRICLINIC") {
+        return Ok(());
+    }
     let [a, b, c] = cell.lengths();
     let [al, be, ga] = cell.angles();
-    let len = |x: f64, y: f64| (x - y).abs() <= 1e-6 * x.max(y);
-    let ang = |x: f64, y: f64| (x - y).abs() <= 1e-4;
-    let right = ang(al, 90.0) && ang(be, 90.0) && ang(ga, 90.0);
+    let len = |x: f64, y: f64| (x - y).abs() <= 1e-4 * x.max(y);
+    let ang = |x: f64, y: f64| (x - y).abs() <= 1e-2;
+    let ab90 = ang(al, 90.0) && ang(be, 90.0);
+    let right = ab90 && ang(ga, 90.0);
     let (ok, shape) = match sym {
-        "NONE" | "TRICLINIC" => (true, ""),
         "MONOCLINIC" => (ang(al, 90.0) && ang(ga, 90.0), "alpha = gamma = 90"),
-        "MONOCLINIC_GAMMA_AB" => (len(a, b) && ang(al, 90.0) && ang(be, 90.0), "a = b, alpha = beta = 90"),
+        "MONOCLINIC_GAMMA_AB" => (len(a, b) && ab90, "a = b, alpha = beta = 90"),
         "ORTHORHOMBIC" => (right, "alpha = beta = gamma = 90"),
         "TETRAGONAL" | "TETRAGONAL_AB" => (right && len(a, b), "a = b, all angles 90"),
         "TETRAGONAL_AC" => (right && len(a, c), "a = c, all angles 90"),
         "TETRAGONAL_BC" => (right && len(b, c), "b = c, all angles 90"),
         "CUBIC" => (right && len(a, b) && len(a, c), "a = b = c, all angles 90"),
-        "HEXAGONAL" | "HEXAGONAL_GAMMA_60" => (len(a, b) && ang(al, 90.0) && ang(be, 90.0) && ang(ga, 60.0),
-                                               "a = b, alpha = beta = 90, gamma = 60"),
-        "HEXAGONAL_GAMMA_120" => (len(a, b) && ang(al, 90.0) && ang(be, 90.0) && ang(ga, 120.0),
-                                  "a = b, alpha = beta = 90, gamma = 120"),
+        "HEXAGONAL" | "HEXAGONAL_GAMMA_60" => (len(a, b) && ab90 && ang(ga, 60.0), "a = b, alpha = beta = 90, gamma = 60"),
+        "HEXAGONAL_GAMMA_120" => (len(a, b) && ab90 && ang(ga, 120.0), "a = b, alpha = beta = 90, gamma = 120"),
         "RHOMBOHEDRAL" => (len(a, b) && len(a, c) && ang(al, be) && ang(al, ga), "a = b = c, alpha = beta = gamma"),
         _ => bail!("unknown &CELL SYMMETRY {sym}"),
     };
-    if !ok {
-        bail!("&CELL SYMMETRY {sym}: CP2K rebuilds the cell as {shape}, but the cell given has \
-               a b c = {a:.6} {b:.6} {c:.6} Å, alpha beta gamma = {al:.4} {be:.4} {ga:.4}°; ferro does \
-               not symmetrise, so write the cell in that shape or drop SYMMETRY");
+    let standard = Cell::from_lengths_angles(a, b, c, al, be, ga)?;
+    let oriented = (cell.matrix - standard.matrix).abs().max() <= 1e-4 * a.max(b).max(c);
+    if !ok || !oriented {
+        let what = if ok { "a along x and b in the xy plane".to_string() } else { shape.to_string() };
+        bail!("&CELL SYMMETRY {sym}: CP2K rebuilds the cell with {what}, but the cell given has \
+               a b c = {a:.6} {b:.6} {c:.6} Å, alpha beta gamma = {al:.4} {be:.4} {ga:.4}°{}; ferro \
+               does not symmetrise, so write the cell that way or drop SYMMETRY",
+              if ok { " in another orientation" } else { "" });
     }
     Ok(())
 }
@@ -468,21 +477,28 @@ mod tests {
         let abc = "      A 2.87 0.0  0.0\n      B 0.0  2.87 0.0\n      C 0.0  0.0  2.87\n";
         assert!(FE_INP.contains(abc));
         let read = |cell: &str, k: usize| read_cp2k_inp(&tmp(&format!("sym_{k}.inp"), &FE_INP.replace(abc, cell)));
+        // (input, gamma read back)
         let ok = [
-            "      ABC 2.87 2.87 2.87\n      SYMMETRY CUBIC\n",
-            "      ABC 3 3 5\n      ALPHA_BETA_GAMMA 90 90 60\n      SYMMETRY hexagonal\n",
-            "      ABC 3 3 5\n      ALPHA_BETA_GAMMA 90 90 120\n      SYMMETRY HEXAGONAL_GAMMA_120\n",
-            "      ABC 3 4 5\n      ALPHA_BETA_GAMMA 90 100 90\n      SYMMETRY MONOCLINIC\n",
-            "      ABC 3 4 5\n      ALPHA_BETA_GAMMA 70 80 100\n      SYMMETRY NONE\n",
+            ("      ABC 2.87 2.87 2.87\n      SYMMETRY CUBIC\n", 90.0),
+            ("      ABC 3 3 5\n      ALPHA_BETA_GAMMA 90 90 60\n      SYMMETRY hexagonal\n", 60.0),
+            ("      ABC 3 3 5\n      ALPHA_BETA_GAMMA 90 90 120\n      SYMMETRY HEXAGONAL_GAMMA_120\n", 120.0),
+            ("      ABC 3 4 5\n      ALPHA_BETA_GAMMA 90 100 90\n      SYMMETRY MONOCLINIC\n", 90.0),
+            ("      ABC 3 4 5\n      ALPHA_BETA_GAMMA 70 80 100\n      SYMMETRY NONE\n", 100.0),
+            // sqrt(3)/2 * 3 written to 4 decimals: CP2K symmetrises it, ferro takes it as written
+            ("      A 3 0 0\n      B 1.5 2.5981 0\n      C 0 0 5\n      SYMMETRY HEXAGONAL\n", 60.0),
         ];
-        for (k, cell) in ok.iter().enumerate() {
-            assert!(read(cell, k).is_ok(), "{cell}");
+        for (k, (cell, gamma)) in ok.iter().enumerate() {
+            let traj = read(cell, k).unwrap_or_else(|e| panic!("{cell}: {e:#}"));
+            let g = traj.first().unwrap().cell.as_ref().unwrap().angles()[2];
+            assert!((g - gamma).abs() < 1e-2, "{cell}: gamma {g}");
         }
         let bad = [
             ("      ABC 3 3 5\n      SYMMETRY HEXAGONAL\n", "gamma = 60"),
             ("      ABC 2.87 2.87 3\n      SYMMETRY CUBIC\n", "a = b = c"),
             ("      A 2.87 0 0\n      B 1 2.87 0\n      C 0 0 2.87\n      SYMMETRY ORTHORHOMBIC\n", "= 90"),
             ("      ABC 3 3 3\n      SYMMETRY TRIGONAL\n", "unknown &CELL SYMMETRY TRIGONAL"),
+            // Right shape, other orientation: CP2K runs diag(3, 4, 5)
+            ("      A 0 3 0\n      B 4 0 0\n      C 0 0 5\n      SYMMETRY ORTHORHOMBIC\n", "in another orientation"),
         ];
         for (k, (cell, want)) in bad.iter().enumerate() {
             let err = format!("{:#}", read(cell, 10 + k).unwrap_err());
