@@ -73,20 +73,7 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
     }
 
     // ── &CELL ─────────────────────────────────────────────────────────────────
-    // Only at &SUBSYS's own level (depth 1): the &SUBSYS/&PRINT/&CELL print key, written
-    // before the real &CELL, used to be taken for it and a valid input refused (review
-    // 2026-11-13 C1-9)
-    let mut depth = 0usize;
-    let cell_start = subsys.iter().position(|l| {
-        let top = depth == 1;
-        if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("&end")) {
-            depth = depth.saturating_sub(1);
-        } else if l.starts_with('&') {
-            depth += 1;
-        }
-        top && l.eq_ignore_ascii_case("&cell")
-    }).context("&CELL not found")?;
-    let cell_end = find_end(subsys, cell_start).context("&END CELL not found")?;
+    let (cell_start, cell_end) = top_level_section(subsys, "&cell")?.context("&CELL not found")?;
     let cell_section: &[&str] = &subsys[cell_start..=cell_end];
 
     let (unit_cell, pbc, cell_muc) = parse_cell_section(cell_section)?;
@@ -95,11 +82,8 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
     // the cell, the &TOPOLOGY one only replicates the coordinates; when the latter is not 1 1 1 the two
     // must agree (CP2K aborts too). The &CELL one alone is legal: the coordinates already fill the
     // supercell. CP2K's restart files reset both to 1 1 1 and write the full cell and coordinates
-    let topo_muc = match subsys.iter().position(|l| l.eq_ignore_ascii_case("&topology")) {
-        Some(t) => {
-            let end = find_end(subsys, t).context("&END TOPOLOGY not found")?;
-            multiple_unit_cell(&subsys[t..=end])?
-        }
+    let topo_muc = match top_level_section(subsys, "&topology")? {
+        Some((t, end)) => multiple_unit_cell(&subsys[t..=end])?,
         None => [1; 3],
     };
     if topo_muc != [1; 3] && topo_muc != cell_muc {
@@ -118,9 +102,7 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
     };
 
     // ── &COORD ────────────────────────────────────────────────────────────────
-    let coord_start = subsys.iter().position(|l| l.eq_ignore_ascii_case("&coord"))
-        .context("&COORD not found")?;
-    let coord_end = find_end(subsys, coord_start).context("&END COORD not found")?;
+    let (coord_start, coord_end) = top_level_section(subsys, "&coord")?.context("&COORD not found")?;
     let coord_section: &[&str] = &subsys[coord_start..=coord_end];
 
     // &COORD 的两个关键字。UNIT 默认 angstrom；SCALED 默认假、单写即真
@@ -363,6 +345,28 @@ fn cp2k_logical(value: Option<&str>, lone: bool) -> Result<bool> {
 }
 
 /// `lines` are the trimmed, comment-stripped lines of `parse_cp2k`.
+/// The `name` section (`&cell`, matched as the whole line) directly inside `subsys`, whose
+/// line 0 is `&SUBSYS`, as (start, end) line indices. Nested sections are skipped whole: the
+/// `&SUBSYS/&PRINT/&CELL` print key before the real `&CELL` used to be taken for it and a valid
+/// input refused, and a `&COORD` nested in a colvar is no structure either (review 2026-11-13
+/// C1-9).
+fn top_level_section(subsys: &[&str], name: &str) -> Result<Option<(usize, usize)>> {
+    let mut j = 1;
+    while j < subsys.len() {
+        let l = subsys[j];
+        if l.starts_with('&') && !l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("&end")) {
+            let end = find_end(subsys, j).with_context(|| format!("no &END for {l}"))?;
+            if l.eq_ignore_ascii_case(name) {
+                return Ok(Some((j, end)));
+            }
+            j = end + 1;
+        } else {
+            j += 1;
+        }
+    }
+    Ok(None)
+}
+
 fn find_end(lines: &[&str], start: usize) -> Option<usize> {
     let mut depth = 0usize;
     for (j, l) in lines[start..].iter().enumerate() {
@@ -490,11 +494,18 @@ mod tests {
     /// taken for the cell, and the input refused
     #[test]
     fn the_cell_print_key_is_not_the_cell() {
-        let print = "  &SUBSYS\n    &PRINT\n      &CELL\n        UNIT angstrom\n      &END CELL\n    &END PRINT\n";
-        let text = FE_INP.replace("  &SUBSYS\n", print);
-        assert!(text.contains(print));
+        // A &PRINT/&CELL print key and a colvar's nested &COORD (x y z, no kind) before the
+        // real sections, and a real &CELL with PERIODIC that must still be read
+        let nested = "  &SUBSYS\n    &PRINT\n      &CELL\n        UNIT angstrom\n      &END CELL\n    &END PRINT\n    \
+                      &COLVAR\n      &RMSD\n        &FRAME\n          &COORD\n            0.0 0.0 0.0\n          \
+                      &END COORD\n        &END FRAME\n      &END RMSD\n    &END COLVAR\n";
+        let text = FE_INP.replace("  &SUBSYS\n", nested).replace("      C 0.0  0.0  2.87\n", "      C 0.0  0.0  2.87\n      PERIODIC XY\n");
+        assert!(text.contains(nested) && text.contains("PERIODIC XY"));
         let traj = read_cp2k_inp(&tmp("print_cell.inp", &text)).unwrap();
-        assert!((traj.first().unwrap().cell.as_ref().unwrap().lengths()[0] - 2.87).abs() < 1e-9);
+        let f = traj.first().unwrap();
+        assert!((f.cell.as_ref().unwrap().lengths()[0] - 2.87).abs() < 1e-9);
+        assert_eq!(f.n_atoms(), 2);
+        assert_eq!(f.pbc, [true, true, false]);
     }
 
     /// Review 2026-11-13 C1-7: `ELEMENT_SYMBOL` was not read, and `ELEMENT fe` became element `fe`
