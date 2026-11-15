@@ -33,16 +33,8 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
         .find(|n| n.name == "system")
         .context("&SYSTEM namelist not found")?
         .entries.iter()
-        .map(|(k, v)| {
-            // `celldm = 10.0` without a subscript is Fortran for celldm(1) (review 2026-11-13 C1-4);
-            // a later entry overrides an earlier one, as in Fortran
-            let k = if k == "celldm" { "celldm(1)".to_string() } else { k.clone() };
-            if k.starts_with("celldm(") && k.contains(':') {
-                bail!("{k} = {v}: subscript ranges are not supported, write celldm(1) = ...");
-            }
-            Ok((k, v.trim_matches('\'').trim_matches('"').to_string()))
-        })
-        .collect::<Result<_>>()?;
+        .map(|(k, v)| (k.clone(), v.trim_matches('\'').trim_matches('"').to_string()))
+        .collect();
     // 写了却解析不了要报错：以前回落 0，空白分隔切坏的值会让非零 ibrav 蒙混过关。
     // 缺省也报错：INPUT_PW 标 ibrav 为 REQUIRED，回落 0 会把丢掉的 &SYSTEM 内容藏起来
     let s = sys.get("ibrav").context("ibrav missing in &SYSTEM (pw.x requires it)")?;
@@ -254,13 +246,31 @@ fn parse_namelists(lines: &[&str]) -> Result<Vec<(Namelist, std::ops::RangeInclu
         let entries = namelist_items(&body[..end]).into_iter()
             .filter_map(|item| {
                 let (k, v) = item.split_once('=')?;
-                (!k.is_empty()).then(|| (k.to_lowercase(), v.to_string()))
+                (!k.is_empty()).then(|| Ok((celldm_key(&k.to_lowercase())?, v.to_string())))
             })
-            .collect();
+            .collect::<Result<_>>()?;
         out.push((Namelist { name: name.to_lowercase(), entries }, first_idx..=i));
         i += 1;
     }
     Ok(out)
+}
+
+/// `celldm` keys in one spelling, so that every reader of the namelist sees `celldm(1)`:
+/// Fortran takes `celldm = 10.26` (no subscript) and `celldm(01)` for element 1 (review
+/// 2026-11-13 C1-4). A range that covers element 1 with other elements (`celldm(1:2)`) is an
+/// error; one that does not (`celldm(2:3)`, unused with ibrav = 0) stays as written. Other keys
+/// pass unchanged.
+fn celldm_key(k: &str) -> Result<String> {
+    let Some(rest) = k.strip_prefix("celldm") else { return Ok(k.to_string()) };
+    if rest.is_empty() { return Ok("celldm(1)".into()); }
+    let Some(sub) = rest.strip_prefix('(').and_then(|r| r.strip_suffix(')')) else { return Ok(k.to_string()) };
+    let (lo, hi) = sub.split_once(':').unwrap_or((sub, sub));
+    let bound = |b: &str, empty: i64| if b.is_empty() { Ok(empty) } else { b.parse::<i64>() };
+    let (Ok(lo), Ok(hi)) = (bound(lo, 1), bound(hi, 6)) else { return Ok(k.to_string()) };
+    if lo == hi { return Ok(format!("celldm({lo})")); }
+    anyhow::ensure!(!(lo..=hi).contains(&1),
+                    "{k}: a subscript range over celldm(1) is not supported, write celldm(1) = ...");
+    Ok(k.to_string())
 }
 
 /// namelist 正文里引号外第一个 `/` 或 `&` 的字节位置（`pseudo_dir='./pp/'` 里的
@@ -307,7 +317,8 @@ fn namelist_items(line: &str) -> Vec<String> {
     let mut items: Vec<String> = Vec::new();
     for w in words {
         match items.last_mut() {
-            Some(last) if last.ends_with('=') || w.starts_with('=') => last.push_str(&w),
+            // `celldm (1) = ...`: a subscript after a blank belongs to the name before it
+            Some(last) if last.ends_with('=') || w.starts_with('=') || w.starts_with('(') => last.push_str(&w),
             _ => items.push(w),
         }
     }
@@ -558,6 +569,13 @@ CELL_PARAMETERS {angstrom}
         assert!((a1(", celldm = 10.26") - b).abs() < 1e-6, "celldm = 10.26 was not read as celldm(1)");
         assert!((a1(", celldm(1)=1.0, celldm=10.26") - b).abs() < 1e-6, "the later celldm should win");
         assert!((a1(", celldm=1.0, celldm(1)=10.26") - b).abs() < 1e-6, "the later celldm(1) should win");
+        for sys in [", celldm (1) = 10.26", ", celldm(01)=10.26", ", celldm(+1)=10.26", ", celldm(1:1)=10.26",
+                    ", celldm(1)=10.26, celldm(2:3)=1.0, 1.0"] {
+            assert!((a1(sys) - b).abs() < 1e-6, "{sys:?} was not read as celldm(1) = 10.26");
+        }
+        // every reader of the namelist sees the one spelling, ferro.jobs included
+        let parts = parse_qe_input_parts("&SYSTEM\n celldm = 10.26 /\n").unwrap();
+        assert_eq!(parts.namelists[0].entries, [("celldm(1)".to_string(), "10.26".to_string())]);
     }
 
     #[test]
@@ -589,7 +607,9 @@ CELL_PARAMETERS {angstrom}
             ("未知选项", si("", "CELL_PARAMETERS {bohrr}", FCC_BOHR, "ATOMIC_POSITIONS crystal", P), "unknown"),
             ("alat 胞缺 celldm", si("", "CELL_PARAMETERS alat", FCC_UNIT, "ATOMIC_POSITIONS crystal", P), "celldm"),
             ("celldm with a subscript range", si(", celldm(1:2)=10.26, 1.0", "CELL_PARAMETERS alat", FCC_UNIT,
-                                                 "ATOMIC_POSITIONS crystal", P), "subscript ranges"),
+                                                 "ATOMIC_POSITIONS crystal", P), "subscript range"),
+            ("bare celldm with angstrom", si(", celldm=10.26", "CELL_PARAMETERS angstrom", FCC_ANG,
+                                             "ATOMIC_POSITIONS crystal", P), "given twice"),
             ("坐标解析失败", si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal",
                                "Si 0 0 0\nSi 0.25 x 0.25"), "ATOMIC_POSITIONS line"),
             ("原子数与 nat 不符", si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal",

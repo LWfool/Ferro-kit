@@ -226,7 +226,7 @@ class QeGenerator(Generator):
         # 会静默定出另一个胞；结构属于程序改写的量
         qe.set("system", "ibrav", 0)
         for key in list(qe.namelists.get("system", {})):
-            if re.fullmatch(r"celldm\(\d\)|a|b|c|cosab|cosac|cosbc", key):
+            if re.fullmatch(r"celldm(\(.*\))?|a|b|c|cosab|cosac|cosbc", key):
                 qe.delete("system", key)
         if qe.get("system", "ecutwfc") is None:
             suggested = max(p[2] for p in chosen.values())
