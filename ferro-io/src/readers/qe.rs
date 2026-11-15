@@ -33,8 +33,16 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
         .find(|n| n.name == "system")
         .context("&SYSTEM namelist not found")?
         .entries.iter()
-        .map(|(k, v)| (k.clone(), v.trim_matches('\'').trim_matches('"').to_string()))
-        .collect();
+        .map(|(k, v)| {
+            // `celldm = 10.0` without a subscript is Fortran for celldm(1) (review 2026-11-13 C1-4);
+            // a later entry overrides an earlier one, as in Fortran
+            let k = if k == "celldm" { "celldm(1)".to_string() } else { k.clone() };
+            if k.starts_with("celldm(") && k.contains(':') {
+                bail!("{k} = {v}: subscript ranges are not supported, write celldm(1) = ...");
+            }
+            Ok((k, v.trim_matches('\'').trim_matches('"').to_string()))
+        })
+        .collect::<Result<_>>()?;
     // 写了却解析不了要报错：以前回落 0，空白分隔切坏的值会让非零 ibrav 蒙混过关。
     // 缺省也报错：INPUT_PW 标 ibrav 为 REQUIRED，回落 0 会把丢掉的 &SYSTEM 内容藏起来
     let s = sys.get("ibrav").context("ibrav missing in &SYSTEM (pw.x requires it)")?;
@@ -537,6 +545,21 @@ CELL_PARAMETERS {angstrom}
         assert_eq!(old[0].0.entries, [("ibrav".into(), "0".into())], "旧式 &END 结束");
     }
 
+    /// `celldm = 10.26` without a subscript sets celldm(1) (Fortran namelist), and the later of
+    /// `celldm` / `celldm(1)` wins. Before the fix the key was not seen and the cell fell back to
+    /// Bohr: a = 0.5292 Å (review 2026-11-13 C1-4).
+    #[test]
+    fn celldm_without_a_subscript_is_celldm_1() {
+        let a1 = |sys: &str| {
+            let t = parse_qe(&si(sys, "CELL_PARAMETERS", FCC_UNIT, "ATOMIC_POSITIONS crystal", P)).unwrap();
+            t.first().unwrap().cell.as_ref().unwrap().matrix[(0, 1)]
+        };
+        let b = 2.714679078854; // 0.5 × 10.26 Bohr, as in test_card_options_and_units_match_pw_x
+        assert!((a1(", celldm = 10.26") - b).abs() < 1e-6, "celldm = 10.26 was not read as celldm(1)");
+        assert!((a1(", celldm(1)=1.0, celldm=10.26") - b).abs() < 1e-6, "the later celldm should win");
+        assert!((a1(", celldm=1.0, celldm(1)=10.26") - b).abs() < 1e-6, "the later celldm(1) should win");
+    }
+
     #[test]
     fn test_input_parts_round_trip() {
         let parts = parse_qe_input_parts(WATER_QE).unwrap();
@@ -565,6 +588,8 @@ CELL_PARAMETERS {angstrom}
             ("crystal_sg", si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal_sg", P), "crystal_sg"),
             ("未知选项", si("", "CELL_PARAMETERS {bohrr}", FCC_BOHR, "ATOMIC_POSITIONS crystal", P), "unknown"),
             ("alat 胞缺 celldm", si("", "CELL_PARAMETERS alat", FCC_UNIT, "ATOMIC_POSITIONS crystal", P), "celldm"),
+            ("celldm with a subscript range", si(", celldm(1:2)=10.26, 1.0", "CELL_PARAMETERS alat", FCC_UNIT,
+                                                 "ATOMIC_POSITIONS crystal", P), "subscript ranges"),
             ("坐标解析失败", si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal",
                                "Si 0 0 0\nSi 0.25 x 0.25"), "ATOMIC_POSITIONS line"),
             ("原子数与 nat 不符", si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal",

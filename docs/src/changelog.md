@@ -92,6 +92,8 @@ command line alike; regenerate it rather than migrating it.
   analytical one; those frames used to come out with no virial, with exit code 0.
 - CP2K MD: two logs of fresh runs concatenated into one file are read; the second run's initial
   configuration used to be taken for VELOCITIES printed to stdout, failing the file.
+- QE input: `celldm = 10.26` without a subscript is read as `celldm(1)`, as Fortran does; the
+  cell used to fall back to Bohr. A subscript range such as `celldm(1:2)` is an error.
 - CP2K input: `&CELL SYMMETRY` is checked. CP2K rebuilds the cell in that shape (`HEXAGONAL`
   sets $\gamma = 60°$), so a cell already in the shape is read as written and any other is an
   error; `ABC 3 3 5` with `SYMMETRY HEXAGONAL` used to be read as an orthogonal cell.
