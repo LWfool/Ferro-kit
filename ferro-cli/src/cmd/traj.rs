@@ -315,8 +315,18 @@ fn run_gr(c: &GrCmd) -> Result<usize> {
         Some((a, b)) => batch::file_label(&[a, b])?,
         None => batch::file_label::<&str>(&[])?,
     };
-    let (results, failures, out) =
-        batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_gr(traj, &params)?))?;
+    let pair_key = pair.as_ref().map(|(a, b)| format!("{a}-{b}"));
+    let (results, failures, out) = batch::drive(&c.common, Some(label), |_, traj, _| {
+        let result = calc_gr(traj, &params)?;
+        // Per input, as angle does: a missing pair skips this input, not the batch
+        // (review 2026-11-13 C5-1)
+        if let Some(key) = &pair_key {
+            if !result.gr.contains_key(key) {
+                return Err(anyhow!("pair '{key}' not found (check the symbols)"));
+            }
+        }
+        Ok(result)
+    })?;
 
     let pair_ref = pair.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
     let tables = batch::stack(&results, |r: &GrResult| Ok(r.to_tables(pair_ref)?))?;

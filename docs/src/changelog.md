@@ -32,6 +32,8 @@ command line alike; regenerate it rather than migrating it.
   integral up to the last lag with a value, and the new `[inputs]` columns `int_integral_to` /
   `cont_integral_to` give that lag time. When the longest lags had no origin with the bond, both
   integrals used to be empty.
+- `ferro traj gr -a X -b Y`: an input without that pair is skipped and named (exit code 1), the
+  others are written, as `angle` does; the whole batch used to stop with no product and no file name.
 - `ferro info` and the `ferro net` tables list elements by atomic number, as every other command
   does: `O, Al, P` where they said `Al, O, P`.
 - `ferro net` tables write counts and site numbers (`count`, `qn`, `m_*`, `cn`, `qn_a`, `cn_a`,

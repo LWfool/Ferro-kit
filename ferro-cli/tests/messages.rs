@@ -45,6 +45,24 @@ fn batch_notes_and_failures() {
     assert!(!text(&out.stdout).contains("Note"), "notes left stdout");
 }
 
+/// Review 2026-11-13 C5-1: an input without the `-a/-b` pair is a failure of that input, as
+/// in `angle`; the batch used to stop after reading every input, with no product and no name.
+#[test]
+fn gr_input_without_the_pair_is_skipped_and_named() {
+    let d = scratch("gr_pair");
+    let nvt = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/70Z30P00A_NVT_5.lammpstrj");
+    let out = ferro(&["traj", "gr", "-i", NPT, nvt, "-a", "Al", "-b", "O",
+                      "-o", d.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(err.lines().any(|l| l.starts_with(&format!("{nvt}: FerroError: "))
+                                && l.contains("Al-O") && l.ends_with("; skipped")), "{err}");
+    let csv = std::fs::read_to_string(d.join("gr_Al-O.csv")).unwrap();
+    let files: Vec<&str> = csv.lines().filter(|l| !l.starts_with('#')).skip(1)
+        .map(|l| l.split(',').next().unwrap()).collect();
+    assert!(!files.is_empty() && files.iter().all(|f| *f == "43Z43P15A_NPT_5"), "{files:?}");
+}
+
 /// The analysis commands' notes and warnings: one line each, sourced to the input or to `ferro`.
 #[test]
 fn analysis_notes_and_warnings() {
