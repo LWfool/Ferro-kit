@@ -38,9 +38,11 @@ several frames of a trajectory (`--number 3`) is safer than on one structure.
 It cannot be combined with `--scan fine-grid` or `--scan finer-grid`, which set
 the same thing.
 
-For QE only `ecutwfc` is scanned. `ecutrho` stays as the template writes it, or
-is the largest UPF suggestion; at a value where the suggestion is below
-4 × `ecutwfc`, that value gets 4 × `ecutwfc` instead (`ferro-py doc job qe`).
+For QE only `ecutwfc` is scanned. `ecutrho` stays as the template writes it;
+otherwise it moves with `ecutwfc` at a fixed dual, as SSSP does: 4 × `ecutwfc`
+when every UPF is norm-conserving, 8 × `ecutwfc` once any is ultrasoft, PAW or
+does not say. The UPF suggestions are not used in a scan, so every step changes
+both cutoffs by the same factor.
 
 ## In which order
 
@@ -62,8 +64,10 @@ tested `ENCUT` in its template (`ferro-py doc job vasp`).
 may be enough, though not necessarily for every element. For `METHOD GAPW`,
 scan `accurate-xcint` as well.
 
-**QE.** Scan `ecutwfc`. `ecutrho` converges easily; the largest UPF suggestion
-(or 4 × `ecutwfc`, whichever is larger) is normally enough.
+**QE.** Scan `ecutwfc`, leaving `ecutrho` out of the sp template so that it
+follows at the fixed dual. Write the chosen pair into your templates; a later
+single point without `ecutrho` fills it in from the UPF suggestions instead
+(`ferro-py doc job qe`).
 
 ## Output layout
 
