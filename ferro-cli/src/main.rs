@@ -86,11 +86,12 @@ fn main() {
 /// short option, "unexpected argument '-1'" with no option named, and `--refine -2` (a valid
 /// value) could not be typed with a space (review 2026-11-13 C5-7). clap 4 has the switch
 /// per argument only; no ferro option has a digit as its short name, so nothing is shadowed.
-/// Options with a fixed value count only: one taking a list (`-i A B`) would read a stray
-/// `-5` as one more input and fail on it as a file, not as a usage error.
+/// Options taking at most one value or a fixed count only: one taking a list (`-i A B`) would
+/// read a stray `-5` as one more input and fail on it as a file, not as a usage error. An
+/// optional single value (`--oo-min [DMIN]`) cannot swallow a second one, so it counts.
 fn allow_negative_values(cmd: clap::Command) -> clap::Command {
     cmd.mut_args(|a| {
-        let fixed = a.get_num_args().is_none_or(|n| n.min_values() == n.max_values());
+        let fixed = a.get_num_args().is_none_or(|n| n.max_values() <= 1 || n.min_values() == n.max_values());
         if a.get_action().takes_values() && fixed { a.allow_negative_numbers(true) } else { a }
     })
     .mut_subcommands(allow_negative_values)

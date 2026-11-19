@@ -201,6 +201,8 @@ fn a_negative_value_reaches_the_range_check() {
         // clap_lex takes `-1e3` as a number but not `-1e-3` (no sign after the e); `--dr=-1e-3` works
         (&["traj", "gr", "-i", NPT, "--dr", "-1e3"][..], "dr"),
         (&["build", "vacuum", "-i", NPT, "--thickness", "-2", "-o", "o"][..], "thickness"),
+        // an optional single value (`num_args = 0..=1`) takes it too
+        (&["dataset", "filter", "-i", NPT, "--oo-min", "-1"][..], "oo-min"),
     ] {
         let out = ferro(args);
         let err = text(&out.stderr);
