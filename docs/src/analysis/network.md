@@ -527,9 +527,11 @@ How the minimum is found:
 1. g(r) of the pair on 0.02 Å bins out to 6 Å (or the minimum-image bound, if smaller), over the same
    frames the analysis uses (`--last-n` applies).
 2. The first peak is the highest point of a 0.10 Å moving average of g(r), as in ASAP3 and nanoCAT; if
-   it does not rise above 1, the pair has no shell.  For a bonded pair the first shell is the tallest
+   g(r) itself never rises above 1, the pair has no shell.  For a bonded pair the first shell is the tallest
    feature, and the average spreads a single-bin spike from an isolated short contact so it does not pass
-   for the shell.  A spike tall enough to survive the average still wins: check the printed peak position.
+   for the shell.  A spike tall enough to survive the average still wins, and so does a second shell
+   taller than the first (a low-coordination first shell, a single crystalline frame): check the printed
+   peak position.
 3. The minimum is searched within 3 Å behind the peak, on the same moving average.  When the
    minimum is an empty gap (g = 0 over a range), the cutoff is the **midpoint of the longest such gap**.
    Inside a true gap every cutoff gives the same coordination numbers; the midpoint keeps away from both
@@ -554,7 +556,7 @@ Special cases:
 | Case | What happens |
 |---|---|
 | The pair does not occur in an input (e.g. `--Al-O=auto` on an Al-free composition) | that input is analysed as usual; the pair shows as `Al-O=-` in `[inputs]` |
-| Both elements occur but the smoothed g(r) never rises above 1 | that input fails (skipped, exit code 1): give the cutoff as a number |
+| Both elements occur but g(r) never rises above 1 | that input fails (skipped, exit code 1): give the cutoff as a number |
 
 An automatic cutoff that reaches further than the usual hand-picked value can make formers share two
 ligands, and the warning `former pair(s) share 2+ ligands (edge-sharing)` then fires: on `43Z43P15A`,

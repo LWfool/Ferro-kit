@@ -37,14 +37,15 @@ pub struct ShellCutoff {
 ///
 /// One g(r) pass serves every pair: `calc_gr` computes all element pairs anyway, and
 /// it is the expensive part. `None` for a pair the trajectory does not contain or whose
-/// smoothed g(r) never rises above 1.
+/// g(r) never rises above 1.
 ///
 /// Uses a coarse bin of about 0.02 Å on purpose: the default 0.002 Å of `GrParams`
 /// gives a noisy curve whose local minima are sampling artefacts rather than
 /// structure. "About": `calc_gr` narrows the request so whole bins fill the range, and
 /// [0.001, 6] Å holds 299.95 steps of 0.02, so the width is 5.999 / 300 = 0.0199967 Å;
-/// a box whose minimum-image bound clamps r_max below 6 Å narrows it again. The minimum is then located on a 0.10 Å moving average, so a few empty
-/// bins in a sparsely sampled tail do not pass for a clean gap.
+/// a box whose minimum-image bound clamps r_max below 6 Å narrows it again. The peak and
+/// the minimum are then both located on a 0.10 Å moving average, so a few empty bins in a
+/// sparsely sampled tail do not pass for a clean gap.
 pub fn first_shell_cutoffs(
     traj: &ferro_core::Trajectory,
     pairs: &[(&str, &str)],
@@ -60,6 +61,11 @@ pub fn first_shell_cutoffs(
 /// The peak/trough search itself, split out so it can be tested on a synthetic curve.
 fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
     if r.len() != g.len() || r.len() < 3 {
+        return None;
+    }
+    // No shell unless the raw curve rises above 1. Checked before smoothing: a narrow
+    // first peak whose 5-bin average stays below 1 is still a shell
+    if !g.iter().any(|&v| v > 1.0) {
         return None;
     }
     // Peak and trough are both searched on a 0.10 Å moving average.
@@ -84,7 +90,12 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
     // right behind it (review C3-1: cutoff 1.611, mean CN 0.04 instead of 1.971 / 4.00).
     // Smoothing spreads such a spike over 5 bins; for a bonded pair the shell is the
     // tallest feature. A spike tall enough to survive that still wins: this is an
-    // estimate, and the caller prints the peak it used. Below 1 there is no shell.
+    // estimate, and the caller prints the peak it used. So does a second shell taller
+    // than the first (a low-coordination first shell, a single crystalline frame): the
+    // old rule guarded against it, the global maximum does not, and the cutoff then lands
+    // behind the second shell. Not met on the glasses and melts this is used on (user
+    // decision, 2026-11-19); `the_tallest_peak_is_taken_even_when_it_is_the_second`
+    // pins it.
     let mut ip = 0;
     for i in 1..g.len() {
         if g[i] > g[ip] {
@@ -92,9 +103,6 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
         }
     }
     let peak_g = g[ip];
-    if peak_g <= 1.0 {
-        return None;
-    }
     let window = ((3.0 / dr) as usize).max(1);
     let hi = (ip + window).min(g.len());
     if ip + 1 >= hi {
@@ -169,6 +177,34 @@ mod tests {
         let s = shell_from_curve(&r, &g).unwrap();
         assert!((s.peak_r - 1.8).abs() < 0.05, "peak at {}", s.peak_r);
         assert!((2.3..2.9).contains(&s.min_r), "trough at {}", s.min_r);
+    }
+
+    /// Known limitation of the global-maximum rule: a second shell taller than the first
+    /// is taken as the first, and the cutoff lands behind it. Kept on purpose (see
+    /// `shell_from_curve`); this test fails if the rule changes, so the change is deliberate
+    #[test]
+    fn the_tallest_peak_is_taken_even_when_it_is_the_second() {
+        let r: Vec<f64> = (0..300).map(|i| i as f64 * 0.02).collect();
+        let g: Vec<f64> = r
+            .iter()
+            .map(|&x| {
+                let first = 2.0 * (-((x - 1.8) / 0.15).powi(2)).exp();
+                let second = 6.0 * (-((x - 3.5) / 0.2).powi(2)).exp();
+                first + second
+            })
+            .collect();
+        let s = shell_from_curve(&r, &g).unwrap();
+        assert!((s.peak_r - 3.5).abs() < 0.05, "peak at {}", s.peak_r);
+        assert!(s.min_r > 3.5, "trough at {}", s.min_r);
+    }
+
+    /// A narrow raw peak above 1 is a shell even when its moving average stays below 1
+    #[test]
+    fn a_narrow_peak_above_one_is_a_shell() {
+        let r: Vec<f64> = (0..200).map(|i| i as f64 * 0.02).collect();
+        let g: Vec<f64> = (0..200).map(|i| if i == 90 { 1.5 } else if i > 130 { 0.2 } else { 0.0 }).collect();
+        let s = shell_from_curve(&r, &g).unwrap();
+        assert!((s.peak_r - 1.8).abs() < 0.05, "peak at {}", s.peak_r);
     }
 
     /// A curve that never rises above 1 has no shell to find.

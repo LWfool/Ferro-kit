@@ -423,8 +423,8 @@ fn resolve_auto(
             continue;
         }
         let s = shell.ok_or_else(|| anyhow!(
-            "--{a}-{b}=auto: g(r) of {a}-{b} has no first peak above 1 in this input \
-             ({a} and {b} are not bonded); give the cutoff as a number"))?;
+            "--{a}-{b}=auto: g(r) of {a}-{b} has no peak above 1 in this input \
+             (or none with a minimum behind it); give the cutoff as a number"))?;
         println!(
             "        {a}-{b} cutoff {:.3} Å  (first shell peak {:.2} Å, g(min) = {:.3})",
             s.min_r, s.peak_r, s.depth

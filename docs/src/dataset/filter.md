@@ -275,12 +275,16 @@ coordination number.
 The cutoff can be derived. Bare `--al6` takes **the first minimum of the Al–O
 g(r) past its first peak** — the outer edge of the first coordination shell —
 computed per system, because compositions differ and so do shell positions. The
-search is the one `ferro net --Al-O=auto` uses (0.10 Å moving average; inside an
+search is the one `ferro net --Al-O=auto` uses (the peak is the highest point of a
+0.10 Å moving average, the minimum is searched on the same average; inside an
 empty gap, its midpoint), see
 [network analysis](../analysis/network.md#automatic-cutoffs-auto). On
 the reference system that gives 2.45 Å against the 2.4 Å normally used by hand.
 The value is always printed, and the mean over systems reported at the end: a
 cutoff that decides which frames die must not be an invisible number.
+Check the printed peak position on data with collapsed frames: an Al–O contact
+well below 1 Å makes a spike that stays the highest point even after averaging,
+and the cutoff then lands right behind it. Give `--al6` a number for such data.
 
 ### `--oo-min` — drop frames with a too-short O–O contact
 
@@ -292,6 +296,9 @@ cutoff that decides which frames die must not be an invisible number.
 | Al–O | 1.81 Å | **2.41 Å** | 0.23 |
 | P–O | 1.51 Å | 2.25 Å | 0.08 |
 | O–O | 2.55 Å | 3.77 Å | **0.72** |
+
+The peaks were measured with the earlier rule (first maximum after g(r) passes 1);
+the current one moves them by about a bin.
 
 O–O does not bond, so its g(r) has no coordination shell — the "first minimum"
 is a shallow feature almost 4 Å out. And healthy frames have their smallest O–O
