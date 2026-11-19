@@ -51,6 +51,7 @@ bader.md 没有的一条：`ChargeGrid` 不对外暴露 ndarray —— 存储用
 | CP2K 模板 | 写 `MOTION/CELL_OPT/TYPE` | CP2K 2026.2 删了这个键，写了即在读输入时 ABORT（不变胞的 GEO_OPT 也中止，因为 `&CELL_OPT` 节总在模板里）。不要写；旧版默认值即 `DIRECT_CELL_OPT`。见 `decisions.md`「`ferro.jobs`」冒烟一段 |
 | QE aimd 模板 | 不设 `nosym` | SVR 热浴的随机速度破坏初始对称性，第 2 步 `checkallsym` 中止；aimd 模板加 `nosym = .true.` |
 | `maturin develop` | 无激活 venv/conda 时报错 | 用 `maturin build` + `pip install <wheel>`，或先激活环境 |
+| `plot/common.py::read` 保留 `file` 列原文 | `converters={"file": str}`：pandas 3 先做 NA 识别再调 converter，`NA` / `null` 照样成 NaN（pandas 2 下才有效，2026-11-19 在 3.1.1 上测试失败） | 该列另以 `dtype=str, keep_default_na=False` 读一遍覆盖；不对全表关 NA（数值列的字面 `NaN` 会成字符串） |
 | `lib.rs` 的 `pyerr` | `e.to_string()` 转 anyhow 错误 | 只剩最外层 context：`conv analyze` 的状态只写 `unreadable (parsing FILE)`，原因（`1 SCF not converged`）丢了。用 `format!("{e:#}")` 带出整条链（2026-10-17 修） |
 
 ## 依赖升级陷阱（2026-08-08）
