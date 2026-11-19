@@ -146,6 +146,18 @@ def test_incar_continuation_edges():
     assert Incar.from_str("A = 1 \\\n\nB = 2\n").keys() == ["A", "B"]
     incar = Incar.from_str("A = 1 \\ # up\nB = 2\nC = 3\n")
     assert incar.keys() == ["A", "B", "C"]
+    # a `\` the line did not continue past is not part of the value
+    for text in ["A = 1 \\\n\nB = 2\n", "A = 1 \\\n# c\nB = 2\n", "A = 1 \\ # up\n",
+                 "A = 1 \\\n; B = 2\n"]:
+        assert Incar.from_str(text)["A"] == "1", text
+    # the blank before a trailing comment stays when one assignment of the line goes
+    for comment_out in [False, True]:
+        incar = Incar.from_str("A = 1 ; B = 2   # c\n")
+        if comment_out:
+            incar.comment_out("B")
+        else:
+            del incar["B"]
+        assert incar.to_str().startswith("A = 1   # c\n"), (comment_out, incar.to_str())
     for text, key, left in [("A = 1 ; \\\nB = 2\n", "B", "A = 1\n"),
                             ("A = 1 ; \\\nB = 2\n", "A", "B = 2\n"),
                             ("A = 1 \\\n; B = 2\n", "B", "A = 1\n")]:

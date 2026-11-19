@@ -139,8 +139,9 @@ class Incar:
         code = _split_comment(self._lines[i])[0]
         for k, a, b in _assignments(code):
             if k == key.upper():
-                # the value as VASP reads it: a `\` continuation is a blank
-                return re.sub(r"\\[ \t]*\n", " ", code[a:b]).strip()
+                # the value as VASP reads it: a `\` continuation is a blank, and so is one
+                # the line did not continue past (a blank line or comment after it)
+                return re.sub(r"\\[ \t]*(\n|$)", " ", code[a:b]).strip()
 
     def get(self, key, default=None):
         return self[key] if key in self else default
@@ -165,10 +166,12 @@ class Incar:
         parts = [p for _, p in _statements(code) if p.strip() and _key(p.split("=")[0]) != key]
         if parts:
             # a `\` that continued the line into the deleted assignment would dangle
+            # the blank between code and a trailing comment stays as written
+            gap = code[len(code.rstrip()):] if comment else ""
             code = re.sub(r"^[ \t]*\\[ \t]*\n", "", ";".join(parts))
-            self._lines[i] = re.sub(r"[\s;\\]+$", "", code) + comment
+            self._lines[i] = re.sub(r"[\s;\\]+$", "", code) + gap + comment
         else:
-            del self._lines[i]   # 行尾注释说的就是这个键，一起删
+            del self._lines[i]   # the trailing comment is about this key, it goes too
         self._index()
 
     def comment_out(self, key):
