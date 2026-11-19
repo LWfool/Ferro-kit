@@ -548,6 +548,12 @@ impl Summary {
         }
     }
 
+    /// Replaces the `ok` of the row just pushed by [`Summary::ok`], for an input whose
+    /// statistics are good but whose product could not be written.
+    pub fn set_status(&mut self, reason: String) {
+        *self.status.last_mut().expect("called after Summary::ok") = reason;
+    }
+
     /// Adds a free-text column value to the row just pushed by [`Summary::ok`].
     ///
     /// For things that are per-input but not numeric — a composition, a clamped

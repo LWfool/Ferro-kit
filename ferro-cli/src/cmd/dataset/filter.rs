@@ -208,6 +208,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
         let (sys, rel) = jobs.iter().find(|(sys, _)| *sys == input.path).expect("an input is one of the jobs");
         filter_one(sys, rel, args, &params)
     });
+    let mut write_failures = 0;
     for (input, one) in done {
         auto_rcuts.extend(one.rcut);
         let mut values = vec![one.n_kept as f64];
@@ -218,10 +219,14 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
             values.push(one.rcut.or(params.al6_rcut).unwrap_or(f64::NAN));
         }
         summary.ok(input.label.clone(), one.n_input, one.n_atoms, &values);
+        if let Some(reason) = one.write_error {
+            summary.set_status(reason);
+            write_failures += 1;
+        }
         results.push((input, one.tables));
     }
     summary.failed(&failed);
-    let failures = failed.len();
+    let failures = failed.len() + write_failures;
     // 自动截断参与了删帧决定，不能是个看不见的数；多 system 时报均值与范围
     if auto_rcuts.len() > 1 {
         let mean = auto_rcuts.iter().sum::<f64>() / auto_rcuts.len() as f64;
@@ -307,6 +312,9 @@ struct FilterOne {
     n_input: usize,
     n_kept: usize,
     n_atoms: usize,
+    /// Why nothing was written under -o, when the system was read and filtered but not
+    /// written; the statistics above still go to the report (review 2026-11-13 C4-3)
+    write_error: Option<String>,
 }
 
 fn filter_one(
@@ -379,33 +387,36 @@ fn filter_one(
         println!();
     }
 
-    let one = FilterOne {
+    let mut one = FilterOne {
         rcut: derived,
         min_oo,
         tables,
         n_input: result.n_input,
         n_kept: result.keep.len(),
         n_atoms: traj.frames.first().map(|f| f.n_atoms()).unwrap_or(0),
+        write_error: None,
     };
 
     let Some(out_root) = &args.output else {
         return Ok(one);
     };
-    if result.keep.is_empty() {
-        bail!("every frame was dropped; nothing to write");
-    }
-
     // 筛过的轨迹替换原轨迹，原数据集不动
-    let kept = traj.subset(&result.keep);
-    let base = out_root.join(rel);
-    write_split(
-        &kept,
-        &base,
-        &filter_split(args)?,
-        args.out_type,
-        args.set_size,
-        args.overwrite,
-    )?;
+    let written = if result.keep.is_empty() {
+        Err(anyhow::anyhow!("every frame was dropped; nothing to write"))
+    } else {
+        write_split(
+            &traj.subset(&result.keep),
+            &out_root.join(rel),
+            &filter_split(args)?,
+            args.out_type,
+            args.set_size,
+            args.overwrite,
+        )
+    };
+    if let Err(e) = written {
+        crate::report::error(sys.display(), format!("{e:#}; skipped"));
+        one.write_error = Some(format!("{e:#}"));
+    }
     println!();
     Ok(one)
 }
@@ -627,6 +638,63 @@ mod tests {
             assert!((p50 - d * 2f64.sqrt()).abs() < 1e-3, "{sys} 的 p50：{r}");
             assert_eq!(cells[col("al6_rcut")].parse::<f64>().unwrap(), 2.3, "{sys} 的截断：{r}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// With -o, a system whose frames are all dropped keeps its statistics in the report, the
+    /// reason in its status, as a read-only run shows them; its row used to vanish
+    /// (review 2026-11-13 C4-3)
+    #[test]
+    fn a_system_emptied_by_the_criteria_keeps_its_report_row() {
+        use ferro_core::{Atom, Cell, Frame};
+        use nalgebra::{Matrix3, Vector3};
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: FilterCmd,
+        }
+        use clap::Parser;
+
+        let root = std::env::temp_dir().join(format!("ferro_c43_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // One AlO6 octahedron per frame, nearest O-O = d·√2: 2.83 Å in a, 2.55 Å in b
+        for (name, d) in [("a", 2.0), ("b", 1.8)] {
+            let cell = Cell::from_matrix(Matrix3::from_diagonal_element(10.0));
+            let frames = (0..3)
+                .map(|_| {
+                    let mut f = Frame::with_cell(cell.clone(), [true; 3]);
+                    let c = Vector3::new(5.0, 5.0, 5.0);
+                    f.set_atoms(vec![Atom::new("Al", c)]);
+                    for k in 0..3 {
+                        for sgn in [1.0, -1.0] {
+                            let mut v = Vector3::zeros();
+                            v[k] = sgn * d;
+                            f.add_atom(Atom::new("O", c + v));
+                        }
+                    }
+                    f.energy = Some(-1.0);
+                    f.set_forces(Some(vec![Vector3::zeros(); 7])).unwrap();
+                    f.stress = Some(Matrix3::zeros());
+                    f
+                })
+                .collect();
+            let t = Trajectory { frames, metadata: Default::default() };
+            ferro_io::write_deepmd_npy(&t, &root.join("in").join(name)).unwrap();
+        }
+        let (inp, out) = (root.join("in"), root.join("out"));
+        let argv = ["filter", "-i", inp.to_str().unwrap(), "-o", out.to_str().unwrap(), "--mkdir", "--oo-min", "2.7"];
+        let w = Wrap::try_parse_from(argv).unwrap();
+        assert_eq!(run_filter(&w.cmd).unwrap(), 1, "the emptied system is a failure");
+        assert!(out.join("a.train").is_dir() && !out.join("b.train").exists());
+
+        let text = std::fs::read_to_string(out.join("filter_min_oo.csv")).unwrap();
+        let row = text.lines().find(|l| l.split_whitespace().nth(1) == Some("b"))
+            .unwrap_or_else(|| panic!("[inputs] lost the b row:\n{text}"));
+        assert!(row.contains("every frame was dropped"), "{row}");
+        let header = text.lines().find(|l| l.contains("min_oo_p50")).expect("no min_oo_p50 column");
+        let at = header.split_whitespace().position(|c| c == "min_oo_p50").unwrap();
+        let p50: f64 = row.split_whitespace().nth(at).unwrap().parse().unwrap();
+        assert!((p50 - 1.8 * 2f64.sqrt()).abs() < 1e-3, "{row}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
