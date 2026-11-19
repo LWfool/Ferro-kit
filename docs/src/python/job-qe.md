@@ -35,7 +35,7 @@ The functional is the one of the UPF files: the template does not set
 | `&CONTROL` | `pseudo_dir` | always | `[qe] pseudo_dir` |
 | `&SYSTEM` | `nat`, `ntyp` | always | from the structure |
 | `&SYSTEM` | `ibrav` | always | 0; `celldm(1..6)`, `A`, `B`, `C`, `cosAB`, `cosAC`, `cosBC` are removed |
-| `&SYSTEM` | `ecutwfc`, `ecutrho` | the template does not set it | the largest suggestion among the UPF files, each key on its own; `ecutrho` at least 4 × `ecutwfc`, and 4 × `ecutwfc` when no UPF suggests one |
+| `&SYSTEM` | `ecutwfc`, `ecutrho` | the template does not set it | the largest suggestion among the UPF files, each key on its own; `ecutrho` at least 4 × `ecutwfc`, and 4 × `ecutwfc` when no UPF suggests one; in a `ferro-py conv` scan of `ecutwfc`, `ecutrho` follows it at a fixed dual instead |
 | `&SYSTEM` | `tot_charge` | always | `--charge` |
 | `&SYSTEM` | `nspin`, `tot_magnetization` | multiplicity above 1 | 2, multiplicity − 1 |
 | `&SYSTEM` | `tot_magnetization` | `--multiplicity 1` given and the template has `nspin = 2` | 0 |
@@ -84,7 +84,10 @@ same when no UPF header suggests an `ecutrho` at all. An
 note (pw.x only warns), at or below `ecutwfc` it is an error (pw.x stops).
 
 Test `ecutwfc` with `ferro-py conv -s qe --scan ecutwfc=…` (`ferro-py doc conv`)
-and write the tested values into your template.
+and write the tested values into your template. In that scan the UPF suggestions
+are not used: a template without `ecutrho` gets 4 × `ecutwfc` when every UPF is
+norm-conserving and 8 × `ecutwfc` otherwise, so each step moves both cutoffs by
+the same factor.
 
 **`opt --vary-cell` (vc-relax) needs `ecutwfc` in the template**; without it the
 job is an error. The cell relaxes with a fixed set of plane waves, so too low a

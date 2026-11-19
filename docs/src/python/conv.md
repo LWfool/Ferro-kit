@@ -66,8 +66,8 @@ scan `accurate-xcint` as well.
 
 **QE.** Scan `ecutwfc`, leaving `ecutrho` out of the sp template so that it
 follows at the fixed dual. Write the chosen pair into your templates; a later
-single point without `ecutrho` fills it in from the UPF suggestions instead
-(`ferro-py doc job qe`).
+single point without `ecutrho` fills it in from the UPF suggestions instead,
+at least 4 × `ecutwfc` (`ferro-py doc job qe`).
 
 ## Output layout
 
