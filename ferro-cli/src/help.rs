@@ -618,8 +618,8 @@ pub fn print_cube_radius() {
         r#"ferro map radius — Hard-Sphere Spatial Occupancy Map
 
   Counts, per voxel, the (frame, atom) pairs with an atom within --radius of
-  the voxel centre, under the minimum-image convention. The criterion is hard
-  and binary, unlike the broadened count `map density` makes.
+  the voxel centre, under the minimum-image convention. Each atom spreads over
+  a hard sphere, where `map density` drops it into its single voxel.
 
 Parameters:
       --nx        INT     Grid points along the a axis                    [50]
