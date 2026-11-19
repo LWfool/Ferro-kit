@@ -147,16 +147,19 @@ fn existence(d: &[f64], r_bond: f64, r_break: f64) -> Vec<bool> {
     }).collect()
 }
 
-/// Correlation time as the running trapezoidal integral's last value, and as the
-/// lag where the function first drops below 1/e (linear interpolation; NaN if it
-/// never does within the lag axis).
-pub fn lifetimes(c: &[f64], dt: f64) -> (f64, f64) {
-    let integral = *cumulative_trapezoid(c, dt).last().expect("C(t) holds lag 0 at least");
+/// `(integral, integral_to, cross)`: the running trapezoidal integral at the last lag
+/// with a value and that lag's time (lags without an origin are NaN and, at the end of
+/// the axis, would make the integral NaN), and the lag where the function first drops
+/// below 1/e (linear interpolation; NaN if it never does within the lag axis).
+pub fn lifetimes(c: &[f64], dt: f64) -> (f64, f64, f64) {
+    let (m_end, integral) = cumulative_trapezoid(c, dt).into_iter().enumerate()
+        .rfind(|(_, v)| !v.is_nan())
+        .expect("C(0) is 1 whenever a pair bonds");
     let target = (-1.0f64).exp();
     let cross = c.windows(2).enumerate().find(|(_, w)| w[0] >= target && w[1] < target)
         .map(|(m, w)| (m as f64 + (w[0] - target) / (w[0] - w[1])) * dt)
         .unwrap_or(f64::NAN);
-    (integral, cross)
+    (integral, m_end as f64 * dt, cross)
 }
 
 // ─── 计算 ────────────────────────────────────────────────────────────────────
@@ -330,12 +333,12 @@ impl BondLifeResult {
         vec![("bondlife".to_string(), c), ("events".to_string(), e)]
     }
 
-    /// `(tau_int_integral, tau_int_1e, tau_cont_integral, tau_cont_1e)` \[fs\] —
-    /// see `lifetimes`.
-    pub fn taus(&self) -> (f64, f64, f64, f64) {
-        let (ii, i1) = lifetimes(&self.c_int, self.params.dt);
-        let (ci, c1) = lifetimes(&self.s_cont, self.params.dt);
-        (ii, i1, ci, c1)
+    /// `[tau_int_integral, int_integral_to, tau_int_1e, tau_cont_integral,
+    /// cont_integral_to, tau_cont_1e]` \[fs\] — see `lifetimes`.
+    pub fn taus(&self) -> [f64; 6] {
+        let (ii, it, i1) = lifetimes(&self.c_int, self.params.dt);
+        let (ci, ct, c1) = lifetimes(&self.s_cont, self.params.dt);
+        [ii, it, i1, ci, ct, c1]
     }
 
     /// Mean number of bonds per frame.
@@ -446,7 +449,7 @@ mod tests {
         let r = calc_bondlife(&traj, &params()).unwrap();
         assert!(r.c_int.iter().chain(&r.s_cont).all(|&v| (v - 1.0).abs() < 1e-12));
         // 永不断的键在 lag 轴内降不到 1/e：交点留空，不外推
-        assert!(lifetimes(&r.c_int, 1.0).1.is_nan());
+        assert!(lifetimes(&r.c_int, 1.0).2.is_nan());
     }
 
     #[test]
@@ -546,8 +549,21 @@ mod tests {
     fn test_lifetimes() {
         // C = e^{-m/4}，dt = 1：1/e 交点在 m = 4（线性插值有小偏差）
         let c: Vec<f64> = (0..20).map(|m| (-(m as f64) / 4.0).exp()).collect();
-        let (_, t1e) = lifetimes(&c, 1.0);
+        let (_, _, t1e) = lifetimes(&c, 1.0);
         assert!((t1e - 4.0).abs() < 0.1, "{t1e}");
+    }
+
+    /// Review 2026-11-13 C3-2: lags without an origin are NaN, and the integral used to be
+    /// the running integral's last value, NaN as soon as the longest lag had none.
+    #[test]
+    fn the_integral_ends_at_the_last_lag_with_a_value() {
+        let c = [1.0, 0.8, f64::NAN, 0.4, f64::NAN, f64::NAN];
+        let (integral, to, _) = lifetimes(&c, 2.0);
+        // trapezoids over 0-1 and 1-3, the NaN at lag 2 bridged as cumulative_trapezoid does
+        assert!((integral - (0.5 * 2.0 * 1.8 + 0.5 * 4.0 * 1.2)).abs() < 1e-12, "{integral}");
+        assert_eq!(to, 6.0, "integrated up to lag 3, t = 6 fs");
+        let (full, full_to, _) = lifetimes(&[1.0, 0.5], 1.0);
+        assert!((full - 0.75).abs() < 1e-12 && full_to == 1.0);
     }
 
     #[test]

@@ -92,6 +92,7 @@ Each input's `[inputs]` row carries two estimates for each function:
 | Column | Definition |
 |---|---|
 | `tau_int_integral`, `tau_cont_integral` | trapezoidal integral of the function up to the longest lag — the integral lifetime $\langle\tau\rangle = \int_0^\infty C\,dt$ used for H-bond lifetimes |
+| `int_integral_to`, `cont_integral_to` | the lag time the integral actually reaches: the longest lag with a value. A lag where no origin has the bond is empty in the csv and skipped; when the last lags are empty the integral stops before `max_lag` |
 | `tau_int_1e`, `tau_cont_1e` | first lag at which the function falls below $1/e$, linearly interpolated — the $\tau_b$ of Yamamoto and Onuki, $N_\text{bond}(\tau_b) = N_\text{bond}(0)/e$ |
 
 Both are in fs (via `--dt`).  **Read them with care:**

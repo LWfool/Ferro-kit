@@ -28,6 +28,10 @@ command line alike; regenerate it rather than migrating it.
   (`0.001234` where it wrote `0.0012`); larger values keep their four decimals. A `msd` slope or
   intercept in that range had one or two digits left, and the `ferro-py plot msd` fit line drawn
   from them was off by up to 5 %. D was not affected (it is printed in scientific notation).
+- `ferro traj bondlife`: the integral lifetimes `tau_int_integral` / `tau_cont_integral` are the
+  integral up to the last lag with a value, and the new `[inputs]` columns `int_integral_to` /
+  `cont_integral_to` give that lag time. When the longest lags had no origin with the bond, both
+  integrals used to be empty.
 - `ferro info` and the `ferro net` tables list elements by atomic number, as every other command
   does: `O, Al, P` where they said `Al, O, P`.
 - `ferro net` tables write counts and site numbers (`count`, `qn`, `m_*`, `cn`, `qn_a`, `cn_a`,
