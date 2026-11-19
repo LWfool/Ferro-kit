@@ -12,7 +12,7 @@
 use anyhow::{anyhow, Result};
 use clap::{Args, Subcommand};
 use ferro_analysis::{
-    calc_angle, calc_bondlife, calc_gr, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove,
+    calc_angle, calc_bondlife, calc_gr, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
     AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
     RotCorrResult, SqParams, SqResult, VacfParams, VacfResult, VanHoveParams, VanHoveResult,
 };
@@ -306,6 +306,14 @@ fn required_dt(dt: Option<f64>, analysis: &str) -> Result<f64> {
     dt.ok_or_else(|| anyhow!("--dt is required for {analysis} (run without -i to see help)"))
 }
 
+/// What `-a/-b/-c` (elements) or `-x/-y/-z` (labels) name, for the missing-pair messages.
+fn type_word(by: GroupBy) -> &'static str {
+    match by {
+        GroupBy::Element => "elements",
+        GroupBy::Label => "labels",
+    }
+}
+
 fn run_gr(c: &GrCmd) -> Result<usize> {
     let (group_by, pair) = c.select.resolve_pair()?;
     let params = c.knobs.params(group_by);
@@ -315,17 +323,19 @@ fn run_gr(c: &GrCmd) -> Result<usize> {
         Some((a, b)) => batch::file_label(&[a, b])?,
         None => batch::file_label::<&str>(&[])?,
     };
-    let pair_key = pair.as_ref().map(|(a, b)| format!("{a}-{b}"));
     let (results, failures, out) = batch::drive(&c.common, Some(label), |_, traj, _| {
-        let result = calc_gr(traj, &params)?;
         // Per input, as angle does: a missing pair skips this input, not the batch
-        // (review 2026-11-13 C5-1)
-        if let Some(key) = &pair_key {
-            if !result.gr.contains_key(key) {
-                return Err(anyhow!("pair '{key}' not found (check the symbols)"));
+        // (review 2026-11-13 C5-1). Checked on the first frame's types before the g(r) is
+        // computed: calc_gr makes a pair of every two of them. GrResult::to_tables checks
+        // again for library callers
+        if let (Some((a, b)), Some(first)) = (&pair, traj.frames.first()) {
+            let types = sorted_types(first, group_by)?;
+            if !types.contains(a) || !types.contains(b) {
+                return Err(anyhow!("pair '{a}-{b}' not found: this input has {} {}",
+                                   type_word(group_by), types.join(", ")));
             }
         }
-        Ok(result)
+        Ok(calc_gr(traj, &params)?)
     })?;
 
     let pair_ref = pair.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
@@ -521,7 +531,8 @@ fn run_angle(c: &AngleCmd) -> Result<usize> {
             result.hist.retain(|k, _| k == key1 || k == key2);
             if result.hist.is_empty() {
                 return Err(anyhow!(
-                    "triplet '{key1}' not found (check the symbols and that the centre is the middle one)"
+                    "triplet '{key1}' not found (the centre goes in the middle): this input has {} {}",
+                    type_word(group_by), result.elements.join(", ")
                 ));
             }
         }

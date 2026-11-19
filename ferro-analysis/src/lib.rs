@@ -13,7 +13,7 @@ pub use network::{Bin, NetworkResult, calc_network, calc_network_typed, AtomType
 pub use dft::{BaderAnalyzer, BaderMethod, BaderParams, BaderResult,
               ChgSdfParams, ChgSdfResult, ChgSdfFamily, ChgRmsdStats, calc_chg_sdf};
 pub use md::{
-    GrParams, GrResult, GroupBy, calc_gr,
+    GrParams, GrResult, GroupBy, calc_gr, sorted_types,
     SqParams, SqResult, SqWeighting, calc_sq_from_gr,
     MsdFit, MsdParams, MsdResult, calc_msd,
     AngleParams, AngleResult, calc_angle,

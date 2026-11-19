@@ -49,7 +49,7 @@ pub(super) fn group_key(atom: ferro_core::AtomRef<'_>, by: GroupBy) -> &str {
 /// Refuses a key holding `-`: pair and triplet keys are joined with `-` and split back on the
 /// first one, so `O-b` + `Si` would come out as `O` / `b-Si`, and `A-B` + `C` would merge
 /// with `A` + `B-C`. Element symbols never hold one; only site labels can.
-pub(super) fn sorted_types(frame: &ferro_core::Frame, by: GroupBy) -> ferro_core::Result<Vec<String>> {
+pub fn sorted_types(frame: &ferro_core::Frame, by: GroupBy) -> ferro_core::Result<Vec<String>> {
     let mut set = std::collections::HashSet::new();
     for a in frame.atoms() {
         set.insert(group_key(a, by).to_string());
@@ -425,6 +425,8 @@ impl GrResult {
         let keys: Vec<String> = match pair {
             Some((a, b)) => {
                 let key = format!("{a}-{b}");
+                // For library callers: the CLI checks the pair per input before calc_gr
+                // (ferro-cli cmd/traj.rs run_gr) and so never reaches this
                 if !self.gr.contains_key(&key) {
                     return Err(ChemError(format!(
                         "pair '{key}' not present in the trajectory"

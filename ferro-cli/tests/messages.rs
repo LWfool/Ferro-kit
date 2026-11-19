@@ -56,7 +56,8 @@ fn gr_input_without_the_pair_is_skipped_and_named() {
     assert_eq!(out.status.code(), Some(1));
     let err = text(&out.stderr);
     assert!(err.lines().any(|l| l.starts_with(&format!("{nvt}: FerroError: "))
-                                && l.contains("Al-O") && l.ends_with("; skipped")), "{err}");
+                                && l.contains("pair 'Al-O' not found: this input has elements O, P, Zn")
+                                && l.ends_with("; skipped")), "{err}");
     let csv = std::fs::read_to_string(d.join("gr_Al-O.csv")).unwrap();
     let files: Vec<&str> = csv.lines().filter(|l| !l.starts_with('#')).skip(1)
         .map(|l| l.split(',').next().unwrap()).collect();

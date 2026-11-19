@@ -32,7 +32,7 @@ pub mod shell;
 
 pub(crate) mod util;
 
-pub use gr::{GrParams, GrResult, GroupBy, calc_gr};
+pub use gr::{GrParams, GrResult, GroupBy, calc_gr, sorted_types};
 pub use sq::{SqParams, SqResult, SqWeighting, calc_sq_from_gr};
 pub use msd::{MsdFit, MsdParams, MsdResult, calc_msd};
 pub use angle::{AngleParams, AngleResult, calc_angle};
