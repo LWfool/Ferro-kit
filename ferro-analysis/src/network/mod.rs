@@ -1645,8 +1645,9 @@ mod tests {
         assert!(sums.contains_key("P") && sums.contains_key("Al")
                     && sums.contains_key("O") && sums.contains_key("Zn"),
                 "形成子、配体、修饰子都要在表里: {sums:?}");
-        // 容差取 CSV 自己的精度:`Column::cell` 按 {:.6e} 渲染,1/3 写成 3.333333e-1,
-        // 三个相加就是 0.9999999。恒等式在 f64 上是精确的,下面顺带验一遍
+        // The tolerance is the CSV's own precision: `Column::cell` renders {:.10e}, so 1/3
+        // is 3.3333333333e-1 and three of them add to 0.9999999999. The identity is exact
+        // in f64, checked right below
         for (elem, sum) in &sums {
             assert!((sum - 1.0).abs() < 1e-6, "{elem} 的 fraction 求和为 {sum}, 应为 1");
         }

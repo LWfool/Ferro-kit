@@ -291,7 +291,7 @@ runs.
 
 What has been checked, so a doubtful result can be narrowed down: the FFT sum against a direct $O(N^2)$ sum
 (NPT triclinic box with boundary crossings, and non-periodic; to $10^{-9}$ Å²), and two example LAMMPS
-trajectories (NPT, NVT) against an independent numpy implementation (within the csv's 7 significant digits).
+trajectories (NPT, NVT) against an independent numpy implementation (within the 7 significant digits the csv then carried).
 
 The independent check reads the dump with ASE, unwraps with TOR, and averages every origin directly —
 no FFT.  To repeat it on your own trajectory (`python` with numpy and ASE):

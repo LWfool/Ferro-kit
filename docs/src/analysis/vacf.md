@@ -131,7 +131,7 @@ let result = calc_vacf(&traj, &params)?;
 ## Verification
 
 Checked against a direct all-origin sum (to $10^{-12}$) and, on synthetic velocities, against an independent
-numpy implementation (within the csv's 7 significant digits, all columns).
+numpy implementation (within the 7 significant digits the csv then carried, all columns).
 
 The numpy reference, for velocities `v` of shape (frames, atoms, 3) in Å/fs:
 

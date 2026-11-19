@@ -621,4 +621,4 @@ column.
 That block is for people to read — `pandas.read_csv(comment="#")` drops it, so **anything a script has to
 parse is always a column** and is never hidden in a comment.
 
-Numbers are formatted uniformly as `{:.6e}`, and **NaN renders as an empty field** (under a column union, a column an input lacks is empty, not 0).
+Numbers are formatted uniformly as `{:.10e}` (11 significant digits), and **NaN renders as an empty field** (under a column union, a column an input lacks is empty, not 0).

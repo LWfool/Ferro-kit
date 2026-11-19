@@ -38,7 +38,7 @@ def test_structure_files_have_no_results():
 def test_write_table(tmp_path):
     path = tmp_path / "t.csv"
     ferro.write_table(str(path), [("label", ["a", "b"]), ("de", [1.5, float("nan")])], meta=["ref: b"])
-    assert path.read_text() == "# ref: b\nlabel,de\na,1.500000e0\nb,\n", "NaN 写成空字段，数值格式同 ferro 的其他产物"
+    assert path.read_text() == "# ref: b\nlabel,de\na,1.5000000000e0\nb,\n", "NaN 写成空字段，数值格式同 ferro 的其他产物"
     with pytest.raises(RuntimeError, match="refusing to write"):
         ferro.write_table(str(path), [("a", [1.0]), ("b", [1.0, 2.0])])
     with pytest.raises(RuntimeError, match="all numbers or all strings"):

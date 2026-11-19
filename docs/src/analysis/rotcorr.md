@@ -200,7 +200,7 @@ let result = calc_rotcorr(&traj, &params)?;
 
 Checked against a direct average with and without invalid frames (to $10^{-10}$, NaN at the same lags),
 against the analytic $C_2$ of a rigid rotating $PO_4$ tetrahedron, and on an example glass trajectory against
-an independent numpy implementation ($5\times10^{-8}$, the csv precision; NaN positions identical).
+an independent numpy implementation ($5\times10^{-8}$, the csv precision of the time; NaN positions identical).
 
 The numpy reference, given orientation vectors `U` of shape (frames, molecules, 3) with zero rows where
 there is no neighbour:

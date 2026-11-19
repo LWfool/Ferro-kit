@@ -501,7 +501,7 @@ pub fn write_all(
 /// source of truth.
 ///
 /// Values are stored pre-formatted as text. This block is read by humans, not by
-/// `read_csv`, and `{:.6e}` turns "5 frames" into `5.000000e0`.
+/// `read_csv`, and `{:.10e}` turns "5 frames" into `5.0000000000e0`.
 pub struct Summary {
     file: Vec<String>,
     status: Vec<String>,

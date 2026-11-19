@@ -35,14 +35,14 @@ impl Column {
 
     /// Renders cell `i` using the project-wide output convention.
     ///
-    /// Numbers use `{:.6e}`; **NaN renders as an empty field** so that a missing value
+    /// Numbers use `{:.10e}`; **NaN renders as an empty field** so that a missing value
     /// stays missing (pandas reads it back as `NaN`) instead of being silently invented.
     /// That distinction is the whole reason column-union tables are allowed at all.
     pub fn cell(&self, i: usize) -> String {
         match self {
             Column::Num(v) => match v.get(i) {
                 Some(x) if x.is_nan() => String::new(),
-                Some(x) => format!("{x:.6e}"),
+                Some(x) => format!("{x:.10e}"),
                 None    => String::new(),
             },
             Column::Text(v) => v.get(i).cloned().unwrap_or_default(),
@@ -260,13 +260,13 @@ mod tests {
         // 缺失值必须留空,不能写成 NaN 字面量,更不能被填成 0
         let c = Column::Num(vec![f64::NAN, 1.5]);
         assert_eq!(c.cell(0), "");
-        assert_eq!(c.cell(1), format!("{:.6e}", 1.5));
+        assert_eq!(c.cell(1), format!("{:.10e}", 1.5));
     }
 
     #[test]
-    fn test_num_uses_six_digit_scientific() {
+    fn test_num_uses_ten_digit_scientific() {
         let c = Column::Num(vec![1234.5678]);
-        assert_eq!(c.cell(0), "1.234568e3");
+        assert_eq!(c.cell(0), "1.2345678000e3");
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
         assert_eq!(out.names(), vec!["file", "q", "Zn-O_sq", "Al-O_sq"],
                    "列按首见顺序取并集");
         let zn = out.column("Zn-O_sq").unwrap();
-        assert_eq!(zn.cell(0), format!("{:.6e}", 0.5));
+        assert_eq!(zn.cell(0), format!("{:.10e}", 0.5));
         assert_eq!(zn.cell(1), "", "缺失必须留空,不能是 0");
     }
 

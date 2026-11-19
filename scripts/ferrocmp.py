@@ -22,7 +22,7 @@ Five changes of shape to know (relative to the `.dat` of 0.1.15):
    `one_file()` asserts it is unique and drops the column — silently taking the first file is
    the hardest mistake to find.
 
-4. Numbers are `{:.6e}`; a missing value (a column another input lacks, under the column
+4. Numbers are `{:.10e}`; a missing value (a column another input lacks, under the column
    union) is an **empty field**. pandas reads it back as NaN with no extra handling — but do
    not count NaN as 0.
 

@@ -167,7 +167,7 @@ ferro traj bondlife -i run.dump --center O --neighbor H --r-bond 1.25 --r-break 
 
 Checked against counting every origin directly (to $10^{-12}$), and on an example glass (Zn–O, single
 threshold and hysteresis with intermittency) against an independent numpy implementation ($5\times10^{-8}$,
-the csv precision; events identical frame by frame).
+the csv precision of the time; events identical frame by frame).
 
 The numpy reference, for distances `D` of shape (frames, candidate pairs):
 

@@ -435,7 +435,7 @@ mod tests {
         let traj = run_of(&[Some(300.0), None], &[Some(1), None]);
         let (table, _) = frame_table(&traj, &["a.out".into(), "a.out".into()]);
         let step = table.column("step").unwrap();
-        assert_eq!(step.cell(0), "1.000000e0");
+        assert_eq!(step.cell(0), "1.0000000000e0");
         assert_eq!(step.cell(1), "", "a missing step must be an empty field, not 0");
         let temp = table.column("temperature").unwrap();
         assert_eq!(temp.cell(1), "", "a missing temperature must be an empty field, not 0");

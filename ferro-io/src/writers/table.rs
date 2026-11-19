@@ -106,7 +106,7 @@ mod tests {
         assert_eq!(lines[0], "# ferro test");
         assert_eq!(lines[1], "#", "空 meta 行只写 # 不留尾随空格");
         assert_eq!(lines[2], "file,r", "表头紧跟 meta 块");
-        assert_eq!(lines[3], format!("a,{:.6e}", 1.0));
+        assert_eq!(lines[3], format!("a,{:.10e}", 1.0));
         assert_eq!(lines[4], "b,", "NaN 写成空字段");
         let _ = std::fs::remove_file(&p);
     }

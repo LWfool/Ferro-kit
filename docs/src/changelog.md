@@ -20,6 +20,10 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- Every csv / table product writes numbers with 11 significant digits (`{:.10e}`,
+  `2.5000000000e-1` where it wrote `2.500000e-1`); the format is otherwise unchanged and an empty
+  field still means missing. Seven digits left an AIMD energy of $10^4$–$10^5$ eV in `_info.csv` with
+  0.01–0.1 eV resolution.
 - `ferro info` and the `ferro net` tables list elements by atomic number, as every other command
   does: `O, Al, P` where they said `Al, O, P`.
 - `ferro net` tables write counts and site numbers (`count`, `qn`, `m_*`, `cn`, `qn_a`, `cn_a`,
