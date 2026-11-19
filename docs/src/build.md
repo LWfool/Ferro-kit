@@ -52,7 +52,7 @@ Replicates a cell $n_x \times n_y \times n_z$ times along $a$, $b$, $c$.
 
 | Flag | Default | Description |
 |---|---|---|
-| `-i <FILE>...` | | input structure(s) |
+| `-i <FILE>` | | input structure, one frame |
 | `--dims <NX> <NY> <NZ>` | | the replicas; excludes the two below |
 | `--min-atoms <N>` | | the supercell holds at least $N$ atoms |
 | `--min-length <LEN>` | | every interplanar spacing of the supercell is at least LEN Å |
@@ -95,7 +95,7 @@ Adds a vacuum layer along one lattice vector.
 
 | Flag | Default | Description |
 |---|---|---|
-| `-i <FILE>...` | | input structure(s) |
+| `-i <FILE>` | | input structure, one frame |
 | `--axis <X>` | z | `x` = $a$, `y` = $b$, `z` = $c$ |
 | `--thickness <LEN>` | | vacuum thickness in Å, greater than 0 |
 
