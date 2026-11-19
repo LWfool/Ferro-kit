@@ -325,11 +325,15 @@ impl BondLifeResult {
         c.push_num("time", self.time.clone())
             .push_num("c_int", self.c_int.clone())
             .push_num("s_cont", self.s_cont.clone());
+        // Counts are integers (`465`, not `4.650000e2`); NaN at frame 0 is an empty field
+        let ints = |v: &[f64]| -> Vec<String> {
+            v.iter().map(|x| if x.is_nan() { String::new() } else { x.to_string() }).collect()
+        };
         let mut e = Table::new();
         e.push_num("time", self.frame_time.clone())
-            .push_num("n_bonds", self.n_bonds.clone())
-            .push_num("formed", self.formed.clone())
-            .push_num("broken", self.broken.clone());
+            .push_text("n_bonds", ints(&self.n_bonds))
+            .push_text("formed", ints(&self.formed))
+            .push_text("broken", ints(&self.broken));
         vec![("bondlife".to_string(), c), ("events".to_string(), e)]
     }
 
@@ -367,7 +371,7 @@ impl BondLifeResult {
             format!("dt           = {} fs", p.dt),
             "c_int        = sum h(t)h(t+m) / sum h(t), all origins (Luzar-Chandler, intermittent)".to_string(),
             "s_cont       = bonded at every frame of [t, t+m] / bonded at t (Rapaport, continuous)".to_string(),
-            "tau_*_int    = trapezoidal integral to max lag; tau_*_1e = first crossing of 1/e".to_string(),
+            "tau_*_integral = trapezoidal integral to max lag; tau_*_1e = first crossing of 1/e".to_string(),
         ]
     }
 }
@@ -601,5 +605,10 @@ mod tests {
         assert_eq!(t[1].0, "events");
         assert_eq!(t[1].1.names(), vec!["time", "n_bonds", "formed", "broken"]);
         assert_eq!(t[1].1.n_rows(), 6);
+        // Counts are integers, frame 0 has no formed / broken (review 2026-11-13 C5-13)
+        let e = &t[1].1;
+        assert_eq!(e.column("n_bonds").unwrap().cell(0), "1");
+        assert_eq!(e.column("formed").unwrap().cell(0), "");
+        assert_eq!(e.column("broken").unwrap().cell(1), "0");
     }
 }

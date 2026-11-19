@@ -276,10 +276,10 @@ pub fn frame_table(traj: &Trajectory, sources: &[String]) -> (Table, Vec<String>
     let mut densities = Vec::with_capacity(n);
 
     for (i, f) in traj.frames.iter().enumerate() {
-        frame_idx.push(i as f64);
-        // A missing value is NaN, rendered as an empty field. A 0 would say "step 0"
+        frame_idx.push(i.to_string());
+        // A missing step is an empty field. A 0 would say "step 0"
         // where the truth is "this reader has no step number"
-        steps.push(f.step.map_or(f64::NAN, |s| s as f64));
+        steps.push(f.step.map_or(String::new(), |s| s.to_string()));
         temps.push(f.temperature.unwrap_or(f64::NAN));
         energies.push(f.energy.unwrap_or(f64::NAN));
         let (v, d) = match &f.cell {
@@ -325,8 +325,8 @@ pub fn frame_table(traj: &Trajectory, sources: &[String]) -> (Table, Vec<String>
     for e in &errors {
         t.meta_line(format!("error: {e}"));
     }
-    t.push_num("frame", frame_idx);
-    t.push_num("step", steps);
+    t.push_text("frame", frame_idx);
+    t.push_text("step", steps);
     t.push_num("temperature", temps);
     t.push_num("energy", energies);
     t.push_num("volume", volumes);
@@ -435,7 +435,9 @@ mod tests {
         let traj = run_of(&[Some(300.0), None], &[Some(1), None]);
         let (table, _) = frame_table(&traj, &["a.out".into(), "a.out".into()]);
         let step = table.column("step").unwrap();
-        assert_eq!(step.cell(0), "1.0000000000e0");
+        // frame / step are integers, not `1.0000000000e0` (review 2026-11-13 C2-2)
+        assert_eq!(step.cell(0), "1");
+        assert_eq!(table.column("frame").unwrap().cell(1), "1");
         assert_eq!(step.cell(1), "", "a missing step must be an empty field, not 0");
         let temp = table.column("temperature").unwrap();
         assert_eq!(temp.cell(1), "", "a missing temperature must be an empty field, not 0");

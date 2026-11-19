@@ -334,6 +334,14 @@ pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Traje
     if traj.n_frames() == 0 {
         bail!("no frame found in {}", path.display());
     }
+    // A nan / inf coordinate parses as a number in every text format; the cell is refused for
+    // it, so the positions are too, checked once here (review 2026-11-13 C1-12)
+    for (k, f) in traj.frames.iter().enumerate() {
+        if let Some(i) = f.positions().iter().position(|p| !p.iter().all(|x| x.is_finite())) {
+            bail!("frame {k}, atom {}: position {:?} is not finite in {}",
+                i + 1, f.positions()[i].iter().collect::<Vec<_>>(), path.display());
+        }
+    }
     // Every reader then stores one site table for a run of identical frames (review B15)
     traj.share_sites();
     Ok((traj, report))
@@ -488,6 +496,31 @@ mod tests {
             std::fs::write(&p, text).unwrap();
             let err = read_plain(&p).unwrap_err();
             assert!(format!("{err:#}").contains("no frame found"), "{name}: {err:#}");
+        }
+    }
+
+    /// A nan / inf coordinate is refused as a nan cell is, in every format (review 2026-11-13 C1-12)
+    #[test]
+    fn a_coordinate_that_is_not_finite_is_an_error() {
+        let dir = tmp_dir("nonfinite");
+        let opts = ReadOptions { atom_style: Some(crate::AtomStyle::Atomic), ..Default::default() };
+        for (name, text) in [
+            ("x.lammpstrj", "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n1\nITEM: BOX BOUNDS pp pp pp\n\
+                             0 10\n0 10\n0 10\nITEM: ATOMS id element x y z\n1 Si @ 1 1\n"),
+            ("x.data", "test\n\n1 atoms\n1 atom types\n\n0 10 xlo xhi\n0 10 ylo yhi\n0 10 zlo zhi\n\n\
+                        Masses\n\n1 28.0855\n\nAtoms # atomic\n\n1 1 @ 1 1\n"),
+            ("x.in", "&control\n/\n&system\n ibrav = 0, nat = 1, ntyp = 1\n/\n&electrons\n/\n\
+                      ATOMIC_SPECIES\nSi 28.0855 Si.upf\nCELL_PARAMETERS angstrom\n10 0 0\n0 10 0\n0 0 10\n\
+                      ATOMIC_POSITIONS angstrom\nSi @ 1 1\n"),
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, text.replace('@', "1.0")).unwrap();
+            read(&p, &opts).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            for bad in ["nan", "inf"] {
+                std::fs::write(&p, text.replace('@', bad)).unwrap();
+                let err = format!("{:#}", read(&p, &opts).unwrap_err());
+                assert!(err.contains("frame 0, atom 1") && err.contains("not finite"), "{name}: {err}");
+            }
         }
     }
 

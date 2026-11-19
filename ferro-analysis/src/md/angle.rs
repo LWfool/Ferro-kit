@@ -357,7 +357,7 @@ impl AngleResult {
                 a_col.push(ea.to_string());
                 b_col.push(centre.to_string());
                 c_col.push(ec.to_string());
-                cnt_col.push(c as f64);
+                cnt_col.push(c.to_string());
                 p_col.push(c as f64 / total);
             }
         }
@@ -367,7 +367,7 @@ impl AngleResult {
             .push_text("end_a", a_col)
             .push_text("center", b_col)
             .push_text("end_c", c_col)
-            .push_num("count", cnt_col)
+            .push_text("count", cnt_col)
             .push_num("p", p_col);
         vec![("angle".to_string(), t)]
     }
@@ -566,8 +566,11 @@ mod tests {
         let res = calc_angle(&traj, &AngleParams::default()).unwrap();
         let (_, t) = res.to_tables().remove(0);
         let (counts, ps) = match (t.column("count").unwrap(), t.column("p").unwrap()) {
-            (ferro_core::Column::Num(c), ferro_core::Column::Num(p)) => (c.clone(), p.clone()),
-            _ => panic!("count/p must be numeric"),
+            // count is an integer column, written `3` not `3.000000e0` (review 2026-11-13 C5-13)
+            (ferro_core::Column::Text(c), ferro_core::Column::Num(p)) => {
+                (c.iter().map(|v| v.parse::<u64>().unwrap() as f64).collect::<Vec<_>>(), p.clone())
+            }
+            _ => panic!("count must be integer text, p numeric"),
         };
         // 每个三元组段内 p 之和为 1（有计数时）
         let n = res.angle.len();

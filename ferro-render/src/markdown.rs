@@ -130,7 +130,9 @@ fn split_blocks(md: &str) -> Vec<Block<'_>> {
             i += 1;
             while i < lines.len() && !lines[i].trim_start().starts_with("```") {
                 let l = lines[i];
-                let strip = l.len() - l.trim_start().len();
+                // ASCII blanks only: a multi-byte blank (U+3000) is content, and cutting at
+                // `indent` bytes inside one panicked (review 2026-11-13 C5-9)
+                let strip = l.len() - l.trim_start_matches([' ', '\t']).len();
                 body.push(&l[strip.min(indent)..]);
                 i += 1;
             }
@@ -365,7 +367,12 @@ fn inline(text: &str) -> Vec<Span> {
                     for s in inline(&label) {
                         out.push(Span { text: s.text, look: base.or(s.look) });
                     }
-                    out.push(Span { text: format!(" ({url})"), look: Look { dim: true, ..Look::default() } });
+                    // A relative link (another manual page, `#anchor`) means nothing in a
+                    // terminal and widened tables past the screen: its text alone is printed
+                    // (review 2026-11-13 C5-10)
+                    if url.contains("://") {
+                        out.push(Span { text: format!(" ({url})"), look: Look { dim: true, ..Look::default() } });
+                    }
                     i = end;
                 }
                 None => {
@@ -902,13 +909,23 @@ mod tests {
     }
 
     #[test]
-    fn link_text_is_parsed_and_the_url_kept() {
-        let s = inline("[a **b**](x.md)");
+    fn link_text_is_parsed_and_an_absolute_url_kept() {
+        let s = inline("[a **b**](https://x.org)");
         assert_eq!(s[0].text, "a ");
         assert!(s[0].look.link);
         assert!(s[1].look.link && s[1].look.bold);
-        assert_eq!(s[2].text, " (x.md)");
+        assert_eq!(s[2].text, " (https://x.org)");
         assert!(s[2].look.dim);
+    }
+
+    /// A relative link prints its text only (review 2026-11-13 C5-10)
+    #[test]
+    fn a_relative_link_prints_no_url() {
+        for url in ["x.md", "../cli-reference.md#ferro-bader", "#anchor"] {
+            let s = inline(&format!("[a]({url}) b"));
+            let text: String = s.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!(text, "a b", "{url}");
+        }
     }
 
     #[test]
@@ -1007,6 +1024,15 @@ mod tests {
         let b = split_blocks(md);
         assert_eq!(b[1], Block::Code { indent: 2, lines: vec!["x", "  y"] });
         assert_eq!(b[2], Block::Para { indent: 2, text: "after".into() });
+    }
+
+    /// A code line opening with a multi-byte blank keeps it, instead of panicking on a
+    /// cut inside the character (review 2026-11-13 C5-9)
+    #[test]
+    fn a_multibyte_blank_in_an_indented_fence_is_content() {
+        let md = "- item\n\n  ```\n\u{3000}x\n  ```\n";
+        let b = split_blocks(md);
+        assert_eq!(b[1], Block::Code { indent: 2, lines: vec!["\u{3000}x"] });
     }
 
     #[test]

@@ -504,6 +504,25 @@ mod help_sync {
             ml::dataset::DEFAULT_S_MAX_GPA, ferro_core::units::PressureUnit::GPa, ferro_core::units::PressureUnit::EVPerAng3));
     }
 
+    /// Every page fits a 79-column terminal (review 2026-11-13 C5-11: eight lines on
+    /// seven pages ran past it). Covers each `print_*` page of help.rs, overviews included;
+    /// a `{}` filled at run time (the convert format table) is not seen here.
+    #[test]
+    fn every_page_line_fits_79_columns() {
+        let mut long = Vec::new();
+        for (at, _) in HELP_SRC.match_indices("pub fn print_") {
+            let name = &HELP_SRC[at + 7..][..HELP_SRC[at + 7..].find('(').unwrap()];
+            let body = page(name);
+            let text = &body[body.find("r#\"").unwrap() + 3..body.rfind("\"#").unwrap()];
+            for line in text.replace("{{", "{").replace("}}", "}").lines() {
+                if line.chars().count() > 79 {
+                    long.push(format!("{name}: {line}"));
+                }
+            }
+        }
+        assert!(long.is_empty(), "lines over 79 columns:\n{}", long.join("\n"));
+    }
+
     /// Review E2-5: every subcommand is listed on the overview page of its group
     /// (`ferro traj` lacked `bondlife`), and every group on `ferro`'s own page.
     #[test]

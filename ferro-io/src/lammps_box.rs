@@ -74,9 +74,13 @@ pub(crate) fn reduce_tilts(lx: f64, ly: f64, xy: f64, xz: f64, yz: f64) -> (f64,
     // ly > 0: a cell passed `check` before either writer gets here, so b is not along a and
     // ly = b |sin gamma| > 0; a frame without one has ly >= 2 CELLLESS_PAD (the `else 0`
     // that stood here could not be reached, review 2026-11-06 A3-8)
-    let k = (yz / ly).round();
-    let (xz, yz) = (xz - k * xy, yz - k * ly);
-    let xz = xz - (xz / lx).round() * lx;
-    let xy = xy - (xy / lx).round() * lx;
+    // A tilt already within half the edge is left alone: `round` would flip exactly -l/2 to
+    // +l/2 and turn a hexagonal gamma = 120 deg into 60 deg (review 2026-11-13 C2-3). The
+    // 1e-9 lets the rounding of cos(120 deg) through as exactly half
+    let k = |t: f64, l: f64| if (t / l).abs() > 0.5 + 1e-9 { (t / l).round() } else { 0.0 };
+    let ky = k(yz, ly);
+    let (xz, yz) = (xz - ky * xy, yz - ky * ly);
+    let xz = xz - k(xz, lx) * lx;
+    let xy = xy - k(xy, lx) * lx;
     (xy, xz, yz)
 }

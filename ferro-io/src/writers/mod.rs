@@ -243,4 +243,26 @@ mod tests {
             }
         }
     }
+    /// A tilt of exactly half the edge is within what LAMMPS takes and is kept: a hexagonal
+    /// cell stays gamma = 120 deg instead of flipping to 60 deg (review 2026-11-13 C2-3)
+    #[test]
+    fn a_tilt_of_exactly_half_the_edge_is_kept() {
+        use crate::{read, write, ReadOptions, WriteOptions};
+        // xy exactly -lx/2, as a data file writes it (from_lengths_angles lands a hair inside)
+        let h = 3.0 * 3f64.sqrt() / 2.0;
+        let cell = Cell::from_matrix(nalgebra::Matrix3::new(3.0, 0.0, 0.0, -1.5, h, 0.0, 0.0, 0.0, 5.0));
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("Si", Vector3::new(0.5, 0.5, 0.5)));
+        let traj = Trajectory::from_frame(frame);
+        let dir = crate::testutil::tmp_path(&format!("ferro_hex_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["x.data", "x.lammpstrj"] {
+            let path = dir.join(name);
+            write(&traj, &path, &WriteOptions::default()).unwrap();
+            let opts = ReadOptions { atom_style: Some(crate::AtomStyle::Full), ..Default::default() };
+            let back = read(&path, &opts).unwrap().0.frames.remove(0);
+            let gamma = back.cell.as_ref().unwrap().angles()[2];
+            assert!((gamma - 120.0).abs() < 1e-6, "{name}: gamma {gamma}");
+        }
+    }
 }

@@ -494,6 +494,27 @@ mod tests {
         out
     }
 
+    /// `[text](url)` becomes `[text]` for a relative url: the renderer prints only the text
+    /// of a link to another manual page (review 2026-11-13 C5-10). The manual's relative
+    /// links all name a `.md` page or a `#anchor`; `\mathrm{AC}[x](m)` in a formula is no link
+    fn drop_relative_urls(s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(at) = rest.find("](") {
+            let tail = &rest[at + 2..];
+            let end = tail.find(')').unwrap();
+            let url = &tail[..end];
+            let relative = url.starts_with('#') || url.ends_with(".md") || url.contains(".md#");
+            out.push_str(&rest[..at + 1]);
+            if !relative {
+                out.push_str(&rest[at + 1..at + 3 + end]);
+            }
+            rest = &tail[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
+
     #[test]
     fn rendering_loses_no_content() {
         // 渲染只许换排版,不许丢字、改字。围栏行与表格对齐行本身是标记,渲染后不出现。
@@ -516,7 +537,7 @@ mod tests {
                     .filter(|l| !(l.starts_with('|') && l.chars().all(|c| "|-: ".contains(c))))
                     .collect::<Vec<_>>()
                     .join("\n");
-                let want = content(&without_markup);
+                let want = content(&drop_relative_urls(&without_markup));
 
                 let got = content(&render(&src, 10_000, style));
                 if want != got {

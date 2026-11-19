@@ -395,7 +395,8 @@ Parameters:
 {COMMON_OPTS}
 
 Output:
-  angle_<triplet>[_<suffix>].csv, long format: file angle end_a center end_c count p
+  angle_<triplet>[_<suffix>].csv, long format:
+    file angle end_a center end_c count p
   The triplet is spelled as you wrote it (-a O -b P -c O -> angle_O-P-O.csv);
   no triplet -> angle_all.csv
 
@@ -415,8 +416,8 @@ pub fn print_vacf() {
         r#"ferro traj vacf — Velocity Autocorrelation Function
 
   C_v(t) = <v(t₀)·v(t₀+t)> over ALL time origins (FFT), its normalised form
-  C_v(t)/C_v(0), and the running Green-Kubo integral D(t) = ⅓∫C_v (trapezoidal).
-  Needs velocities in the input file.
+  C_v(t)/C_v(0), and the running Green-Kubo integral D(t) = ⅓∫C_v
+  (trapezoidal). Needs velocities in the input file.
 
 Parameters:
       --dt        FLOAT   Time between frames [fs] (required)
@@ -466,7 +467,8 @@ Output:
 Examples:
   ferro traj rotcorr -i traj.xyz --center O --neighbor H --dt 2.0
   ferro traj rotcorr -i traj.dump --center O --neighbor H --dt 2.0
-  ferro traj rotcorr -i glass.dump --center P --neighbor O --rcut 1.8 --vector bond --dt 1000
+  ferro traj rotcorr -i glass.dump --center P --neighbor O --rcut 1.8 \
+      --vector bond --dt 1000
 
 Full documentation:  ferro doc traj rotcorr"#
     );
@@ -499,8 +501,10 @@ Output:
                           and integral_to, the last lag integrated [frames]
 
 Examples:
-  ferro traj bondlife -i glass_water.dump --center Si --neighbor O --r-bond 2.2 --dt 1000
-  ferro traj bondlife -i run.dump --center O --neighbor H --r-bond 1.25 --r-break 1.4 --intermittency 2 --dt 10
+  ferro traj bondlife -i glass_water.dump --center Si --neighbor O \
+      --r-bond 2.2 --dt 1000
+  ferro traj bondlife -i run.dump --center O --neighbor H --r-bond 1.25 \
+      --r-break 1.4 --intermittency 2 --dt 10
 
 Full documentation:  ferro doc traj bondlife"#
     );
@@ -511,7 +515,8 @@ pub fn print_vanhove() {
         r#"ferro traj vanhove — Van Hove Self-Correlation Function
 
   Gs(r, τ), the distribution of atomic displacements over a fixed time lag τ,
-  written as the radial density P(r) = 4πr²·Gs [1/Å], ∫P dr = 1 − outside_fraction.
+  written as the radial density P(r) = 4πr²·Gs [1/Å],
+  ∫P dr = 1 − outside_fraction.
 
 Parameters:
       --tau       INT     Lag time in frames                             [N/2]
@@ -592,7 +597,8 @@ pub fn print_cube_force() {
     println!(
         r#"ferro map force — Spatial Force Distribution
 
-  Time-averaged force magnitude |f| per voxel [eV/Å]. Needs forces in the input.
+  Time-averaged force magnitude |f| per voxel [eV/Å]. Needs forces in the
+  input.
 
 Parameters:
       --nx        INT     Grid points along the a axis                    [50]
@@ -635,7 +641,8 @@ Output:
 
 Examples:
   ferro map radius -i traj.dump --elements Li --radius 0.7
-  ferro map radius -i traj.dump --elements Li --radius 1.0 --nx 100 --ny 100 --nz 100
+  ferro map radius -i traj.dump --elements Li --radius 1.0 \
+      --nx 100 --ny 100 --nz 100
 
 Full documentation:  ferro doc map radius"#
     );

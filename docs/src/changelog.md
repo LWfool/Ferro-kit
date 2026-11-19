@@ -20,6 +20,14 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- Integer columns are written as integers: `frame` / `step` of `ferro dataset inspect`'s
+  `_info.csv`, `count` of `ferro traj angle`, `n_bonds` / `formed` / `broken` of the `bondlife`
+  events table (`465` where they wrote `4.6500000000e2`); an empty field still means missing.
+- Every reader refuses a `nan` / `inf` coordinate, naming the frame and atom, as it refuses such
+  a cell; LAMMPS and QE inputs used to read it.
+- LAMMPS data / dump output keeps a tilt of exactly half the edge: a hexagonal cell stays
+  $\gamma = 120^\circ$ where it was written as the same lattice with $\gamma = 60^\circ$.
+- `ferro doc`: a link to another manual page prints its text only, without the `.md` path.
 - `ferro dataset filter`: the report header also names `range`, `stride` (or `number`), `ratio`
   with its seed, and the output `type`, so a filtering can be repeated from its report.
 - The numeric data columns of every csv / table product carry 11 significant digits (`{:.10e}`,
