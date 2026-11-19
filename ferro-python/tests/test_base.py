@@ -80,8 +80,8 @@ def test_template_lookup(tmp_path, user_templates):
 def test_template_dir_typo_is_an_error_and_a_fallback_is_noted(tmp_path, user_templates):
     # review 2026-11-13 C6-3: a mistyped [templates] dir silently used the built-in template
     (tmp_path / "bad.toml").write_text('[templates]\ndir = "tlp"\n')
-    with pytest.raises(JobError, match=r"\[templates\] dir .*tlp is not a directory"):
-        Echo(config.load(tmp_path / "bad.toml")).template("sp")
+    with pytest.raises(JobError, match=r"bad\.toml: \[templates\] dir .*tlp is not a directory"):
+        Echo(config.load(tmp_path / "bad.toml"))
 
     class Builtin(Echo):
         @classmethod

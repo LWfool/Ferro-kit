@@ -167,22 +167,22 @@ class Generator:
     npt_note = ""
 
     def __init__(self, config):
+        # A typo in [templates] dir used to fall back to the built-in templates without a
+        # word (review 2026-11-13 C6-3); checked here, before any structure is read
+        user = config["templates"].get("dir")
+        if user is not None and not user.is_dir():
+            raise JobError(f"{config.path}: [templates] dir {user} is not a directory")
         self.config = config
 
     def template(self, task, path=None):
         """``(text, note)``: an explicit ``path`` > the user template directory
         ``<dir>/<program>/<task>/<file>`` > the built-in one. ``note`` says the built-in one
         stood in for a user directory without that file, otherwise it is None.
-
-        A ``[templates] dir`` that is not a directory is an error: a typo there used to fall
-        back to the built-in template without a word (review 2026-11-13 C6-3).
         """
         if path is None:
             user = self.config["templates"].get("dir")
             if user is None:
                 return self.builtin_template(task), None
-            if not user.is_dir():
-                raise JobError(f"[templates] dir {user} is not a directory")
             path = user / self.program / task / self.template_name
             if not path.exists():
                 return self.builtin_template(task), f"template: built-in, {path} does not exist"

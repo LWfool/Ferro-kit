@@ -64,8 +64,9 @@ your edited ones under `[templates] dir`, laid out as
 ```
 
 and a file there replaces the built-in template of the same program and task for
-every job; the ones you do not provide stay built-in. `--template FILE` on the
-command line beats both, for that one run.
+every job; the ones you do not provide stay built-in, and each such job notes the
+path it looked for. A `dir` that is not a directory is an error before any input
+is read. `--template FILE` on the command line beats both, for that one run.
 
 ## Example
 
