@@ -24,6 +24,9 @@ command line alike; regenerate it rather than migrating it.
   `2.5000000000e-1` where it wrote `2.500000e-1`); the format is otherwise unchanged and an empty
   field still means missing. Seven digits left an AIMD energy of $10^4$–$10^5$ eV in `_info.csv` with
   0.01–0.1 eV resolution.
+- The `[inputs]` block keeps four significant digits for values between $10^{-3}$ and $10^5$
+  (`0.001234` where it wrote `0.0012`): it kept four decimals, so a `msd` slope, intercept or D
+  had one or two digits left and the `ferro-py plot msd` fit line read from them was off by up to 5 %.
 - `ferro info` and the `ferro net` tables list elements by atomic number, as every other command
   does: `O, Al, P` where they said `Al, O, P`.
 - `ferro net` tables write counts and site numbers (`count`, `qn`, `m_*`, `cn`, `qn_a`, `cn_a`,

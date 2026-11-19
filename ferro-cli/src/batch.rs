@@ -518,7 +518,9 @@ fn fmt_compact(v: f64) -> String {
     } else if v.abs() >= 1e5 || (v != 0.0 && v.abs() < 1e-3) {
         format!("{v:.4e}")
     } else {
-        format!("{v:.4}")
+        // Decimals so that four significant digits remain: 0.001234, 12.35, 1235
+        let decimals = (3 - v.abs().log10().floor() as i32).max(0) as usize;
+        format!("{v:.decimals$}")
     }
 }
 
@@ -616,6 +618,20 @@ mod tests {
 
     fn fixture_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests")
+    }
+
+    /// Review 2026-11-13 C6-5: `{:.4}` is four decimals, which left a msd slope of
+    /// 0.001234 with two significant digits.
+    #[test]
+    fn compact_values_keep_four_significant_digits() {
+        assert_eq!(fmt_compact(0.001234), "0.001234");
+        assert_eq!(fmt_compact(-0.0123456), "-0.01235");
+        assert_eq!(fmt_compact(0.5), "0.5000");
+        assert_eq!(fmt_compact(12.3456), "12.35");
+        assert_eq!(fmt_compact(1234.56), "1235");
+        assert_eq!(fmt_compact(5.0), "5");
+        assert_eq!(fmt_compact(1.5e-4), "1.5000e-4");
+        assert_eq!(fmt_compact(f64::NAN), "-");
     }
 
     #[test]
