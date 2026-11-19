@@ -81,7 +81,10 @@ def test_template_dir_typo_is_an_error_and_a_fallback_is_noted(tmp_path, user_te
     # review 2026-11-13 C6-3: a mistyped [templates] dir silently used the built-in template
     (tmp_path / "bad.toml").write_text('[templates]\ndir = "tlp"\n')
     with pytest.raises(JobError, match=r"bad\.toml: \[templates\] dir .*tlp is not a directory"):
-        Echo(config.load(tmp_path / "bad.toml"))
+        Echo(config.load(tmp_path / "bad.toml")).template("sp")
+    # an explicit template does not look at the directory
+    (tmp_path / "mine").write_text("explicit\n")
+    assert Echo(config.load(tmp_path / "bad.toml")).template("sp", tmp_path / "mine")[0] == "explicit\n"
 
     class Builtin(Echo):
         @classmethod

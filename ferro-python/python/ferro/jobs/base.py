@@ -167,12 +167,17 @@ class Generator:
     npt_note = ""
 
     def __init__(self, config):
-        # A typo in [templates] dir used to fall back to the built-in templates without a
-        # word (review 2026-11-13 C6-3); checked here, before any structure is read
-        user = config["templates"].get("dir")
-        if user is not None and not user.is_dir():
-            raise JobError(f"{config.path}: [templates] dir {user} is not a directory")
         self.config = config
+
+    def templates_dir(self):
+        """The user template directory ``[templates] dir``, or None. One that is not a
+        directory is an error: a typo there used to fall back to the built-in templates
+        without a word (review 2026-11-13 C6-3). An explicit template never asks for it.
+        """
+        user = self.config["templates"].get("dir")
+        if user is not None and not user.is_dir():
+            raise JobError(f"{self.config.path}: [templates] dir {user} is not a directory")
+        return user
 
     def template(self, task, path=None):
         """``(text, note)``: an explicit ``path`` > the user template directory
@@ -180,7 +185,7 @@ class Generator:
         stood in for a user directory without that file, otherwise it is None.
         """
         if path is None:
-            user = self.config["templates"].get("dir")
+            user = self.templates_dir()
             if user is None:
                 return self.builtin_template(task), None
             path = user / self.program / task / self.template_name

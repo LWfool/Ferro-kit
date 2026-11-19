@@ -364,6 +364,8 @@ def run_job(argv):
     check_read_args(args)
     files = expand_inputs(args.input)
     generator = generator(config.load())
+    if args.template is None:
+        generator.templates_dir()   # a bad [templates] dir fails before any structure is read
 
     built = []
     for f, structures in read_structures(files, args, type_map):
@@ -542,6 +544,8 @@ def run_conv(argv):
     check_read_args(args)
     files = expand_inputs(args.input)
     generator = generator(config.load())
+    if args.template is None:
+        generator.templates_dir()   # a bad [templates] dir fails before any structure is read
     # One build per file, so only that file's trajectory is held (see read_structures)
     built, manifest, n_structures = [], None, 0
     for _, structures in read_structures(files, args, type_map):
