@@ -117,7 +117,7 @@ One csv for all inputs, stacked with a `file` column; see [Output format convent
 ## Usage
 
 ```bash
-ferro traj vacf -i traj.dump --dt 2.0 --elements Li -s run1
+ferro traj vacf -i traj.dump --units metal --dt 2.0 --elements Li -s run1
 ferro traj vacf -i traj.lammpstrj --dt 5.0 --units metal --max-lag 400
 ```
 

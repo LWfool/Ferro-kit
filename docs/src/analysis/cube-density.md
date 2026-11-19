@@ -118,7 +118,7 @@ ferro map density -i traj.dump --elements Li -s li           # -> density_Li_tra
 ferro map velocity -i traj.dump --units metal                # -> velocity_all_traj.cube
 
 # Time-averaged force magnitude
-ferro map force -i traj.dump                                 # -> force_all_traj.cube
+ferro map force -i traj.dump --units metal                   # -> force_all_traj.cube
 ```
 
 The `--elements` selection is part of the name (sorted, `O-P`; `all` without it), as in `ferro traj msd`,

@@ -429,7 +429,7 @@ Output:
   --elements
 
 Examples:
-  ferro traj vacf -i traj.dump --dt 2.0
+  ferro traj vacf -i traj.dump --units metal --dt 2.0
   ferro traj vacf -i traj.dump --units metal --dt 10 --elements O --last-n 1000
 
 Full documentation:  ferro doc traj vacf"#
@@ -581,8 +581,8 @@ Output:
   (<elements>: --elements sorted, O-P, or all)
 
 Examples:
-  ferro map velocity -i traj.dump --nx 80 --ny 80 --nz 80
-  ferro map velocity -i 'runs/*/prod.dump' --elements Li --last-n 500 -o vel
+  ferro map velocity -i traj.dump --units metal --nx 80 --ny 80 --nz 80
+  ferro map velocity -i 'runs/*/prod.dump' --units metal --elements Li -o vel
 
 Full documentation:  ferro doc map velocity"#
     );
@@ -606,7 +606,7 @@ Output:
   (<elements>: --elements sorted, O-P, or all)
 
 Examples:
-  ferro map force -i traj.dump --elements O
+  ferro map force -i traj.dump --units metal --elements O
   ferro map force -i traj.extxyz --nx 80 --ny 80 --nz 80 -s O -o maps
 
 Full documentation:  ferro doc map force"#
