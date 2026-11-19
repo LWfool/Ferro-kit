@@ -211,7 +211,9 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
     let mut write_failures = 0;
     for (input, one) in done {
         auto_rcuts.extend(one.rcut);
-        let mut values = vec![one.n_kept as f64];
+        // frames_out counts what was written: unknown when the write failed part-way
+        let written = if one.write_error.is_some() && one.n_kept > 0 { f64::NAN } else { one.n_kept as f64 };
+        let mut values = vec![written];
         if params.oo_min > 0.0 {
             values.extend(one.min_oo.unwrap_or([f64::NAN; 6]));
         }
@@ -400,7 +402,7 @@ fn filter_one(
     let Some(out_root) = &args.output else {
         return Ok(one);
     };
-    // 筛过的轨迹替换原轨迹，原数据集不动
+    // The filtered trajectory replaces the original one; the input dataset is not touched
     let written = if result.keep.is_empty() {
         Err(anyhow::anyhow!("every frame was dropped; nothing to write"))
     } else {
@@ -414,7 +416,7 @@ fn filter_one(
         )
     };
     if let Err(e) = written {
-        crate::report::error(sys.display(), format!("{e:#}; skipped"));
+        crate::report::error(sys.display(), format!("{e:#}; not written"));
         one.write_error = Some(format!("{e:#}"));
     }
     println!();
@@ -695,6 +697,18 @@ mod tests {
         let at = header.split_whitespace().position(|c| c == "min_oo_p50").unwrap();
         let p50: f64 = row.split_whitespace().nth(at).unwrap().parse().unwrap();
         assert!((p50 - 1.8 * 2f64.sqrt()).abs() < 1e-3, "{row}");
+
+        // Again without --overwrite: a cannot be written, and its row does not claim frames out
+        let w = Wrap::try_parse_from(argv).unwrap();
+        assert_eq!(run_filter(&w.cmd).unwrap(), 2);
+        let text = std::fs::read_to_string(out.join("filter_min_oo.csv")).unwrap();
+        let frames_out = |name: &str| {
+            let row = text.lines().find(|l| l.split_whitespace().nth(1) == Some(name)).expect("row");
+            (row.split_whitespace().nth(4).unwrap().to_string(), row.to_string())
+        };
+        let (a, row) = frames_out("a");
+        assert!(a == "-" && row.contains("pass --overwrite"), "{row}");
+        assert_eq!(frames_out("b").0, "0", "an emptied system wrote 0 frames");
         let _ = std::fs::remove_dir_all(&root);
     }
 

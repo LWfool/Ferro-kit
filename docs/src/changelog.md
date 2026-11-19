@@ -36,7 +36,8 @@ command line alike; regenerate it rather than migrating it.
   others are written, as `angle` does; the whole batch used to stop with no product and no file name.
 - `ferro dataset filter -o`: a system whose frames are all dropped, or whose product cannot be
   written, keeps its statistics in the report with the reason in `status` (exit code 1 as
-  before); its row used to be emptied, though a read-only run showed the same numbers.
+  before; `frames_out` is empty when the write failed); its row used to be emptied, though a
+  read-only run showed the same numbers.
 - `ferro info` and the `ferro net` tables list elements by atomic number, as every other command
   does: `O, Al, P` where they said `Al, O, P`.
 - `ferro net` tables write counts and site numbers (`count`, `qn`, `m_*`, `cn`, `qn_a`, `cn_a`,
