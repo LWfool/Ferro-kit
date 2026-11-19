@@ -495,7 +495,8 @@ Output:
                           time, c_int, s_cont
   bondlife_events_<C>-<N>[_<suffix>].csv
                           time, n_bonds, formed, broken (every frame)
-  [inputs] lists both lifetimes: trapezoidal integral and 1/e crossing
+  [inputs] lists both lifetimes: trapezoidal integral and 1/e crossing,
+                          and integral_to, the last lag integrated [frames]
 
 Examples:
   ferro traj bondlife -i glass_water.dump --center Si --neighbor O --r-bond 2.2 --dt 1000

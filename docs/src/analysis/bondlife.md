@@ -87,17 +87,17 @@ are no longer on the same footing, and their difference should not be read that 
 
 ## Lifetimes
 
-Each input's `[inputs]` row carries two estimates for each function:
+Each input's `[inputs]` row carries two estimates for each function, and the lag the integrals reach:
 
 | Column | Definition |
 |---|---|
-| `tau_int_integral`, `tau_cont_integral` | trapezoidal integral of the function up to the longest lag — the integral lifetime $\langle\tau\rangle = \int_0^\infty C\,dt$ used for H-bond lifetimes |
-| `int_integral_to`, `cont_integral_to` | the lag time the integral actually reaches: the longest lag with a value. A lag where no origin has the bond is empty in the csv and skipped; when the last lags are empty the integral stops before `max_lag` |
+| `tau_int_integral`, `tau_cont_integral` | trapezoidal integral of the function up to `integral_to` — the integral lifetime $\langle\tau\rangle = \int_0^\infty C\,dt$ used for H-bond lifetimes |
+| `integral_to` | the longest lag with a value [frames, as `max_lag`], where both integrals end. A lag where no origin has the bond is empty in the csv (in both functions at once) and skipped; when the last lags are empty, `integral_to` is below `max_lag` |
 | `tau_int_1e`, `tau_cont_1e` | first lag at which the function falls below $1/e$, linearly interpolated — the $\tau_b$ of Yamamoto and Onuki, $N_\text{bond}(\tau_b) = N_\text{bond}(0)/e$ |
 
-Both are in fs (via `--dt`).  **Read them with care:**
+The lifetimes are in fs (via `--dt`).  **Read them with care:**
 
-- If the function has not decayed by the longest lag, the integral is only a lower bound, and the $1/e$
+- If the function has not decayed by `integral_to`, the integral is only a lower bound, and the $1/e$
   lifetime is **empty** — not extrapolated.  In a glass at room temperature this is the normal case:
   bonds outlive the trajectory.
 - Decay is often not exponential (Yamamoto and Onuki fit a stretched exponential
@@ -148,8 +148,8 @@ pub struct BondLifeParams {
 
 - `bondlife_<C>-<N>[_<suffix>].csv`: `file, time, c_int, s_cont`
 - `bondlife_events_<C>-<N>[_<suffix>].csv`: `file, time, n_bonds, formed, broken`
-- `[inputs]`: `frames`, `atoms` (centres), `candidates`, `mean_bonds`, `max_lag`, `min_origins`, and the
-  four lifetimes above.
+- `[inputs]`: `frames`, `atoms` (centres), `candidates`, `mean_bonds`, `max_lag`, `min_origins`,
+  `integral_to`, and the four lifetimes above.
 
 Empty fields (NaN) mean "not defined", never zero: a lag with no bonded origin, a lifetime that did not
 occur within the lag axis, the events of the first frame.

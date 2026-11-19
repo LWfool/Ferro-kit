@@ -148,10 +148,10 @@ fn existence(d: &[f64], r_bond: f64, r_break: f64) -> Vec<bool> {
 }
 
 /// `(integral, integral_to, cross)`: the running trapezoidal integral at the last lag
-/// with a value and that lag's time (lags without an origin are NaN and, at the end of
-/// the axis, would make the integral NaN), and the lag where the function first drops
-/// below 1/e (linear interpolation; NaN if it never does within the lag axis).
-pub fn lifetimes(c: &[f64], dt: f64) -> (f64, f64, f64) {
+/// with a value and that lag's index [frames] (lags without an origin are NaN and, at the
+/// end of the axis, would make the integral NaN), and the lag where the function first
+/// drops below 1/e (linear interpolation; NaN if it never does within the lag axis).
+pub fn lifetimes(c: &[f64], dt: f64) -> (f64, usize, f64) {
     let (m_end, integral) = cumulative_trapezoid(c, dt).into_iter().enumerate()
         .rfind(|(_, v)| !v.is_nan())
         .expect("C(0) is 1 whenever a pair bonds");
@@ -159,7 +159,7 @@ pub fn lifetimes(c: &[f64], dt: f64) -> (f64, f64, f64) {
     let cross = c.windows(2).enumerate().find(|(_, w)| w[0] >= target && w[1] < target)
         .map(|(m, w)| (m as f64 + (w[0] - target) / (w[0] - w[1])) * dt)
         .unwrap_or(f64::NAN);
-    (integral, m_end as f64 * dt, cross)
+    (integral, m_end, cross)
 }
 
 // ─── 计算 ────────────────────────────────────────────────────────────────────
@@ -333,12 +333,15 @@ impl BondLifeResult {
         vec![("bondlife".to_string(), c), ("events".to_string(), e)]
     }
 
-    /// `[tau_int_integral, int_integral_to, tau_int_1e, tau_cont_integral,
-    /// cont_integral_to, tau_cont_1e]` \[fs\] — see `lifetimes`.
-    pub fn taus(&self) -> [f64; 6] {
-        let (ii, it, i1) = lifetimes(&self.c_int, self.params.dt);
-        let (ci, ct, c1) = lifetimes(&self.s_cont, self.params.dt);
-        [ii, it, i1, ci, ct, c1]
+    /// `(integral_to, [tau_int_integral, tau_int_1e, tau_cont_integral, tau_cont_1e])`:
+    /// the last lag the integrals reach \[frames\] and the lifetimes \[fs\] — see `lifetimes`.
+    /// One `integral_to` serves both: a lag has an origin with the gap-filled bond exactly when
+    /// it has one with the raw bond (a filled frame always has a raw bonded frame before it),
+    /// so C_I and S_C are NaN at the same lags.
+    pub fn taus(&self) -> (usize, [f64; 4]) {
+        let (ii, to, i1) = lifetimes(&self.c_int, self.params.dt);
+        let (ci, _, c1) = lifetimes(&self.s_cont, self.params.dt);
+        (to, [ii, i1, ci, c1])
     }
 
     /// Mean number of bonds per frame.
@@ -448,7 +451,8 @@ mod tests {
         let traj = traj_from(10, 1, |_, _| 1.6);
         let r = calc_bondlife(&traj, &params()).unwrap();
         assert!(r.c_int.iter().chain(&r.s_cont).all(|&v| (v - 1.0).abs() < 1e-12));
-        // 永不断的键在 lag 轴内降不到 1/e：交点留空，不外推
+        // A bond that never breaks does not fall to 1/e within the lag axis: the crossing
+        // stays empty, not extrapolated
         assert!(lifetimes(&r.c_int, 1.0).2.is_nan());
     }
 
@@ -547,7 +551,7 @@ mod tests {
 
     #[test]
     fn test_lifetimes() {
-        // C = e^{-m/4}，dt = 1：1/e 交点在 m = 4（线性插值有小偏差）
+        // C = e^{-m/4}, dt = 1: the 1/e crossing is at m = 4 (linear interpolation is off a little)
         let c: Vec<f64> = (0..20).map(|m| (-(m as f64) / 4.0).exp()).collect();
         let (_, _, t1e) = lifetimes(&c, 1.0);
         assert!((t1e - 4.0).abs() < 0.1, "{t1e}");
@@ -561,9 +565,22 @@ mod tests {
         let (integral, to, _) = lifetimes(&c, 2.0);
         // trapezoids over 0-1 and 1-3, the NaN at lag 2 bridged as cumulative_trapezoid does
         assert!((integral - (0.5 * 2.0 * 1.8 + 0.5 * 4.0 * 1.2)).abs() < 1e-12, "{integral}");
-        assert_eq!(to, 6.0, "integrated up to lag 3, t = 6 fs");
+        assert_eq!(to, 3, "integrated up to lag 3");
         let (full, full_to, _) = lifetimes(&[1.0, 0.5], 1.0);
-        assert!((full - 0.75).abs() < 1e-12 && full_to == 1.0);
+        assert!((full - 0.75).abs() < 1e-12 && full_to == 1);
+    }
+
+    /// End to end for C3-2: the bond forms only after frame N-1-max_lag, so the longest lags
+    /// have no origin with it and are NaN in both functions.
+    #[test]
+    fn late_bonds_integrate_up_to_the_last_lag_with_an_origin() {
+        // 10 frames, bonded from frame 7: lag m has origins t <= 9 - m, a bonded one for m <= 2
+        let traj = traj_from(10, 1, |t, _| if t >= 7 { 1.6 } else { 3.0 });
+        let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(5), ..params() }).unwrap();
+        assert!(r.c_int[3..].iter().chain(&r.s_cont[3..]).all(|v| v.is_nan()), "{:?}", r.c_int);
+        let (to, [ii, _, ci, _]) = r.taus();
+        assert_eq!(to, 2, "integral stops before max_lag = 5");
+        assert!((ii - 2.0).abs() < 1e-12 && (ci - 2.0).abs() < 1e-12, "{ii} {ci}");
     }
 
     #[test]

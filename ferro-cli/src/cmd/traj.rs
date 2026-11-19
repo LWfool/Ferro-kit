@@ -650,16 +650,15 @@ fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
 
     let tables = batch::stack(&results, |r: &BondLifeResult| Ok(r.to_tables()))?;
     let mut summary = Summary::new(&[
-        "candidates", "mean_bonds", "max_lag", "min_origins",
-        "tau_int_integral", "int_integral_to", "tau_int_1e",
-        "tau_cont_integral", "cont_integral_to", "tau_cont_1e",
+        "candidates", "mean_bonds", "max_lag", "min_origins", "integral_to",
+        "tau_int_integral", "tau_int_1e", "tau_cont_integral", "tau_cont_1e",
     ]);
     for (input, r) in &results {
-        let mut values = vec![
+        let (to, [ii, i1, ci, c1]) = r.taus();
+        summary.ok(input.label.clone(), r.n_frames, r.n_centers, &[
             r.n_candidates as f64, r.mean_bonds(), (r.time.len() - 1) as f64, r.min_origins as f64,
-        ];
-        values.extend(r.taus());
-        summary.ok(input.label.clone(), r.n_frames, r.n_centers, &values);
+            to as f64, ii, i1, ci, c1,
+        ]);
     }
     summary.failed(&failures);
 
