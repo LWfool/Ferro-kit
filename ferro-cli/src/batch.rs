@@ -508,9 +508,11 @@ pub struct Summary {
     extra: Vec<(String, Vec<String>)>,
 }
 
-/// Compact rendering for the summary block: integers stay integers, everything else
-/// gets four significant digits. Non-finite values render as `-`.
+/// Compact rendering for the summary block: integers stay integers; below 1e-3 and from
+/// 1e5 up `{:.4e}` (five significant digits); in between at least four decimals and at
+/// least four significant digits (`2.3457`, `0.001234`). Non-finite values render as `-`.
 fn fmt_compact(v: f64) -> String {
+    let v = v + 0.0; // -0.0 renders as 0
     if !v.is_finite() {
         "-".to_string()
     } else if v.fract() == 0.0 && v.abs() < 1e9 {
@@ -518,8 +520,11 @@ fn fmt_compact(v: f64) -> String {
     } else if v.abs() >= 1e5 || (v != 0.0 && v.abs() < 1e-3) {
         format!("{v:.4e}")
     } else {
-        // Decimals so that four significant digits remain: 0.001234, 12.35, 1235
-        let decimals = (3 - v.abs().log10().floor() as i32).max(0) as usize;
+        // The exponent of the value rounded to four significant digits, so a carry
+        // (0.0099996 -> 0.01000) does not add a fifth digit
+        let rounded = format!("{v:.3e}");
+        let exp: i32 = rounded[rounded.find('e').unwrap() + 1..].parse().unwrap();
+        let decimals = (3 - exp).max(4) as usize;
         format!("{v:.decimals$}")
     }
 }
@@ -621,15 +626,19 @@ mod tests {
     }
 
     /// Review 2026-11-13 C6-5: `{:.4}` is four decimals, which left a msd slope of
-    /// 0.001234 with two significant digits.
+    /// 0.001234 with two significant digits. The fix keeps the four decimals, so no
+    /// value loses digits (a cutoff of 2.34567 still reads 2.3457).
     #[test]
     fn compact_values_keep_four_significant_digits() {
         assert_eq!(fmt_compact(0.001234), "0.001234");
         assert_eq!(fmt_compact(-0.0123456), "-0.01235");
+        assert_eq!(fmt_compact(0.0099996), "0.01000", "a carry adds no fifth digit");
         assert_eq!(fmt_compact(0.5), "0.5000");
-        assert_eq!(fmt_compact(12.3456), "12.35");
-        assert_eq!(fmt_compact(1234.56), "1235");
+        assert_eq!(fmt_compact(2.34567), "2.3457");
+        assert_eq!(fmt_compact(1234.56), "1234.5600");
+        assert_eq!(fmt_compact(99999.7), "99999.7000", "not the integer 100000");
         assert_eq!(fmt_compact(5.0), "5");
+        assert_eq!(fmt_compact(-0.0), "0");
         assert_eq!(fmt_compact(1.5e-4), "1.5000e-4");
         assert_eq!(fmt_compact(f64::NAN), "-");
     }
