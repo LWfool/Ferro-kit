@@ -273,7 +273,18 @@ fn report_params(args: &FilterCmd, params: &FilterParams) -> Vec<String> {
             Some(Al6::Auto) => "al6       = on (cutoff from the Al-O RDF, per system)".to_string(),
             Some(Al6::Cutoff(v)) => format!("al6       = on (cutoff {v} Ang)"),
         },
+        // Both ends inclusive, as FilterResult::meta_lines writes it (review 2026-10-30 CR-8)
+        format!("range     = [{}, {}]", params.start, params.end.map_or("last".to_string(), |e| e.to_string())),
+        match params.number {
+            Some(k) => format!("number    = {k}"),
+            None => format!("stride    = {}", params.stride),
+        },
         format!("set_size  = {}", args.set_size),
+        match &args.ratio {
+            Some(r) => format!("ratio     = {r} (seed {})", args.seed.unwrap_or(DEFAULT_SEED)),
+            None => "ratio     = off".to_string(),
+        },
+        format!("type      = {}", clap::ValueEnum::to_possible_value(&args.out_type).expect("no variant is skipped").get_name()),
     ];
     if let Some(seed) = params.shuffle {
         v.push(format!("shuffle   = yes (seed {seed})"));
@@ -467,6 +478,35 @@ mod tests {
         assert!(lines.contains(&"f_max     = 20 eV/Ang".to_string()), "{lines:?}");
         assert!(lines.contains(&"oo_min    = 2 Ang".to_string()), "{lines:?}");
         assert!(lines.contains(&"al6       = on (cutoff 2.5 Ang)".to_string()), "{lines:?}");
+    }
+
+    /// The report header carries every parameter that decides which frames land where, so a
+    /// filtering can be repeated from the report alone (review 2026-11-13 C4-2)
+    #[test]
+    fn report_params_name_the_range_thinning_split_and_type() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: FilterCmd,
+        }
+        use clap::Parser;
+        let w = Wrap::try_parse_from([
+            "filter", "-i", "d", "-o", "o", "--start", "3", "--end", "40", "-N", "7",
+            "--ratio", "8:1:1", "--seed", "5", "--type", "nep",
+        ])
+        .unwrap();
+        let params = FilterParams { start: 3, end: Some(40), number: Some(7), ..Default::default() };
+        let lines = report_params(&w.cmd, &params);
+        for want in ["range     = [3, 40]", "number    = 7", "ratio     = 8:1:1 (seed 5)", "type      = nep"] {
+            assert!(lines.contains(&want.to_string()), "missing {want:?}: {lines:?}");
+        }
+
+        let w = Wrap::try_parse_from(["filter", "-i", "d", "-o", "o", "--stride", "4"]).unwrap();
+        let params = FilterParams { stride: 4, ..Default::default() };
+        let lines = report_params(&w.cmd, &params);
+        for want in ["range     = [0, last]", "stride    = 4", "ratio     = off", "type      = deepmd"] {
+            assert!(lines.contains(&want.to_string()), "missing {want:?}: {lines:?}");
+        }
     }
 
     /// 审查 C-D4 连带：`-f nan` / `--oo-min nan` 曾静默关掉判据，`--al6 nan` 要删光帧才失败
