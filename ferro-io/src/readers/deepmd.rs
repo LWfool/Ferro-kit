@@ -6,7 +6,8 @@
 //!
 //! # Two dtypes in the wild
 //!
-//! dpdata writes `float32` by default, ferro writes `float64`. Both are read;
+//! dpdata writes `float32` when given `prec=np.float32` (its `deepmd/npy`
+//! default is `float64`), ferro writes `float64`. Both are read;
 //! the `float32` path widens on load. A file whose dtype is neither is an
 //! error rather than a guess.
 //!
@@ -216,7 +217,7 @@ fn load(set: &Path, key: &str) -> Result<Option<Vec<f64>>> {
     if !path.exists() {
         return Ok(None);
     }
-    // dpdata 默认 float32、ferro 写 float64，两种都收；别的 dtype 报错而不是猜
+    // float32 (dpdata with prec=np.float32) and float64 are both read; any other dtype is an error, not a guess
     match read_npy::<_, ArrayD<f64>>(&path) {
         Ok(a) => Ok(Some(a.iter().copied().collect())),
         Err(e64) => match read_npy::<_, ArrayD<f32>>(&path) {
@@ -338,13 +339,13 @@ mod tests {
         assert!(u.frames.iter().all(|f| f.pbc == [false; 3]), "再读回应仍为非周期");
     }
 
-    /// dpdata writes float32; the reader must widen rather than refuse.
+    /// dpdata writes float32 with `prec=np.float32`; the reader must widen rather than refuse.
     #[test]
     fn float32_arrays_are_accepted() {
         let d = scratch("ferro_dp_f32");
         write_deepmd_npy(&demo(), &d).unwrap();
         let set = d.join("set.000");
-        // 用 float32 覆盖 coord.npy，模拟 dpdata 的产物
+        // Overwrite coord.npy with float32, as dpdata with prec=np.float32 writes it
         let a: Array2<f32> = Array2::from_shape_vec(
             (3, 6),
             vec![

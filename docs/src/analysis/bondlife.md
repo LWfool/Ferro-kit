@@ -48,16 +48,20 @@ so it measures how long a pair stays a pair.  Computed by FFT autocorrelation of
 
 ### Continuous: $S_C(t)$ — `s_cont`
 
-$$S_C(m) = \frac{\#\{(\text{pair}, t):\ h = 1 \text{ at every frame of } [t,\ t+m]\}}{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)}$$
+$$S_C(m) = \frac{\#\{(\text{pair}, t):\ h_\text{fill} = 1 \text{ at every frame of } [t,\ t+m]\}}{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h_\text{fill}(t)}$$
 
 The fraction of bonds present at $t$ that stay present **without a break** through $t+m$ — Rapaport's
-(1983) continuous lifetime, and MDAnalysis' survival-probability `autocorrelation`.  The averaging
-differs: MDAnalysis takes the mean over origins of each origin's surviving fraction, ferro divides the sums
-over all pairs and origins, so an origin counts by its number of bonds.  The two agree when that number
-stays constant.  It measures how long one uninterrupted bonding episode lasts.  With `--intermittency 0` it is always $\le C_I$; with
-`--intermittency k > 0` only $S_C$ has its short breaks filled, so it can exceed $C_I$ (the series
+(1983) continuous lifetime, and MDAnalysis' survival-probability `autocorrelation`.  It measures how long
+one uninterrupted bonding episode lasts.  $h_\text{fill}$ is $h$ with the short breaks of `--intermittency`
+filled (below), numerator and denominator alike.  With `--intermittency 0` it is $h$, and $S_C$ is always
+$\le C_I$; with `--intermittency k > 0` only $S_C$ has its short breaks filled, so it can exceed $C_I$
+(the series
 `1 1 0 1 1 0 1 1 1` with $k = 1$ gives $C_I = 0.67$ at lag 1 and $0.60$ at lag 2, and $S_C = 1$ at every
 lag).
+
+The averaging differs from MDAnalysis: it takes the mean over origins of each origin's surviving fraction,
+ferro divides the sums over all pairs and origins, so an origin counts by its number of bonds.  The two
+agree when that number stays constant.
 
 Computed exactly from the lengths of the bonded stretches: a stretch of $L$ frames supplies $L - m$
 origins to lag $m$ (none when $L \le m$).

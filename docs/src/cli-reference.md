@@ -604,9 +604,9 @@ falls back to printing rather than failing.
 
 Rendering reflows prose to the terminal width (at most 100 columns), draws tables with borders and wraps
 their cells to fit, and turns formulas such as `$\alpha_1$` into `α₁`; a display formula (`$$...$$`)
-is converted the same way onto one indented line.  A sub- or superscript that has no Unicode form stays
-as written (`τ_c`, `r_{min}`), and so do display formulas holding an environment (`\begin{pmatrix}`) and
-any command the renderer does not know.  The width comes from the terminal, then `$COLUMNS`, then 80.
+is converted the same way onto an indented line, broken at its spaces when wider than the page.  A sub-
+or superscript that has no Unicode form stays as written (`τ_c`, `r_{min}`), and so do display formulas
+holding an environment (`\begin{pmatrix}`) and any command the renderer does not know.  The width comes from the terminal, then `$COLUMNS`, then 80.
 
 On Windows, wherever `NO_COLOR` is set to a non-empty value, and under `TERM=dumb`, the output is plainer:
 Windows gets ASCII only (no colour, `+--+` table borders, formulas left as TeX), because an older console

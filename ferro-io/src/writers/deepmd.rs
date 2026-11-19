@@ -8,7 +8,7 @@
 //!   type_map.raw    one element symbol per line
 //!   nopbc           empty marker file, when no frame is periodic (no cell, or
 //!                   pbc off on all three axes); box.npy is still written when
-//!                   every frame has a cell, and left out when none has
+//!                   every frame has a cell, and left out when any frame has none
 //!   set.000/
 //!     coord.npy     (nframes, natoms*3)  Angstrom
 //!     box.npy       (nframes, 9)         Angstrom, row-major lattice vectors
@@ -21,7 +21,8 @@
 //! `reshape([nframes, -1])` before saving — so the documented
 //! `nframes x natoms x 3` is a logical shape, not the stored one.
 //!
-//! ferro writes `float64` where dpdata defaults to `float32`. This directory is
+//! ferro writes `float64`, as dpdata's `deepmd/npy` does unless given
+//! `prec=np.float32`. This directory is
 //! the head of the pipeline: filtering and merging read it back, and a lossy
 //! head cannot be undone downstream. Narrowing to `float32` belongs at the step
 //! that feeds the training framework.
