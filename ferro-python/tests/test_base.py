@@ -68,13 +68,32 @@ def user_templates(tmp_path):
 
 def test_template_lookup(tmp_path, user_templates):
     g = Echo(user_templates)
-    assert g.template("sp") == "user\n", "用户模板目录里同名的覆盖内置"
+    assert g.template("sp") == ("user\n", None), "用户模板目录里同名的覆盖内置"
     (tmp_path / "mine.txt").write_text("explicit\n")
-    assert g.template("sp", tmp_path / "mine.txt") == "explicit\n", "显式给的模板优先"
+    assert g.template("sp", tmp_path / "mine.txt") == ("explicit\n", None), "显式给的模板优先"
     with pytest.raises(JobError, match="no built-in echo template"):
         g.template("opt")
     with pytest.raises(JobError, match="does not exist"):
         g.template("sp", tmp_path / "missing.txt")
+
+
+def test_template_dir_typo_is_an_error_and_a_fallback_is_noted(tmp_path, user_templates):
+    # review 2026-11-13 C6-3: a mistyped [templates] dir silently used the built-in template
+    (tmp_path / "bad.toml").write_text('[templates]\ndir = "tlp"\n')
+    with pytest.raises(JobError, match=r"\[templates\] dir .*tlp is not a directory"):
+        Echo(config.load(tmp_path / "bad.toml")).template("sp")
+
+    class Builtin(Echo):
+        @classmethod
+        def builtin_template(cls, task):
+            return "builtin\n"
+
+    traj = ferro.read(str(NVT))
+    s = Builtin(user_templates).generate(traj, 0, JobOptions("opt"))
+    assert s.files["in.txt"] == "builtin\n"
+    assert any("built-in" in n and "echo/opt/in.txt" in n for n in s.notes), s.notes
+    s = Builtin(user_templates).generate(traj, 0, JobOptions("sp"))
+    assert s.files["in.txt"] == "user\n" and not s.notes, "the user template is used without a note"
 
 
 def test_generate_sorts_and_checks(tmp_path, user_templates):

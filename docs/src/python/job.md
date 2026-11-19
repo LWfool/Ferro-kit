@@ -38,7 +38,9 @@ Which template a job uses:
 1. `--template FILE` on the command line;
 2. otherwise `<dir>/<program>/<task>/<file>` under the configured
    `[templates] dir` (`ferro-py doc config`), when that file exists;
-3. otherwise the built-in template.
+3. otherwise the built-in template. When a `[templates] dir` is configured but
+   holds no such file, each job notes the path it looked for; a `dir` that is
+   not a directory is an error.
 
 The nine built-in templates (three programs × three tasks) are generic
 PBE-D3(BJ) inputs. To start your own, export one:

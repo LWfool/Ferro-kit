@@ -128,14 +128,17 @@ def build(generator, software, parameter, values, structures, options, template=
     """结构 [(名, Trajectory, 帧号)] × 参数值 → [(子目录, InputSet)] 与清单。"""
     # options.task is "sp": run_conv, the one caller, builds it so
     apply = SCANS[software][parameter][0]
-    base = generator.template("sp", template)
+    base, note = generator.template("sp", template)
     jobs, manifest = [], {"software": software, "parameter": parameter,
                           "unit": SCANS[software][parameter][2], "values": values, "jobs": []}
     for value in values:
         text, opts = apply(base, value, JobOptions(**vars(options)))
         for name, traj, frame in structures:
             directory = f"{parameter}_{label(value)}/{name}"
-            jobs.append((directory, generator.generate(traj, frame, opts, template_text=text)))
+            one = generator.generate(traj, frame, opts, template_text=text)
+            if note:
+                one.notes.insert(0, note)
+            jobs.append((directory, one))
             manifest["jobs"].append({"dir": directory, "value": value, "structure": name, "frame": frame})
     return jobs, manifest
 

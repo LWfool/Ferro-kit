@@ -170,18 +170,26 @@ class Generator:
         self.config = config
 
     def template(self, task, path=None):
-        """模板文本：显式 ``path`` > 用户模板目录 ``<dir>/<程序>/<任务>/<文件名>`` > 内置。"""
+        """``(text, note)``: an explicit ``path`` > the user template directory
+        ``<dir>/<program>/<task>/<file>`` > the built-in one. ``note`` says the built-in one
+        stood in for a user directory without that file, otherwise it is None.
+
+        A ``[templates] dir`` that is not a directory is an error: a typo there used to fall
+        back to the built-in template without a word (review 2026-11-13 C6-3).
+        """
         if path is None:
             user = self.config["templates"].get("dir")
-            candidate = user / self.program / task / self.template_name if user else None
-            if candidate is not None and candidate.exists():
-                path = candidate
-            else:
-                return self.builtin_template(task)
+            if user is None:
+                return self.builtin_template(task), None
+            if not user.is_dir():
+                raise JobError(f"[templates] dir {user} is not a directory")
+            path = user / self.program / task / self.template_name
+            if not path.exists():
+                return self.builtin_template(task), f"template: built-in, {path} does not exist"
         path = Path(path)
         if not path.is_file():
             raise JobError(f"template {path} does not exist")
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8"), None
 
     @classmethod
     def builtin_template(cls, task):
@@ -219,9 +227,13 @@ class Generator:
                 f"atoms {', '.join(placeholders)} have no element: a dump without an element "
                 "column needs --type-map (e.g. 1=Zr,2=O); a label needs a leading element symbol"
             )
+        note = None
         if template_text is None:
-            template_text = self.template(options.task, template)
-        return self.build(one, options, template_text)
+            template_text, note = self.template(options.task, template)
+        s = self.build(one, options, template_text)
+        if note:
+            s.notes.insert(0, note)
+        return s
 
     def build(self, one, options, template_text):
         raise NotImplementedError
