@@ -84,7 +84,8 @@ Bin $i$ covers $[r_\text{min} + i\,\Delta r,\ r_\text{min} + (i{+}1)\Delta r)$ a
 at its centre, $r_i = r_\text{min} + (i + \tfrac{1}{2})\Delta r$.
 
 The `[inputs]` block also carries `volume` / `volume_std`, the mean cell volume and its standard
-deviation over the frames analysed (0 for a fixed cell, so an NPT run shows at a glance).
+deviation over the frames analysed (zero to rounding for a fixed cell, about $10^{-15}$ of the
+volume, so an NPT run shows at a glance).
 
 $\Delta r$ is the width actually used, reported per input as the `dr` column of the `[inputs]`
 block (the `dr` header line is the request; the clamp makes the width differ between inputs): `--dr` itself when

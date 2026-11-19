@@ -211,7 +211,8 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
     let mut write_failures = 0;
     for (input, one) in done {
         auto_rcuts.extend(one.rcut);
-        // frames_out counts what was written: unknown when the write failed part-way
+        // frames_out counts what was written: unknown whenever the write failed, since the
+        // error does not say how many frames went out before it (none, for a refusal)
         let written = if one.write_error.is_some() && one.n_kept > 0 { f64::NAN } else { one.n_kept as f64 };
         let mut values = vec![written];
         if params.oo_min > 0.0 {
