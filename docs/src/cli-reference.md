@@ -404,7 +404,7 @@ Two edge cases for the density:
   section of a LAMMPS data file.
 
 A different volume on the first and the last frame means an NPT trajectory, and the density drifts with it.
-For the mean ± σ over the whole trajectory, read `# volume = <mean> +/- <std>` from the header of any `ferro traj` output.
+For the mean ± σ over the whole trajectory, read the `volume` / `volume_std` columns of the `[inputs]` block that `ferro traj gr` and `ferro traj sq` write.
 
 Reading a LAMMPS dump that carries site labels prints the element/label split mapping once.
 
