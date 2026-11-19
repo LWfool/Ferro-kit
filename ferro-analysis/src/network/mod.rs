@@ -1644,16 +1644,16 @@ mod tests {
         }
         assert!(sums.contains_key("P") && sums.contains_key("Al")
                     && sums.contains_key("O") && sums.contains_key("Zn"),
-                "形成子、配体、修饰子都要在表里: {sums:?}");
+                "formers, ligands and modifiers must all be in the table: {sums:?}");
         // The tolerance is the CSV's own precision: `Column::cell` renders {:.10e}, so 1/3
         // is 3.3333333333e-1 and three of them add to 0.9999999999. The identity is exact
         // in f64, checked right below
         for (elem, sum) in &sums {
-            assert!((sum - 1.0).abs() < 1e-6, "{elem} 的 fraction 求和为 {sum}, 应为 1");
+            assert!((sum - 1.0).abs() < 1e-9, "{elem} fractions sum to {sum}, expected 1");
         }
         for (elem, rows) in &res.ligand_dist {
             let s: f64 = rows.iter().map(|(_, b)| b.fraction).sum();
-            assert!((s - 1.0).abs() < 1e-12, "{elem} 在 f64 上必须精确求和为 1, 实得 {s}");
+            assert!((s - 1.0).abs() < 1e-12, "{elem} must sum to exactly 1 in f64, got {s}");
         }
     }
 

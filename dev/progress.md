@@ -70,7 +70,7 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
 - **`table.rs`**：`Table` + `enum Column { Num, Text }` —— 分析产物跨层的中立载体
   - `concat_union(label, parts)`：跨文件堆叠 + **列并集**，缺的列留空（NaN）
   - `to_comment_lines()`：渲染成对齐文本，供 `#` 元信息块内嵌
-  - `Column::cell()` 定义全项目输出约定：`{:.6e}`，**NaN 渲染为空字段**
+  - `Column::cell()` 定义全项目输出约定：`{:.10e}`（11 位有效数字，2026-11-19 起；此前 `{:.6e}`），**NaN 渲染为空字段**
 - `cell.rs`：`cartesian_to_fractional` / `wrap_position` / `minimum_image` 均返回 `Result`
   - **`Cell.origin`**（2026-10-14，审查 A-12）：盒子原点（LAMMPS 的 lo），构造器一律填 0。
     只是元数据，同 ASE `celldisp`：分数坐标、wrap、最小镜像与全部分析都不用它；只有 LAMMPS

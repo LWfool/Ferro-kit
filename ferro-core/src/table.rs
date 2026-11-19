@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn test_nan_renders_as_empty_field() {
-        // 缺失值必须留空,不能写成 NaN 字面量,更不能被填成 0
+        // A missing value stays empty: not a NaN literal, let alone 0
         let c = Column::Num(vec![f64::NAN, 1.5]);
         assert_eq!(c.cell(0), "");
         assert_eq!(c.cell(1), format!("{:.10e}", 1.5));
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn test_concat_unions_columns_and_leaves_missing_empty() {
-        // Zn-P-O 与 Al-P-O 同批:各自缺对方的配对列
+        // Zn-P-O and Al-P-O in one batch: each lacks the other's pair column
         let out = Table::concat_union(
             "file",
             vec![
@@ -322,10 +322,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out.names(), vec!["file", "q", "Zn-O_sq", "Al-O_sq"],
-                   "列按首见顺序取并集");
+                   "the union keeps columns in first-seen order");
         let zn = out.column("Zn-O_sq").unwrap();
         assert_eq!(zn.cell(0), format!("{:.10e}", 0.5));
-        assert_eq!(zn.cell(1), "", "缺失必须留空,不能是 0");
+        assert_eq!(zn.cell(1), "", "a missing value must be empty, not 0");
     }
 
     #[test]

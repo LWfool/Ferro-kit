@@ -755,8 +755,13 @@ mod tests {
         let meta = result.meta_lines().join("\n");
         assert!(meta.contains("fit      = [0.00, 1.00]"), "缺拟合窗口比例:\n{meta}");
         // 拟合出的数与原子数逐文件不同，写进共享区就会让第一个文件冒充全批
-        let d = format!("{:.6e}", result.fit.as_ref().unwrap().d_ang2_per_fs);
-        assert!(!meta.contains(&d), "D 的数值不该出现在共享区:\n{meta}");
+        // Checked by line rather than by searching for D in some number format, which
+        // passes whatever the meta prints as long as it picks another format
+        let lines = result.meta_lines();
+        assert!(lines.iter().filter(|l| l.starts_with("D ")).all(|l| l.contains("slope / 6")),
+                "the D line is the formula, not a fitted value:\n{meta}");
+        assert!(!lines.iter().any(|l| l.starts_with("slope") || l.starts_with("intercept")),
+                "fitted values do not belong in the shared block:\n{meta}");
         assert!(!meta.contains("atoms"), "原子数不该出现在共享区:\n{meta}");
 
         let plain = calc_msd(&traj, &MsdParams { dt: 1.0, ..Default::default() }).unwrap();

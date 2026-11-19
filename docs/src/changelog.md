@@ -20,9 +20,9 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
-- Every csv / table product writes numbers with 11 significant digits (`{:.10e}`,
-  `2.5000000000e-1` where it wrote `2.500000e-1`); the format is otherwise unchanged and an empty
-  field still means missing. Seven digits left an AIMD energy of $10^4$–$10^5$ eV in `_info.csv` with
+- The numeric data columns of every csv / table product carry 11 significant digits (`{:.10e}`,
+  `2.5000000000e-1` where they wrote `2.500000e-1`); the format is otherwise unchanged and an empty
+  field still means missing. The `#` header and the `[inputs]` block keep their own short formats. Seven digits left an AIMD energy of $10^4$–$10^5$ eV in `_info.csv` with
   0.01–0.1 eV resolution.
 - The `[inputs]` block keeps four significant digits for values between $10^{-3}$ and $10^5$
   (`0.001234` where it wrote `0.0012`): it kept four decimals, so a `msd` slope, intercept or D
