@@ -21,7 +21,7 @@ ferro dataset merge -i clean/* -o merged --set-size 250 --dir-suffix .train
 | `--seed <N>` | 666 | the shuffle seed, in both modes |
 | `--set-size <N>` | 400 | frames per output set; 0 means no splitting |
 | `--dir-suffix <EXT>` | see right | force the output directory suffix: `.` followed by letters, digits, `_`, `+` or `-` (`.train`).  By default: inherit the suffix when the group shares one, use `.train` when none has one; **a mixture of different parts errors out** rather than labelling test data as a training set |
-| `--type <WHAT>` | deepmd | as in `filter`; `nep` is refused with `--mode by-source` |
+| `--type <WHAT>` | deepmd | as in `filter`; `nep` and `extxyz` are refused with `--mode by-source` |
 | `--ratio <A:B:C>` | | as in `filter`, per group; refused with `--mode by-source`, with `--dir-suffix`, and on inputs already split |
 | `--overwrite` | | allow writing into an existing non-empty directory |
 
@@ -125,8 +125,8 @@ split — and a trailing set of a dozen frames is useless as either.
 
 Same three values as `ferro dataset filter`: `deepmd` (default, a system
 directory), `nep` (one `.xyz` per composition, stress as `virial=`) and
-`extxyz` (one `.xyz`, stress as `stress=`). `--type nep` is refused together
-with `--mode by-source` — that mode's whole product is set boundaries, and an
+`extxyz` (one `.xyz`, stress as `stress=`). `--type nep` and `--type extxyz`
+are refused together with `--mode by-source` — that mode's whole product is set boundaries, and an
 extxyz file has no sets to put them on.
 
 ## Splitting: `--ratio`

@@ -221,8 +221,8 @@ With `-o`, all seven tables are also written as CSV, flat in the output root:
 
 ```
 clean/
-├── 49Z49P02A_0.950_0300K/     the filtered systems, one per input
-├── 49Z49P02A_0.950_1000K/
+├── 49Z49P02A_0.950_0300K.train/   the filtered systems, one per input
+├── 49Z49P02A_0.950_1000K.train/
 ├── filter_funnel.csv          ┐
 ├── filter_criteria.csv        │ the selection
 ├── filter_overlap.csv         ┘
@@ -315,7 +315,10 @@ Four more tables help pick those two values. They are always computed: on
 against 0.28 s without — the work is spread over every core), and a table that
 exists only in read-only mode is a table that never reaches an archive.
 
-**The cutoff scan is the important one.** On one reference system it goes
+**The cutoff scan is the important one.** It counts Al6 at seven cutoffs, the
+`--al6` one ± 0.3 Å in 0.1 Å steps (those past the minimum-image bound are
+left out), on at most 200 evenly spaced frames. On one reference system its
+first, middle and last rows read
 
 ```
 rcut  frames_pct  per_frame

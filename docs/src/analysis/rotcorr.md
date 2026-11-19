@@ -84,8 +84,8 @@ $$\mathbf{u}_{cn}(t) = (\mathbf{r}_n(t) - \mathbf{r}_c(t))_\text{min-image in fr
 - **Minimum image per frame.**  If the two atoms ever drift more than half a box length apart (only
   possible after the bond has broken), the minimum image flips the vector to the other side.  Again a
   melt-only concern.
-- The pair search is done once, so `bond` is also much faster than `sum`, which scans all atoms for every
-  centre in every frame.
+- The pair search is done once, so `bond` is also much faster than `sum`, which searches the neighbours
+  of every centre in every frame.
 
 ## Averaging: valid pairs only
 

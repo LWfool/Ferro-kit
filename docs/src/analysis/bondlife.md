@@ -51,10 +51,13 @@ so it measures how long a pair stays a pair.  Computed by FFT autocorrelation of
 $$S_C(m) = \frac{\#\{(\text{pair}, t):\ h = 1 \text{ at every frame of } [t,\ t+m]\}}{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)}$$
 
 The fraction of bonds present at $t$ that stay present **without a break** through $t+m$ — Rapaport's
-(1983) continuous lifetime, and MDAnalysis' survival-probability `autocorrelation`.  It measures how long
-one uninterrupted bonding episode lasts.  With `--intermittency 0` it is always $\le C_I$; with
+(1983) continuous lifetime, and MDAnalysis' survival-probability `autocorrelation`.  The averaging
+differs: MDAnalysis takes the mean over origins of each origin's surviving fraction, ferro divides the sums
+over all pairs and origins, so an origin counts by its number of bonds.  The two agree when that number
+stays constant.  It measures how long one uninterrupted bonding episode lasts.  With `--intermittency 0` it is always $\le C_I$; with
 `--intermittency k > 0` only $S_C$ has its short breaks filled, so it can exceed $C_I$ (the series
-`1 1 0 1 1 0 1 1 1` with $k = 1$ gives $C_I \approx 0.6$ and $S_C = 1$ at every lag).
+`1 1 0 1 1 0 1 1 1` with $k = 1$ gives $C_I = 0.67$ at lag 1 and $0.60$ at lag 2, and $S_C = 1$ at every
+lag).
 
 Computed exactly from the lengths of the bonded stretches: a stretch of $L$ frames supplies $L - m$
 origins to lag $m$ (none when $L \le m$).
@@ -191,12 +194,12 @@ for m in range(N // 2 + 1):
 
 | Symptom | First thing to check |
 |---|---|
-| `no X-Y pair within r_bond in any frame` | `--r-bond` below the bond length, or the element names |
+| `no X-Y pair within r-bond = R Å in any frame` | `--r-bond` below the bond length, or the element names |
 | `c_int` ≈ 1 throughout, lifetimes empty | bonds outlive the trajectory (normal for a glass); the integral is a lower bound |
 | `s_cont` falls much faster than `c_int` | frequent breaking and re-forming — or flicker at the threshold: raise `--r-break` or `--intermittency` and see whether it persists |
 | results move with `--r-bond` | threshold not in the g(r) minimum between the first two peaks |
 | very many `candidates` | `--r-bond` reaches into the second shell |
-| slow on a large system | every centre–neighbour pair is scanned in every frame (no cell list yet) |
+| slow on a large system | a frame without a cell scans every centre–neighbour pair (a periodic frame uses a cell list) |
 
 Not computed: angle (hydrogen-bond) criteria and the Luzar–Chandler rate constants $k$, $k'$.
 

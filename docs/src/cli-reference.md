@@ -269,6 +269,8 @@ drops the velocities, because plain XYZ has nowhere to put them; so do `.cif`, `
 writes no `Velocities` section: its numbers would depend on the LAMMPS `units`, which a data file does not
 record).  Convert to `.extxyz` to keep them, or to `.dump` with `--units`: in `.extxyz` they are
 written as ASE's `momenta` column with a `masses` column next to it, so ASE's `get_velocities()` returns them.
+The `masses` column is written without velocities too when any atom carries an explicit mass (an isotope,
+a LAMMPS data `Masses` section, a dump `mass` column); atoms without one get their element's mass.
 
 **Extended XYZ numbers are written fixed-point with 10 decimals** (ASE writes 8): positions, cell,
 forces, energies and stresses keep every digit above $10^{-10}$, far below DFT precision.  Values smaller
@@ -601,8 +603,9 @@ source file, byte for byte.  **On a terminal it is rendered first** and then goe
 falls back to printing rather than failing.
 
 Rendering reflows prose to the terminal width (at most 100 columns), draws tables with borders and wraps
-their cells to fit, and turns inline formulas such as `$\alpha_1$` into `α₁`.  A sub- or superscript
-that has no Unicode form stays as written (`τ_c`, `r_{min}`), and so do display formulas (`$$...$$`) and
+their cells to fit, and turns formulas such as `$\alpha_1$` into `α₁`; a display formula (`$$...$$`)
+is converted the same way onto one indented line.  A sub- or superscript that has no Unicode form stays
+as written (`τ_c`, `r_{min}`), and so do display formulas holding an environment (`\begin{pmatrix}`) and
 any command the renderer does not know.  The width comes from the terminal, then `$COLUMNS`, then 80.
 
 On Windows, wherever `NO_COLOR` is set to a non-empty value, and under `TERM=dumb`, the output is plainer:

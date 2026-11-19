@@ -38,8 +38,9 @@
 //! whose composition differs from the first frame. A dropped frame is counted
 //! and skipped; it never aborts the file, because a batch of FP jobs always
 //! contains a few that did not finish. The SCF verdict is the nearest `SCF run`
-//! line above the energy; a frame with none (FIST and other runs without SCF)
-//! is kept, as the MD reader does.
+//! line above the energy; a frame with none is kept, as the MD reader does.
+//! FIST (force-field) output is not read at all: only the `MODULE QUICKSTEP:`
+//! coordinate table is recognised, so a FIST frame counts as incomplete.
 //!
 //! Stress is the one optional quantity: a run without `STRESS_TENSOR` prints no
 //! such block, and the frame is still perfectly good training data — it just
@@ -430,8 +431,9 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
         let lo = if k == 0 { 0 } else { anchors[k - 1] };
         let hi = anchors.get(k + 1).copied().unwrap_or(lines.len());
 
-        // SCF 未收敛时 CP2K 照样打能量和力,所以锚点在、数据不能要。看锚点上方最近的
-        // 那条 SCF 行;一条都没有(FIST 等不跑 SCF 的单点)时保留,与 cp2k_md 同一口径
+        // An unconverged SCF still prints energy and forces, so the anchor exists but the data
+        // must go. The verdict is the nearest SCF line above the anchor; a frame with none is
+        // kept, the same rule as cp2k_md
         let verdict = scf.iter().rev().find(|&&(i, _)| i > lo && i < a).map(|&(_, ok)| ok);
         if verdict == Some(false) {
             stats.n_scf_failed += 1;
@@ -667,11 +669,11 @@ mod tests {
         assert_eq!(st.n_scf_failed, 1);
     }
 
-    /// A single point that runs no SCF (FIST) is kept, as the MD reader keeps it.
+    /// A single point with no `SCF run` line is kept, as the MD reader keeps it.
     #[test]
     fn a_frame_without_any_scf_line_is_kept() {
-        let fist = MINI.replace(" *** SCF run converged in     4 steps ***\n", "");
-        let (traj, st) = parse_cp2k_sp(&fist).unwrap();
+        let no_scf = MINI.replace(" *** SCF run converged in     4 steps ***\n", "");
+        let (traj, st) = parse_cp2k_sp(&no_scf).unwrap();
         assert_eq!(traj.n_frames(), 1);
         assert_eq!(st.n_scf_failed, 0);
 

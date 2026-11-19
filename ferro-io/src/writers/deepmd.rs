@@ -7,7 +7,8 @@
 //!   type.raw        one integer per atom, 0-based, indexing type_map.raw
 //!   type_map.raw    one element symbol per line
 //!   nopbc           empty marker file, when no frame is periodic (no cell, or
-//!                   pbc off on all three axes; box.npy is still written, as dpdata does)
+//!                   pbc off on all three axes); box.npy is still written when
+//!                   every frame has a cell, and left out when none has
 //!   set.000/
 //!     coord.npy     (nframes, natoms*3)  Angstrom
 //!     box.npy       (nframes, 9)         Angstrom, row-major lattice vectors

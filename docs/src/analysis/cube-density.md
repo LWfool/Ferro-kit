@@ -16,7 +16,9 @@ The result is a Gaussian cube file that can be visualised directly in VESTA, VMD
 
 Each atom is mapped to a voxel by converting its Cartesian position to fractional coordinates:
 
-$$\mathbf{f}_j = \mathbf{M}^{-1} \mathbf{r}_j, \quad f_{j,k} = f_{j,k} \bmod 1$$
+$$\mathbf{f}_j = (\mathbf{M}^T)^{-1} \mathbf{r}_j, \quad f_{j,k} = f_{j,k} \bmod 1$$
+
+where the rows of $\mathbf{M}$ are the lattice vectors.
 
 The voxel index along axis $k$ is:
 

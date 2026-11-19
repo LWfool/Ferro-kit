@@ -93,9 +93,10 @@ linkage file, so only the linkage file is passed. Several csv of one table (runs
 
 What the numbers mean:
 
-- **Shares come from summed counts**, not from the per-frame `fraction` column: after
-  rows are merged the mean of per-frame fractions cannot be recovered, and `sd` does
-  not add. No error bars are drawn.
+- **`bridge` and `linkmap` shares come from summed counts**, not from the per-frame
+  `fraction` column: after rows are merged the mean of per-frame fractions cannot be
+  recovered, and `sd` does not add. `qn` and `cn` merge no rows and draw the
+  `fraction` column as written. No error bars are drawn.
 - **The linkage share counts only bridges between formers**; non-bridging ligands are
   not in the denominator.
 - **Triclusters count as connections.** `ferro net` expands a ligand shared by $k$

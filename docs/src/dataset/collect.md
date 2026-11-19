@@ -487,10 +487,11 @@ happens to fit the pattern.
 
 ### float64, not float32
 
-dpdata defaults to `float32`; ferro writes `float64`. This directory is the head
-of the pipeline — `filter` and `merge` read it back — and precision lost here
-cannot be recovered downstream. Narrow to `float32` at the step that feeds the
-training framework, not before. The cost is a factor of two in disk: for a
+ferro writes `float64`, as dpdata's `deepmd/npy` writer does unless it is given
+`prec=np.float32`. This directory is the head of the pipeline — `filter` and
+`merge` read it back — and precision lost here cannot be recovered downstream.
+Narrow to `float32`, if at all, at the step that feeds the training framework,
+not before. The cost is a factor of two in disk: for a
 2000-frame, 112-atom run, 11 MB instead of 5.5 MB.
 
 ### One set, never split

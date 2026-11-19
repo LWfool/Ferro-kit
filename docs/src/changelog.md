@@ -495,7 +495,8 @@ command line alike; regenerate it rather than migrating it.
 - LAMMPS dump: general triclinic boxes (`ITEM: BOX BOUNDS abc origin`) are read; without an `element`
   column, a `typelabel` column names the atoms.
 - CP2K input: `MULTIPLE_UNIT_CELL` is honoured as CP2K does; a `${VAR}` value is an error. A CP2K
-  single point with no `SCF run` line (FIST) is read.
+  single point with no `SCF run` line is read. FIST (force-field) output is not: only the Quickstep
+  coordinate table is recognised.
 - **VASP 4 POSCAR / CHGCAR are no longer read** (no element line above the counts): add the element line.
 - vasprun.xml: an empty `<i>` no longer shifts the next value into the energy.
 - QE input: `starting_magnetization` is not read as a magnetic moment.

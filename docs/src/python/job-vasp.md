@@ -46,6 +46,8 @@ of that element that do exist (`Zn`, `Zn_pv`, `Zn_sv_GW`, …), to pick one in
 | `NELECT` | `--charge` is not 0 | $\sum$ ZVAL − charge |
 | `ISPIN`, `NUPDOWN` | multiplicity above 1 | `ISPIN = 2`, `NUPDOWN` = multiplicity − 1 |
 | `NUPDOWN` | `--multiplicity 1` given and the template has `ISPIN = 2` | 0 |
+| `# NELECT` | the template has `NELECT` and `--charge` is 0 | commented out: VASP counts the electrons |
+| `# NUPDOWN` | the template has `NUPDOWN`, multiplicity 1 and none of the above | commented out: the moment relaxes in the SCF |
 | `KSPACING` | always | `--kspacing`, else the template's, else 0.5 |
 | `ISIF` | `opt --vary-cell` | 3 |
 | `TEBEG` (and `TEEND` if present) | `aimd --temperature` | the temperature |
