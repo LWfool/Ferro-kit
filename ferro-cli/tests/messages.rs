@@ -213,4 +213,8 @@ fn a_negative_value_reaches_the_range_check() {
     let chg = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/CHGCAR_2atoms");
     let out = ferro(&["bader", "-i", chg, "--refine", "-2", "-o", d.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // an option taking a list keeps refusing `-5`: it is a usage error, not one more input
+    let out = ferro(&["traj", "gr", "-i", NPT, "-5"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(text(&out.stderr).contains("unexpected argument '-5'"), "{}", text(&out.stderr));
 }

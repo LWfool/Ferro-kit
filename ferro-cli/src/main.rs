@@ -86,9 +86,14 @@ fn main() {
 /// short option, "unexpected argument '-1'" with no option named, and `--refine -2` (a valid
 /// value) could not be typed with a space (review 2026-11-13 C5-7). clap 4 has the switch
 /// per argument only; no ferro option has a digit as its short name, so nothing is shadowed.
+/// Options with a fixed value count only: one taking a list (`-i A B`) would read a stray
+/// `-5` as one more input and fail on it as a file, not as a usage error.
 fn allow_negative_values(cmd: clap::Command) -> clap::Command {
-    cmd.mut_args(|a| if a.get_action().takes_values() { a.allow_negative_numbers(true) } else { a })
-        .mut_subcommands(allow_negative_values)
+    cmd.mut_args(|a| {
+        let fixed = a.get_num_args().is_none_or(|n| n.min_values() == n.max_values());
+        if a.get_action().takes_values() && fixed { a.allow_negative_numbers(true) } else { a }
+    })
+    .mut_subcommands(allow_negative_values)
 }
 
 fn run() -> Result<()> {
@@ -97,8 +102,9 @@ fn run() -> Result<()> {
     let argv: Vec<String> = std::env::args().collect();
     let (pair_args, clap_argv) = cmd::net::split_pair_args(&argv);
 
-    let matches = allow_negative_values(Cli::command()).get_matches_from(clap_argv);
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    let mut clap_cmd = allow_negative_values(Cli::command());
+    let matches = clap_cmd.try_get_matches_from_mut(clap_argv).unwrap_or_else(|e| e.exit());
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut clap_cmd).exit());
 
     let Some(command) = cli.command else {
         help::print_overview();
