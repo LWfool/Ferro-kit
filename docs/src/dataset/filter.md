@@ -90,9 +90,6 @@ number of frames were dropped.
 spacing, `-N` is a total; they are mutually exclusive, and `-N` always takes
 both endpoints.
 
-The report names original indices throughout, so kept frames remain traceable
-to the input dataset.
-
 ## Reading the report
 
 Three tables account for the selection itself:

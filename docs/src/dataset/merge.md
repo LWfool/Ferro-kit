@@ -142,10 +142,12 @@ Three combinations are refused before the first system is read:
 |---|---|
 | `--mode by-source` + `--ratio` | that mode exists to keep set boundaries on system edges; a frame-level split breaks exactly that |
 | `--dir-suffix` + `--ratio` | both name the output suffix |
-| inputs already ending in `.train` / `.valid` / `.test` | splitting a split would produce `X.train.test` |
+| inputs already ending in `.valid` / `.test` | carving a training set out of held-out data destroys what it was held out for |
 
-The last one is the common accident: `merge -i 'data/*.train' --ratio 9:1`
-looks reasonable and would quietly re-split a dataset someone already divided.
+`.train` inputs are accepted: re-splitting a training set is a normal thing to
+want, and the suffix is replaced rather than stacked, so no product is named
+`X.train.test`. The common accident the last row
+catches is `merge -i 'data/*.test' --ratio 9:1`.
 
 ## The pipeline
 
