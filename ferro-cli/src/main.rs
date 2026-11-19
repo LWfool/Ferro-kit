@@ -5,7 +5,7 @@
 //! command in one process, and separate binaries would duplicate each command surface.
 
 use anyhow::{bail, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use ferro::cmd;
 use ferro::doc;
@@ -81,13 +81,24 @@ fn main() {
     }
 }
 
+/// Lets every value-taking option take a negative number (`--dr -1`, `--refine -2`), so the
+/// range check that knows the option reports it. clap otherwise reads `-1` as an unknown
+/// short option, "unexpected argument '-1'" with no option named, and `--refine -2` (a valid
+/// value) could not be typed with a space (review 2026-11-13 C5-7). clap 4 has the switch
+/// per argument only; no ferro option has a digit as its short name, so nothing is shadowed.
+fn allow_negative_values(cmd: clap::Command) -> clap::Command {
+    cmd.mut_args(|a| if a.get_action().takes_values() { a.allow_negative_numbers(true) } else { a })
+        .mut_subcommands(allow_negative_values)
+}
+
 fn run() -> Result<()> {
     // `--P-O=2.3` 这类 cutoff 的元素对写在**参数名**里，clap 无法建模，
     // 所以在解析前先从 argv 剥离，剩下的交给 clap（只有 `net` 用得到）
     let argv: Vec<String> = std::env::args().collect();
     let (pair_args, clap_argv) = cmd::net::split_pair_args(&argv);
 
-    let cli = Cli::parse_from(clap_argv);
+    let matches = allow_negative_values(Cli::command()).get_matches_from(clap_argv);
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
 
     let Some(command) = cli.command else {
         help::print_overview();

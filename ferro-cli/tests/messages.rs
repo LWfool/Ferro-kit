@@ -190,3 +190,27 @@ fn a_glob_that_gives_too_many_files_is_a_ferro_error() {
         assert!(err.contains(second), "{args:?} should name the files: {err}");
     }
 }
+
+/// A negative number after a value-taking option is its value, so the range check that
+/// knows the option names it; clap used to read `-1` as an unknown option and say
+/// "unexpected argument '-1'" (review 2026-11-13 C5-7)
+#[test]
+fn a_negative_value_reaches_the_range_check() {
+    for (args, want) in [
+        (&["traj", "gr", "-i", NPT, "--dr", "-1"][..], "dr"),
+        // clap_lex takes `-1e3` as a number but not `-1e-3` (no sign after the e); `--dr=-1e-3` works
+        (&["traj", "gr", "-i", NPT, "--dr", "-1e3"][..], "dr"),
+        (&["build", "vacuum", "-i", NPT, "--thickness", "-2", "-o", "o"][..], "thickness"),
+    ] {
+        let out = ferro(args);
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert!(!err.contains("unexpected argument"), "{args:?}: {err}");
+        assert!(err.contains("FerroError") && err.contains(want), "{args:?} should name {want}: {err}");
+    }
+    // `--refine -2` (single pass) is a valid value that could not be typed with a space
+    let d = scratch("negative");
+    let chg = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/CHGCAR_2atoms");
+    let out = ferro(&["bader", "-i", chg, "--refine", "-2", "-o", d.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
