@@ -46,21 +46,33 @@ def _split_comment(line):
     return line, ""
 
 
+def _statements(code):
+    """Code → [(start, statement)], split at each ``;`` outside double quotes (VASP allows
+    several assignments on a line; a quoted value may hold a ``;``, review 2026-11-13 C6-4)."""
+    out, start, quoted = [], 0, False
+    for i, c in enumerate(code):
+        if c == '"':
+            quoted = not quoted
+        elif c == ";" and not quoted:
+            out.append((start, code[start:i]))
+            start = i + 1
+    out.append((start, code[start:]))
+    return out
+
+
 def _assignments(code):
-    """代码段 → [(键大写, 值的起止下标)]；``;`` 分隔同一行的多个赋值（VASP 允许）。"""
-    out, start = [], 0
-    for part in re.split(r"(;)", code):
-        if part != ";":
-            if part.strip():
-                if "=" not in part:
-                    raise IncarError(f"not a KEY = value assignment: '{part.strip()}'")
-                key, _, value = part.partition("=")
-                if not key.strip():
-                    raise IncarError(f"assignment without a key: '{part.strip()}'")
-                v0 = start + len(key) + 1
-                v0 += len(value) - len(value.lstrip())
-                out.append((key.strip().upper(), v0, start + len(part.rstrip())))
-        start += len(part)
+    """Code → [(KEY in upper case, start and end index of the value)]."""
+    out = []
+    for start, part in _statements(code):
+        if part.strip():
+            if "=" not in part:
+                raise IncarError(f"not a KEY = value assignment: '{part.strip()}'")
+            key, _, value = part.partition("=")
+            if not key.strip():
+                raise IncarError(f"assignment without a key: '{part.strip()}'")
+            v0 = start + len(key) + 1
+            v0 += len(value) - len(value.lstrip())
+            out.append((key.strip().upper(), v0, start + len(part.rstrip())))
     return out
 
 
@@ -77,25 +89,24 @@ class Incar:
     """INCAR。键不分大小写；``incar["ENCUT"]`` 取原文值（字符串），赋值时按类型格式化。"""
 
     def __init__(self, lines):
-        self._lines = lines  # 逻辑行；带引号的多行值并成一行（含换行符）
+        # Logical lines: a quoted value over several lines, or lines joined by a trailing `\`,
+        # are one line here, the line breaks kept
+        self._lines = lines
         self._index()
 
     @classmethod
     def from_str(cls, text):
         lines, pending = [], None
-        for n, line in enumerate(text.splitlines(), 1):
-            if pending is not None:
-                pending += "\n" + line
-                if line.count('"') % 2:
-                    lines.append(pending)
-                    pending = None
+        for line in text.splitlines():
+            pending = line if pending is None else pending + "\n" + line
+            code = _split_comment(pending)[0]
+            # VASP wiki (INCAR): a `\` at the line end continues it (review 2026-11-13 C6-4)
+            if code.count('"') % 2 or code.rstrip().endswith("\\"):
                 continue
-            if _split_comment(line)[0].count('"') % 2:
-                pending = line
-            else:
-                lines.append(line)
+            lines.append(pending)
+            pending = None
         if pending is not None:
-            raise IncarError("INCAR ends inside a quoted value")
+            raise IncarError("INCAR ends inside a quoted value or after a `\\` continuation")
         return cls(lines)
 
     def _index(self):
@@ -121,7 +132,8 @@ class Incar:
         code = _split_comment(self._lines[i])[0]
         for k, a, b in _assignments(code):
             if k == key.upper():
-                return code[a:b]
+                # the value as VASP reads it: a `\` continuation is a blank
+                return re.sub(r"\\[ \t]*\n", " ", code[a:b])
 
     def get(self, key, default=None):
         return self[key] if key in self else default
@@ -143,7 +155,7 @@ class Incar:
         key = key.upper()
         i = self._where[key]
         code, comment = _split_comment(self._lines[i])
-        parts = [p for p in code.split(";") if p.strip() and p.split("=")[0].strip().upper() != key]
+        parts = [p for _, p in _statements(code) if p.strip() and p.split("=")[0].strip().upper() != key]
         if parts:
             self._lines[i] = ";".join(parts) + comment
         else:

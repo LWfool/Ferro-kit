@@ -123,6 +123,23 @@ def test_incar_comment_out():
     assert incar.keys() == ["ISPIN"]
 
 
+def test_incar_line_continuation_and_quoted_semicolon():
+    # review 2026-11-13 C6-4: a `\` continuation and a `;` inside quotes are INCAR syntax
+    # (VASP wiki, INCAR page); the first was a parse error, the second split the value
+    text = 'MAGMOM = 2*1.0 \\\n  2*-1.0\nSYSTEM = "a; b"; ENCUT = 500\n'
+    incar = Incar.from_str(text)
+    assert incar.keys() == ["MAGMOM", "SYSTEM", "ENCUT"]
+    assert incar["MAGMOM"].split() == ["2*1.0", "2*-1.0"]
+    assert incar["SYSTEM"] == '"a; b"' and incar["ENCUT"] == "500"
+    assert incar.to_str() == text, "an untouched INCAR round-trips verbatim"
+    del incar["ENCUT"]
+    assert incar.to_str() == 'MAGMOM = 2*1.0 \\\n  2*-1.0\nSYSTEM = "a; b"\n'
+    incar["MAGMOM"] = "4*0"
+    assert incar.to_str().startswith("MAGMOM = 4*0\n"), incar.to_str()
+    with pytest.raises(ferro.jobs.vasp.IncarError, match="ends inside"):
+        Incar.from_str("MAGMOM = 1 \\\n")
+
+
 def test_metagga_switches_algo(cfg, nvt, tmp_path):
     tpl = tmp_path / "INCAR"
     tpl.write_text(VaspGenerator.builtin_template("sp").replace("GGA = PE", "METAGGA = R2SCAN"))
