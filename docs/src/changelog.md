@@ -36,6 +36,11 @@ command line alike; regenerate it rather than migrating it.
   integrals used to be empty.
 - `ferro traj gr -a X -b Y`: an input without that pair is skipped and named (exit code 1), the
   others are written, as `angle` does; the whole batch used to stop with no product and no file name.
+- `ferro net --X-Y=auto` and `ferro dataset filter --al6`: the first peak is the maximum of the
+  0.10 Å moving average of g(r), where it was the first maximum after g(r) passed 1. A single-bin
+  spike from an isolated short contact no longer passes for the shell and pulls the cutoff in
+  front of it. The printed peak position and height come from the moving average, so they move by
+  a bin or so; on the test trajectories every cutoff and every table is unchanged.
 - `ferro dataset filter -o`: a system whose frames are all dropped, or whose product cannot be
   written, keeps its statistics in the report with the reason in `status` (exit code 1 as
   before; `frames_out` is empty when the write failed); its row used to be emptied, though a

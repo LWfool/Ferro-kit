@@ -22,8 +22,9 @@ use crate::md::gr::{calc_gr, GrParams};
 /// [`ShellCutoff::depth`] so the caller can judge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShellCutoff {
-    /// Position of the first peak \[Å\]
+    /// Position of the first peak \[Å\]: the global maximum of the 0.10 Å moving average
     pub peak_r: f64,
+    /// g(r) at the first peak, on the same moving average
     pub peak_g: f64,
     /// Position of the first minimum past the peak \[Å\] — the cutoff
     pub min_r: f64,
@@ -36,7 +37,7 @@ pub struct ShellCutoff {
 ///
 /// One g(r) pass serves every pair: `calc_gr` computes all element pairs anyway, and
 /// it is the expensive part. `None` for a pair the trajectory does not contain or whose
-/// g(r) never rises above 1.
+/// smoothed g(r) never rises above 1.
 ///
 /// Uses a coarse bin of about 0.02 Å on purpose: the default 0.002 Å of `GrParams`
 /// gives a noisy curve whose local minima are sampling artefacts rather than
@@ -61,21 +62,7 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
     if r.len() != g.len() || r.len() < 3 {
         return None;
     }
-    // 第一峰在原始曲线上找：峰位与峰高照实报，平滑只用于找极小
-    // 第一峰：g 首次越过 1 之后的最大值；越不过 1 说明这对根本没有近邻壳层
-    let start = g.iter().position(|&v| v > 1.0)?;
-    let mut ip = start;
-    for i in start..g.len() {
-        if g[i] > g[ip] {
-            ip = i;
-        }
-        // 已经从峰上下来一大截就停，避免把远处更高的峰当第一峰
-        if g[i] < g[ip] * 0.5 && i > ip {
-            break;
-        }
-    }
-    let peak_g = g[ip];
-    // The trough within 3 Å behind the peak is searched on a 0.10 Å moving average.
+    // Peak and trough are both searched on a 0.10 Å moving average.
     // With few frames the peak tail is a sparsely sampled low tail with scattered
     // bins that are exactly 0; unsmoothed, those would pass for a clean gap and report
     // g_min = 0 (measured on 43Z43P15A Al-O: raw minimum 0.000, smoothed 0.027, while
@@ -91,6 +78,23 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
             w.iter().sum::<f64>() / w.len() as f64
         })
         .collect();
+    // The first peak is the global maximum of the smoothed curve, as in ASAP3 and
+    // nanoCAT. The old rule (first maximum after g first passes 1, stop once g halves)
+    // took a single-bin spike from an isolated short contact as the shell and cut
+    // right behind it (review C3-1: cutoff 1.611, mean CN 0.04 instead of 1.971 / 4.00).
+    // Smoothing spreads such a spike over 5 bins; for a bonded pair the shell is the
+    // tallest feature. A spike tall enough to survive that still wins: this is an
+    // estimate, and the caller prints the peak it used. Below 1 there is no shell.
+    let mut ip = 0;
+    for i in 1..g.len() {
+        if g[i] > g[ip] {
+            ip = i;
+        }
+    }
+    let peak_g = g[ip];
+    if peak_g <= 1.0 {
+        return None;
+    }
     let window = ((3.0 / dr) as usize).max(1);
     let hi = (ip + window).min(g.len());
     if ip + 1 >= hi {
@@ -145,6 +149,26 @@ mod tests {
         assert!((s.peak_r - 1.8).abs() < 0.05, "peak at {}", s.peak_r);
         assert!((2.3..2.9).contains(&s.min_r), "trough at {}", s.min_r);
         assert!(s.depth < 0.3, "depth {}", s.depth);
+    }
+
+    /// A single-bin spike ahead of the shell (an isolated short contact in a few
+    /// frames) is not the first peak: the shell behind it is (review C3-1)
+    #[test]
+    fn an_isolated_short_contact_is_not_the_first_peak() {
+        let r: Vec<f64> = (0..300).map(|i| i as f64 * 0.02).collect();
+        let g: Vec<f64> = r
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| {
+                let spike = if i == 60 { 15.0 } else { 0.0 }; // r = 1.20
+                let peak = 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp();
+                let bulk = 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp());
+                spike + peak + bulk
+            })
+            .collect();
+        let s = shell_from_curve(&r, &g).unwrap();
+        assert!((s.peak_r - 1.8).abs() < 0.05, "peak at {}", s.peak_r);
+        assert!((2.3..2.9).contains(&s.min_r), "trough at {}", s.min_r);
     }
 
     /// A curve that never rises above 1 has no shell to find.
