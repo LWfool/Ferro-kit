@@ -140,6 +140,21 @@ def test_incar_line_continuation_and_quoted_semicolon():
         Incar.from_str("MAGMOM = 1 \\\n")
 
 
+def test_incar_continuation_edges():
+    # review of C6-4: a blank line ends a continuation, `\ # comment` is no continuation,
+    # and deleting the assignment a `\` led into leaves no dangling `\`
+    assert Incar.from_str("A = 1 \\\n\nB = 2\n").keys() == ["A", "B"]
+    incar = Incar.from_str("A = 1 \\ # up\nB = 2\nC = 3\n")
+    assert incar.keys() == ["A", "B", "C"]
+    for text, key, left in [("A = 1 ; \\\nB = 2\n", "B", "A = 1\n"),
+                            ("A = 1 ; \\\nB = 2\n", "A", "B = 2\n"),
+                            ("A = 1 \\\n; B = 2\n", "B", "A = 1\n")]:
+        incar = Incar.from_str(text)
+        del incar[key]
+        assert incar.to_str() == left, (text, key, incar.to_str())
+        assert Incar.from_str(incar.to_str()).keys() == incar.keys()
+
+
 def test_metagga_switches_algo(cfg, nvt, tmp_path):
     tpl = tmp_path / "INCAR"
     tpl.write_text(VaspGenerator.builtin_template("sp").replace("GGA = PE", "METAGGA = R2SCAN"))

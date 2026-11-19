@@ -60,6 +60,11 @@ def _statements(code):
     return out
 
 
+def _key(text):
+    """The key of a statement's left side: a `\\` continuation in it is a blank."""
+    return re.sub(r"\\[ \t]*\n", " ", text).strip().upper()
+
+
 def _assignments(code):
     """Code → [(KEY in upper case, start and end index of the value)]."""
     out = []
@@ -68,11 +73,11 @@ def _assignments(code):
             if "=" not in part:
                 raise IncarError(f"not a KEY = value assignment: '{part.strip()}'")
             key, _, value = part.partition("=")
-            if not key.strip():
+            if not _key(key):
                 raise IncarError(f"assignment without a key: '{part.strip()}'")
             v0 = start + len(key) + 1
             v0 += len(value) - len(value.lstrip())
-            out.append((key.strip().upper(), v0, start + len(part.rstrip())))
+            out.append((_key(key), v0, start + len(part.rstrip())))
     return out
 
 
@@ -99,9 +104,11 @@ class Incar:
         lines, pending = [], None
         for line in text.splitlines():
             pending = line if pending is None else pending + "\n" + line
-            code = _split_comment(pending)[0]
-            # VASP wiki (INCAR): a `\` at the line end continues it (review 2026-11-13 C6-4)
-            if code.count('"') % 2 or code.rstrip().endswith("\\"):
+            code, comment = _split_comment(pending)
+            # VASP wiki (INCAR): a `\` at the line end continues it (review 2026-11-13 C6-4).
+            # Only this physical line counts: a blank line ends the continuation, and a `\`
+            # followed by a comment is not at the line end
+            if code.count('"') % 2 or (not comment and code.rstrip(" \t").endswith("\\")):
                 continue
             lines.append(pending)
             pending = None
@@ -133,7 +140,7 @@ class Incar:
         for k, a, b in _assignments(code):
             if k == key.upper():
                 # the value as VASP reads it: a `\` continuation is a blank
-                return re.sub(r"\\[ \t]*\n", " ", code[a:b])
+                return re.sub(r"\\[ \t]*\n", " ", code[a:b]).strip()
 
     def get(self, key, default=None):
         return self[key] if key in self else default
@@ -155,9 +162,11 @@ class Incar:
         key = key.upper()
         i = self._where[key]
         code, comment = _split_comment(self._lines[i])
-        parts = [p for _, p in _statements(code) if p.strip() and p.split("=")[0].strip().upper() != key]
+        parts = [p for _, p in _statements(code) if p.strip() and _key(p.split("=")[0]) != key]
         if parts:
-            self._lines[i] = ";".join(parts) + comment
+            # a `\` that continued the line into the deleted assignment would dangle
+            code = re.sub(r"^[ \t]*\\[ \t]*\n", "", ";".join(parts))
+            self._lines[i] = re.sub(r"[\s;\\]+$", "", code) + comment
         else:
             del self._lines[i]   # 行尾注释说的就是这个键，一起删
         self._index()
