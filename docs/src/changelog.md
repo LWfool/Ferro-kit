@@ -20,6 +20,8 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- `ferro dataset filter`: the report header also names `range`, `stride` (or `number`), `ratio`
+  with its seed, and the output `type`, so a filtering can be repeated from its report.
 - The numeric data columns of every csv / table product carry 11 significant digits (`{:.10e}`,
   `2.5000000000e-1` where they wrote `2.500000e-1`); the format is otherwise unchanged and an empty
   field still means missing. The `#` header and the `[inputs]` block keep their own short formats. Seven digits left an AIMD energy of $10^4$–$10^5$ eV in `_info.csv` with

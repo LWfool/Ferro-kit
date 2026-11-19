@@ -201,6 +201,10 @@ A share too small to reach one frame still gets one: asking for a validation
 set and receiving an empty one is worse than a rounding surprise. A split that
 would leave no training frames is an error naming the system.
 
+`--ratio` on an input that is already the `.valid` or `.test` part of a split
+is refused before the first system is read: splitting it again would carve a
+training set out of held-out data. A `.train` input is split like any other.
+
 Every run prints the three parts by name with their frame counts, so a `9:1`
 read the wrong way round shows up on the first line of output rather than in a
 mislabelled dataset.

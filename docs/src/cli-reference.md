@@ -35,7 +35,7 @@ take none of them and have their own parameters:
 |---|---|
 | `-i <FILE>...` | input files; takes **several values** and expands glob patterns itself (quote them so the shell leaves them alone) |
 | `-o <DIR>` | the output goes into this directory, the current directory by default.  When it does not exist ferro **asks first** (`[y/N]`, on stderr); `--mkdir` skips the question |
-| `-s <SUFFIX>` | batch marker, the last segment of every product name: `<command>[_<table>][_<selection>][_<input>]_<suffix>.<ext>` (only a per-frame index of `convert` / `build` follows it: `traj_700K_0002.cif`) |
+| `-s <SUFFIX>` | batch marker, the last segment of every product name: `<command>[_<table>][_<selection>][_<input>]_<suffix>.<ext>` (only the per-frame index of `convert` follows it: `traj_700K_0002.cif`) |
 | `--mkdir` | create the `-o` directory without asking.  **Required in non-interactive environments (scripts, CI)**, which otherwise error out |
 | `--last-n N` | use only the last N frames (skipping the equilibration stage) |
 | `--ncore N` | number of parallel threads (all cores by default) |
@@ -404,7 +404,7 @@ Two edge cases for the density:
   section of a LAMMPS data file.
 
 A different volume on the first and the last frame means an NPT trajectory, and the density drifts with it.
-For the mean ± σ over the whole trajectory, read the `volume` / `volume_std` columns of the `[inputs]` block that `ferro traj gr` and `ferro traj sq` write.
+For the mean ± σ over the frames analysed (`--last-n` applies), read the `volume` / `volume_std` columns of the `[inputs]` block that `ferro traj gr` and `ferro traj sq` write.
 
 Reading a LAMMPS dump that carries site labels prints the element/label split mapping once.
 

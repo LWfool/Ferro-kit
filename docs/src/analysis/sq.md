@@ -148,7 +148,8 @@ diagnostic decomposition that sums point by point back to the total.  Inputs wit
 
 The `[inputs]` block carries `r_max` (after clamping to the minimum-image bound), `dr` (the
 $g(r)$ bin width actually used, see [g(r)](gr.md)) and
-`q_trunc` $= 2\pi/r_{max}$, the low-$q$ bound described in [The low-$q$ limit](#the-low-q-limit).
+`q_trunc` $= 2\pi/r_{max}$, the low-$q$ bound described in [The low-$q$ limit](#the-low-q-limit),
+and `volume` / `volume_std` over the frames analysed, as in [g(r)](gr.md).
 
 `sq` does not write $g(r)$; run `ferro traj gr` for it.
 

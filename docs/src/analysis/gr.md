@@ -83,6 +83,9 @@ smallest interplanar spacing seen across all frames.
 Bin $i$ covers $[r_\text{min} + i\,\Delta r,\ r_\text{min} + (i{+}1)\Delta r)$ and is labelled
 at its centre, $r_i = r_\text{min} + (i + \tfrac{1}{2})\Delta r$.
 
+The `[inputs]` block also carries `volume` / `volume_std`, the mean cell volume and its standard
+deviation over the frames analysed (0 for a fixed cell, so an NPT run shows at a glance).
+
 $\Delta r$ is the width actually used, reported per input as the `dr` column of the `[inputs]`
 block (the `dr` header line is the request; the clamp makes the width differ between inputs): `--dr` itself when
 $[r_\text{min}, r_\text{max}]$ holds a whole number of bins, otherwise
