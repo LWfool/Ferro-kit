@@ -415,6 +415,16 @@ pub fn write_numbered(
                  so they are written as their mirror image", traj.n_frames())));
         }
     }
+    // XYZ is the one written format without a cell: a supercell or a slab written to it
+    // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
+    if format == Format::Xyz {
+        let with_cell = traj.frames.iter().filter(|f| f.cell.is_some()).count();
+        if with_cell > 0 {
+            warnings.push(Notice::note(None, format!(
+                "XYZ stores no cell: the cell of {with_cell} of {} frames is dropped; \
+                 write extxyz or POSCAR to keep it", traj.n_frames())));
+        }
+    }
     if format.multi_frame() || traj.n_frames() <= 1 {
         write_one(traj, path, format, opts)?;
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
@@ -603,6 +613,23 @@ mod tests {
         assert!(made.iter().all(|p| p.is_file()));
         let one = write(&traj, &dir.join("all.extxyz"), &WriteOptions::default()).unwrap().files;
         assert_eq!(read_plain(&one[0]).unwrap().n_frames(), 3);
+    }
+
+    /// XYZ drops the cell, and says so; a frame without a cell, or a format with one, is silent.
+    #[test]
+    fn a_cell_written_to_xyz_is_noted_as_dropped() {
+        let dir = tmp_dir("xyz_cell");
+        let made = write(&one_atom_traj(), &dir.join("c.xyz"), &WriteOptions::default()).unwrap();
+        assert_eq!(made.warnings.len(), 1);
+        assert_eq!(made.warnings[0].level, crate::notice::Level::Note);
+        assert!(made.warnings[0].message.contains("the cell of 1 of 1 frames is dropped"), "{:?}", made.warnings);
+        let kept = write(&one_atom_traj(), &dir.join("c.extxyz"), &WriteOptions::default()).unwrap();
+        assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
+        let mut bare = one_atom_traj();
+        bare.frames[0].cell = None;
+        bare.frames[0].pbc = [false; 3];
+        let none = write(&bare, &dir.join("n.xyz"), &WriteOptions::default()).unwrap();
+        assert!(none.warnings.is_empty(), "{:?}", none.warnings);
     }
 
     /// A left-handed cell reaches LAMMPS as its mirror image: the box is right-handed by

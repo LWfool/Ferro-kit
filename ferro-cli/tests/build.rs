@@ -171,6 +171,26 @@ fn vacuum_grows_the_spacing_along_its_axis() {
             "{sa:?} -> {sb:?}");
 }
 
+/// A supercell or a slab written to XYZ loses its cell; the run says so and still writes it.
+#[test]
+fn supercell_and_vacuum_note_an_xyz_output_drops_the_cell() {
+    let d = scratch("xyz_cell");
+    let input = triclinic(&d);
+    let o = d.join("out");
+    for args in [&["supercell", "--dims", "2", "1", "1"][..], &["vacuum", "--axis", "z", "--thickness", "5"]] {
+        let mut all = vec!["build"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["-i", input.to_str().unwrap(), "-o", o.to_str().unwrap(), "--mkdir"]);
+        let xyz = ferro(&[&all[..], &["--format-out", "xyz"]].concat());
+        ok(&xyz);
+        assert!(String::from_utf8_lossy(&xyz.stderr).contains("XYZ stores no cell"), "{}: {}",
+                args[0], String::from_utf8_lossy(&xyz.stderr));
+        let extxyz = ferro(&[&all[..], &["--format-out", "extxyz"]].concat());
+        ok(&extxyz);
+        assert!(!String::from_utf8_lossy(&extxyz.stderr).contains("stores no cell"), "{}", args[0]);
+    }
+}
+
 /// A box built twice with one seed is the same file; merging it with itself doubles it.
 #[test]
 fn box_is_reproducible_and_merge_stacks_two() {

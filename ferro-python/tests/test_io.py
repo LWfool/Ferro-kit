@@ -124,6 +124,12 @@ def test_read_uses_the_same_format_table_as_convert(tmp_path):
     assert len(ferro.read(str(path))) == 1
 
 
+def test_writing_a_cell_to_xyz_notes_it_is_dropped(tmp_path):
+    t = ferro.read(str(NVT)).tail(1)
+    with pytest.warns(ferro.FerroNote, match="XYZ stores no cell"):
+        ferro.write(t, str(tmp_path / "a.xyz"), format="xyz")
+
+
 def test_format_reads_a_file_whatever_its_name(tmp_path):
     t = ferro.read(str(NVT)).tail(1)
     path = tmp_path / "one.txt"

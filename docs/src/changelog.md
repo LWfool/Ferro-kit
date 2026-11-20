@@ -202,6 +202,9 @@ command line alike; regenerate it rather than migrating it.
   cutoff used to drop all of them (exit code 0), a derived one failed the system.
 - `ferro traj sq --weighting xrd | neutron | none`: the header's `partials:` line names only the
   weighted columns written; it described `_xrd` and `_neutron` whatever the weighting.
+- Writing a structure with a cell to plain XYZ (`ferro convert`, `ferro build supercell` /
+  `vacuum`, ferro-py `write`) notes that the cell is dropped and to write extxyz or POSCAR to
+  keep it; a supercell or slab used to lose its periodicity without a word.
 - `ferro-py conv analyze`: a job directory with more than one readable output (`cp2k.out` and an
   `old.out`, `OUTCAR` and `vasprun.xml`) gets a `FerroNote` naming the one read; the first was
   taken silently.
