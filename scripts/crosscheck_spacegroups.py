@@ -24,6 +24,7 @@ import numpy as np
 import spglib
 from ase.io import read as ase_read
 from ase.spacegroup import Spacegroup
+from ase.spacegroup.spacegroup import SpacegroupNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
 FERRO = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "target/debug/ferro")
@@ -143,7 +144,7 @@ def check(tmp):
         has2 = True
         try:
             Spacegroup(n, 2)
-        except Exception:
+        except SpacegroupNotFoundError:
             has2 = False
         for setting in (1, 2) if has2 else (1,):
             sg = Spacegroup(n, setting)
