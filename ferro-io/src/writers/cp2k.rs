@@ -20,9 +20,12 @@ pub fn cp2k_structure_sections(frame: &Frame) -> Result<String> {
     writeln!(w, "  PERIODIC {periodic}")?;
     writeln!(w, "&END CELL")?;
     writeln!(w, "&COORD")?;
+    // CP2K's cell starts at 0 and has no origin to give it: a box origin (a LAMMPS lo) is taken
+    // off, so the atoms sit in the cell CP2K builds, which matters for a non-periodic axis
+    // (review 2026-11-13, user decision)
     for atom in frame.atoms() {
-        writeln!(w, "  {}  {:.10}  {:.10}  {:.10}",
-            atom.element, atom.position.x, atom.position.y, atom.position.z)?;
+        let p = atom.position - cell.origin;
+        writeln!(w, "  {}  {:.10}  {:.10}  {:.10}", atom.element, p.x, p.y, p.z)?;
     }
     writeln!(w, "&END COORD")?;
     Ok(w)
@@ -50,6 +53,19 @@ mod tests {
         assert_eq!(f.pbc, [true, true, false], "PERIODIC XY reads back");
         assert_eq!((f.atom(0).element, f.atom(1).element), ("Zr", "O"));
         assert!((f.atom(1).position - Vector3::new(4.5, 5.25, 6.125)).norm() < 1e-9);
+    }
+
+    /// A box origin (a LAMMPS lo) is taken off the coordinates: CP2K's cell starts at 0
+    #[test]
+    fn coordinates_are_written_relative_to_the_cell_origin() {
+        let mut cell = Cell::from_matrix(Matrix3::from_diagonal_element(10.0));
+        cell.origin = Vector3::new(-5.0, -5.0, -5.0);
+        let mut frame = Frame::with_cell(cell, [false; 3]);
+        frame.add_atom(Atom::new("O", Vector3::new(-4.0, 0.0, 4.5)));
+        let text = format!("&FORCE_EVAL\n&SUBSYS\n{}&END SUBSYS\n&END FORCE_EVAL\n",
+                           cp2k_structure_sections(&frame).unwrap());
+        let back = read_cp2k_inp(&tmp("origin.inp", &text)).unwrap().0;
+        assert!((back.first().unwrap().atom(0).position - Vector3::new(1.0, 5.0, 9.5)).norm() < 1e-9, "{text}");
     }
 
     #[test]
