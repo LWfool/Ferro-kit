@@ -117,10 +117,10 @@ pub fn write_lammps_dump(
         let (bxy, bxz, byz) = reduce_tilts(lx, ly, xy, xz, yz);
         let is_triclinic = bxy != 0.0 || bxz != 0.0 || byz != 0.0;
         if is_triclinic {
-            // 三斜时 dump 的六个数是 *_bound（倾斜后的外接盒），不是 xlo/xhi ——
-            // 倾斜向量会把盒子探出 [0, l) 之外，bound 把那部分包进来。写成 xlo/xhi
-            // 的话 reader 端 hi-lo 得到的边长偏小，而读写两侧一致地错时往返测试
-            // 全绿（与 extxyz 应力符号同一个陷阱）
+            // A triclinic dump's six numbers are *_bound (the box enclosing the tilted cell), not
+            // xlo/xhi: the tilt vectors push the box out of [0, l), and the bound takes that in.
+            // Written as xlo/xhi, the reader's hi - lo gives too short an edge, and a round trip
+            // stays green while both sides are wrong alike (the extxyz stress-sign trap)
             let tilts = [0.0, bxy, bxz, bxy + bxz];
             let (xlo_b, xhi_b) = (lo[0] + tilts.iter().copied().fold(f64::INFINITY, f64::min),
                                   lo[0] + lx + tilts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
