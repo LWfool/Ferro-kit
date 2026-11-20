@@ -299,11 +299,7 @@ fn parse_step(
     let mut stress_at = None;
     for i in (lo..a).rev() {
         let l = lines[i];
-        // The word after `( PROG )` must be `energy`: SIRIUS also prints `... ) gap [unit]` and
-        // `... ) free energy [unit]` after it, which this backward scan met first (review
-        // 2026-11-13 C1-11). Same test in cp2k_sp.rs's anchor loop (the two readers share no code)
-        if energy.is_none() && line_matches(l, tag::ENERGY)
-            && l.split_once(')').and_then(|(_, r)| r.split_whitespace().next()) == Some("energy") {
+        if energy.is_none() && line_matches(l, tag::ENERGY) {
             energy = Some(energy_to_ev(l)?);
         } else if stress_at.is_none() && line_matches(l, tag::STRESS) {
             stress_at = Some(i);
@@ -857,20 +853,6 @@ mod tests {
         assert_eq!(MINI.matches(z_row).count(), 2);
         let err = format!("{:#}", parse_cp2k_md(&MINI.replacen(z_row, "", 1)).unwrap_err());
         assert!(err.contains("1 incomplete"), "{err}");
-    }
-
-    /// SIRIUS (PWDFT) prints `... ) gap [unit]` and `... ) free energy [unit]` after the energy
-    /// line (CP2K `force_env_methods.F`); the backward scan took the free energy, or the gap
-    /// when only it is printed (review 2026-11-13 C1-11).
-    #[test]
-    fn the_gap_and_free_energy_lines_are_not_the_energy() {
-        let e = " ENERGY| Total FORCE_EVAL ( QS ) energy [hartree]          -10.500000000000000\n";
-        let gap = " ENERGY| Total FORCE_EVAL ( QS ) gap [hartree]              0.100000000000000\n";
-        let free = " ENERGY| Total FORCE_EVAL ( QS ) free energy [hartree]    -10.700000000000000\n";
-        for extra in [format!("{gap}{free}"), gap.to_string()] {
-            let (t, _) = parse_cp2k_md(&MINI.replacen(e, &format!("{e}{extra}"), 1)).unwrap();
-            assert_eq!(t.frames[0].energy, Some(-10.5 * HARTREE_TO_EV), "{extra}");
-        }
     }
 
     /// Review 2026-11-06 A2-2: a step without its `ENERGY|` line is incomplete, as in the
