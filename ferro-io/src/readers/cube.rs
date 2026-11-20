@@ -128,15 +128,18 @@ fn parse_header(content: &str) -> Result<ParsedCube> {
         }
     }
 
-    // 读取剩余所有密度值
+    // Read every remaining density value. The header's count is not trusted: a product past
+    // usize is an error, and the preallocation is bounded by what the text can hold (a value
+    // takes at least a digit and a separator), so a bad header reaches the value-count error
+    // below instead of aborting on allocation (review 2026-11-13 C1-17). Same guard in
+    // `chgcar.rs::parse_chgcar`; two formats, two headers, not merged.
     let nrho = shape.iter().try_fold(1usize, |n, &k| n.checked_mul(k)).with_context(|| {
         format!("voxel count {}×{}×{} overflows", shape[0], shape[1], shape[2])
     })?;
-    // 坏值报错而不是补 0：补 0 会冒充「这里密度为 0」。体数据从第 7 + n_atoms 行起
+    // A bad value is an error, not a 0 posing as "density 0 here". Volume data start at line
+    // 7 + n_atoms
     let first = used + 1;
-    // Not preallocated from the header: a bad count would abort on allocation instead of
-    // reaching the value-count error below (review 2026-11-13 C1-17)
-    let mut raw: Vec<f64> = Vec::new();
+    let mut raw: Vec<f64> = Vec::with_capacity(nrho.min(content.len() / 2));
     for (k, l) in lines.enumerate() {
         for tok in l.split_whitespace() {
             // Fortran drops the `E` of a three-digit exponent (`0.12345-100`), as in CHGCAR
@@ -207,7 +210,8 @@ pub fn read_cube_as_chg(path: &Path) -> Result<(Frame, ChargeGrid)> {
 fn parse_cube_as_chg(content: &str) -> Result<(Frame, ChargeGrid)> {
     let pc = parse_header(content)?;
     let [n1, n2, n3] = pc.shape;
-    let nrho = n1 * n2 * n3;
+    // parse_header checked n1·n2·n3 against the values read; not multiplied again
+    let nrho = pc.raw.len();
 
     // 步向量矩阵（Bohr）：行 i = v_i
     let vm = Matrix3::from_row_slice(pc.step_bohr.as_flattened());
@@ -485,12 +489,15 @@ comment
     /// (review 2026-11-13 C1-17).
     #[test]
     fn a_header_voxel_count_past_the_data_is_an_error() {
-        for (n, want) in [("10000000", "overflows"), ("100000", "expected 1000000000000000")] {
+        // 1000³ fits a 32-bit usize, so the second case holds on every target
+        for (n, want) in [("10000000", "overflows"), ("1000", "expected 1000000000")] {
             let text = CUBE_H2.replacen("  2   1.889726", &format!("  {n}   1.889726"), 1)
                 .replacen("  2   0.000000   1.889726", &format!("  {n}   0.000000   1.889726"), 1)
                 .replacen("  2   0.000000   0.000000   1.889726", &format!("  {n}   0.000000   0.000000   1.889726"), 1);
-            let e = format!("{:#}", parse_cube(&text).unwrap_err());
-            assert!(e.contains(want), "{n}: {e}");
+            // through the production entry, which names the file
+            let path = write_tmp("bad_count.cube", &text);
+            let e = format!("{:#}", read_cube_as_chg(&path).unwrap_err());
+            assert!(e.contains(want) && e.contains("bad_count.cube"), "{n}: {e}");
         }
     }
 

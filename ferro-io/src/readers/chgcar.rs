@@ -42,11 +42,18 @@ fn parse_chgcar(content: &str) -> Result<(Frame, ChargeGrid)> {
         .collect::<Result<_>>()?;
     ensure!(dims.len() >= 3, "grid dimension line needs at least 3 integers");
     let shape = [dims[0], dims[1], dims[2]];
-    let nrho = shape[0] * shape[1] * shape[2];
+    // The grid line is not trusted for allocation: a product past usize is an error, and the
+    // preallocation is bounded by what the text can hold, so a bad count reaches the too-short
+    // error below instead of aborting (review of C1-17). Same guard in `cube.rs::parse_header`;
+    // two formats, two headers, not merged.
+    let nrho = shape.iter().try_fold(1usize, |n, &k| n.checked_mul(k)).with_context(|| {
+        format!("grid {}×{}×{} overflows", shape[0], shape[1], shape[2])
+    })?;
 
-    // 只取前 nrho 个数（x 最快）。之后是 augmentation 段（含文字）与自旋密度块，不属于
-    // 这张网格；但前 nrho 个里的坏值要报错 —— 以前 `unwrap_or(0.0)` 让它冒充「这里密度为 0」
-    let mut rho: Vec<f64> = Vec::with_capacity(nrho);
+    // Only the first nrho values (x fastest) belong to this grid; the augmentation section
+    // (with text) and the spin density block follow. A bad value among them is an error: it
+    // used to be `unwrap_or(0.0)`, posing as "density 0 here"
+    let mut rho: Vec<f64> = Vec::with_capacity(nrho.min(content.len() / 2));
     'grid: for (k, l) in lines.enumerate() {
         for tok in l.split_whitespace() {
             if rho.len() == nrho { break 'grid; }
@@ -88,6 +95,20 @@ mod tests {
         let tail = format!("{MINIMAL_CHGCAR}augmentation occupancies   1  4\n 0.1 0.2 0.3 0.4\n");
         let (_, chg) = parse_chgcar(&tail).unwrap();
         assert_eq!(chg.shape, [2, 2, 2]);
+    }
+
+    /// A grid line's count is not trusted for allocation: a product past usize is an error,
+    /// and a count the data does not back is the too-short error naming the file, not an
+    /// abort (review of C1-17, the same guard as the cube reader's).
+    #[test]
+    fn a_grid_count_past_the_data_is_an_error() {
+        // 1000³ fits a 32-bit usize, so the second case holds on every target
+        for (n, want) in [("10000000", "overflows"), ("1000", "expected 1000000000")] {
+            let text = MINIMAL_CHGCAR.replace("  2  2  2", &format!("  {n}  {n}  {n}"));
+            let path = tmp("bad_count.CHGCAR", &text);
+            let e = format!("{:#}", read_chgcar(&path).unwrap_err());
+            assert!(e.contains(want) && e.contains("bad_count.CHGCAR"), "{n}: {e}");
+        }
     }
 
     // Minimal CHGCAR: 2×2×2 grid, 1 atom (NaCl-like, single Na at origin)
