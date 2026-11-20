@@ -156,9 +156,9 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
 
         let mut atom = Atom::new(elem, to_cart(v));
         // The species mass is kept when it is not the table's (an isotope, D for H), within the
-        // writer's 1e-6 (writers/qe.rs), so a plain file reads with no explicit masses and a
-        // deuterated one round-trips (review 2026-10-30 A1-L6)
-        if atom.effective_mass().map_or(true, |t| (t - mass).abs() > 1e-6) {
+        // writers' tolerance, so a plain file reads with no explicit masses and a deuterated
+        // one round-trips (review 2026-10-30 A1-L6)
+        if atom.effective_mass().map_or(true, |t| (t - mass).abs() > crate::SAME_MASS_TOL) {
             atom.mass = Some(mass);
         }
         atom.label = Some(label);

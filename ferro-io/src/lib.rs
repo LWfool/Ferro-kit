@@ -5,6 +5,11 @@ mod notice;
 mod readers;
 mod writers;
 
+/// Two masses closer than this are one mass (amu): the QE and LAMMPS data writers' one-mass-
+/// per-element check and the QE reader's "is this the table's mass" test share it, so a file
+/// one writes reads back as the same masses (review 2026-11-13 C7-4)
+const SAME_MASS_TOL: f64 = 1e-6;
+
 pub use format::{
     is_deepmd_system, read, read_as, read_charge_grid, write, write_numbered, Format, ReadOptions, ReadReport,
     WriteOptions, WriteReport,

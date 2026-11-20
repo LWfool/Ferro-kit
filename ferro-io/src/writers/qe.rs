@@ -19,9 +19,10 @@ pub fn qe_structure_cards(frame: &Frame, pseudos: &[(String, String)]) -> Result
         let masses = frame.atoms().filter(|a| a.element == elem)
             .map(|a| a.effective_mass()).collect::<ferro_core::Result<Vec<f64>>>()?;
         let mass = masses[0]; // unique_elements lists the frame's own elements
-        // Same rule as writers/lammps_data.rs (1e-6 tolerance, shortest exact form), written the
-        // same way; two places, not merged (R6) (review 2026-10-30 A1-M6, 2026-11-06 A3-17)
-        if let Some(other) = masses.iter().copied().find(|m| (m - mass).abs() > 1e-6) {
+        // Same check as writers/lammps_data.rs (shortest exact form); the tolerance is shared, the
+        // check loops are not: three lines each, one per format's error text (R6)
+        // (review 2026-10-30 A1-M6, 2026-11-06 A3-17, 2026-11-13 C7-4)
+        if let Some(other) = masses.iter().copied().find(|m| (m - mass).abs() > crate::SAME_MASS_TOL) {
             anyhow::bail!("atoms of element {elem} carry different masses ({mass} and {other}); \
                            QE writes one species (one mass) per element");
         }
