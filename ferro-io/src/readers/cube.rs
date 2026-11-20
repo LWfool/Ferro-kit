@@ -129,10 +129,14 @@ fn parse_header(content: &str) -> Result<ParsedCube> {
     }
 
     // 读取剩余所有密度值
-    let nrho = shape[0] * shape[1] * shape[2];
+    let nrho = shape.iter().try_fold(1usize, |n, &k| n.checked_mul(k)).with_context(|| {
+        format!("voxel count {}×{}×{} overflows", shape[0], shape[1], shape[2])
+    })?;
     // 坏值报错而不是补 0：补 0 会冒充「这里密度为 0」。体数据从第 7 + n_atoms 行起
     let first = used + 1;
-    let mut raw: Vec<f64> = Vec::with_capacity(nrho);
+    // Not preallocated from the header: a bad count would abort on allocation instead of
+    // reaching the value-count error below (review 2026-11-13 C1-17)
+    let mut raw: Vec<f64> = Vec::new();
     for (k, l) in lines.enumerate() {
         for tok in l.split_whitespace() {
             // Fortran drops the `E` of a three-digit exponent (`0.12345-100`), as in CHGCAR
@@ -474,6 +478,20 @@ comment
         let text = CUBE_H2.replacen("  1   0.000000   1.889726", "  300   0.000000   1.889726", 1);
         let e = format!("{:#}", parse_cube(&text).unwrap_err());
         assert!(e.contains("atom line 2 of 2"), "{e}");
+    }
+
+    /// A header voxel count is not trusted for allocation: a product past usize is an error,
+    /// and a huge count the data does not back is the value-count error, not an abort
+    /// (review 2026-11-13 C1-17).
+    #[test]
+    fn a_header_voxel_count_past_the_data_is_an_error() {
+        for (n, want) in [("10000000", "overflows"), ("100000", "expected 1000000000000000")] {
+            let text = CUBE_H2.replacen("  2   1.889726", &format!("  {n}   1.889726"), 1)
+                .replacen("  2   0.000000   1.889726", &format!("  {n}   0.000000   1.889726"), 1)
+                .replacen("  2   0.000000   0.000000   1.889726", &format!("  {n}   0.000000   0.000000   1.889726"), 1);
+            let e = format!("{:#}", parse_cube(&text).unwrap_err());
+            assert!(e.contains(want), "{n}: {e}");
+        }
     }
 
     /// An atomic number outside the element table is an error, not `X{z}`; 300 must not
