@@ -220,3 +220,33 @@ fn a_negative_value_reaches_the_range_check() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     assert!(text(&out.stderr).contains("unexpected argument '-5'"), "{}", text(&out.stderr));
 }
+
+/// Review 2026-11-13 C5-17: a product that replaces an existing file is noted the same way by
+/// every command (convert used to be the only one), once per run; `--overwrite` asked for it,
+/// so dataset filter says nothing then.
+#[test]
+fn an_overwritten_product_is_noted_by_every_command() {
+    let d = scratch("overwrite");
+    let o = d.join("o");
+    let o = o.to_str().unwrap();
+    let gr = ["traj", "gr", "-i", NPT, "-o", o, "--mkdir"];
+    assert!(!text(&ferro(&gr).stderr).contains("overwrote"));
+    let err = text(&ferro(&gr).stderr);
+    assert_eq!(err, format!("ferro: FerroNote: overwrote 1 existing file(s), {o}/gr_all.csv first; \
+                             give -s SUFFIX or another -o to keep both\n"));
+    assert!(!text(&ferro(&["traj", "gr", "-i", NPT, "-o", o, "-s", "b"]).stderr).contains("overwrote"));
+
+    let conv = ["convert", "-i", NPT, "-o", o, "--format-out", "xyz"];
+    assert!(!text(&ferro(&conv).stderr).contains("overwrote"));
+    assert!(text(&ferro(&conv).stderr).contains("overwrote 1 existing file(s)"));
+
+    let db = d.join("db");
+    let cp2k = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_sp_v61.out");
+    assert!(ferro(&["dataset", "collect", "-i", cp2k, "-o", db.to_str().unwrap(), "--mkdir"]).status.success());
+    let filter = ["dataset", "filter", "-i", db.to_str().unwrap(), "-o", o, "--overwrite"];
+    for _ in 0..2 {
+        let out = ferro(&filter);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert!(!text(&out.stderr).contains("overwrote"), "{}", text(&out.stderr));
+    }
+}

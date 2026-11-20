@@ -135,13 +135,6 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
             bail!("input and output paths are identical");
         }
     }
-    // Same-named inputs from different runs (OUTCAR, vasprun.xml) share a product name;
-    // overwriting is said out loud, with -s as the way to keep both
-    let before: std::collections::HashSet<PathBuf> = std::fs::read_dir(dir)
-        .with_context(|| format!("-o {}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .collect();
-
     // Every product has its atoms in (Z, symbol) order, one block per element in
     // periodic-table order as in a POSCAR, so one system is written in the same atom
     // order whichever program it came from. The sort takes a permutation per frame:
@@ -159,17 +152,6 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     let report = ferro_io::write_numbered(&picked, output, format, &opts, &indices)?;
     crate::report::notices(output, &report.warnings);
     let written = report.files;
-    let replaced: Vec<&PathBuf> = written.iter().filter(|p| before.contains(*p)).collect();
-    if let Some(first) = replaced.first() {
-        crate::report::note(
-            dir.display(),
-            format!(
-                "overwrote {} existing file(s), {} first; give -s SUFFIX to keep both",
-                replaced.len(),
-                first.display()
-            ),
-        );
-    }
     if written.len() == 1 {
         println!(
             "Converted {} -> {}  ({} of {n_read} frame{} in 1 file)",

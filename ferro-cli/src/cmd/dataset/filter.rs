@@ -182,6 +182,9 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
             refuse_writing_over_inputs(&targets, &jobs.iter().map(|(sys, _)| sys.clone()).collect::<Vec<_>>())?;
         }
         crate::outpath::ensure_dir(out, args.mkdir)?;
+        if args.overwrite {
+            crate::outpath::forget(out);
+        }
     } else {
         println!("(read-only: no -o given, nothing will be written)\n");
     }

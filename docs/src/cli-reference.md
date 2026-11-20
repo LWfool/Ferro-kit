@@ -103,6 +103,10 @@ Two rules that are easily confused:
 The selected elements/labels become **part of a path**, so the character set `[A-Za-z0-9_+-]` is validated
 before the name is assembled, and a violation errors out **before the first file is read**.
 
+A product that replaces an existing file is written over it, and the run ends with one note naming
+how many were replaced (`overwrote 3 existing file(s), o/gr_all.csv first`); `-s` or another `-o`
+keeps both.  `ferro dataset` asks for `--overwrite` instead, and says nothing once it is given.
+
 ### Type selection (gr / angle)
 
 The two groups are mutually exclusive:
@@ -155,7 +159,7 @@ Format conversion.  `-o` is a **directory** (created if missing) and `--format-o
 write; both are required.  Products are named after the input: `traj.lammpstrj` with `--format-out extxyz`
 gives `DIR/traj.extxyz`; an input without an extension (`POSCAR`) and a DeePMD directory (`data.000`)
 keep their whole name.  `-s SUFFIX` makes it `DIR/traj_SUFFIX.extxyz`, so same-named inputs from two
-runs (two `OUTCAR`s) can share one `-o`; an existing product is overwritten, with a note.  The directory
+runs (two `OUTCAR`s) can share one `-o`; an existing product is overwritten, with a note (see [Output naming](#output-naming)).  The directory
 is created only once there are frames to write, and a `-o` yet to be made that ends in a format extension
 (`-o out.extxyz`) is refused.
 The input format is decided by the **file name**, unless `--format-in` names it.

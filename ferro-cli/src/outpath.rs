@@ -9,22 +9,32 @@
 //! other parameter errors rather than after an hour of analysis. `convert` is the
 //! exception: it creates its one directory without asking, so it waits until there is
 //! something to write and a failed read leaves no empty directory.
+//!
+//! It also notes the files already in the directory, so that [`report_overwritten`] can
+//! name the ones the run replaced: every command says so the same way (review 2026-11-13
+//! C5-17). Watching the directory, not each write, covers the numbered writers, whose file
+//! names are known only once they are written.
 
+use std::collections::HashMap;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use anyhow::{bail, Result};
 
 /// Makes sure `dir` is a usable directory, asking before creating it.
+///
+/// An empty `dir` is the current directory.
 pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     if dir.as_os_str().is_empty() {
-        return Ok(());
+        return watch(dir);
     }
     if dir.exists() {
         if !dir.is_dir() {
             bail!("-o '{}' exists and is not a directory", dir.display());
         }
-        return Ok(());
+        return watch(dir);
     }
     if !mkdir && !approved(dir)? {
         bail!("no output directory: '{}' was not created", dir.display());
@@ -33,6 +43,53 @@ pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("cannot create '{}': {e}", dir.display()))?;
     println!("Created: {}", dir.display());
     Ok(())
+}
+
+/// The files found in each output directory, with their modification times.
+static EXISTING: Mutex<Option<HashMap<PathBuf, SystemTime>>> = Mutex::new(None);
+
+/// Notes the files now in `dir` (`""` = the current directory). A second call for the same
+/// directory keeps the first times, so what the run itself wrote is never taken as existing.
+fn watch(dir: &Path) -> Result<()> {
+    let listed = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let mut existing = EXISTING.lock().unwrap();
+    let existing = existing.get_or_insert_with(HashMap::new);
+    for e in std::fs::read_dir(listed)? {
+        let e = e?;
+        let m = e.metadata()?;
+        if m.is_file() {
+            existing.entry(dir.join(e.file_name())).or_insert(m.modified()?);
+        }
+    }
+    Ok(())
+}
+
+/// Stops watching `dir`: `--overwrite` asked for its files to be replaced, so that is no news.
+pub fn forget(dir: &Path) {
+    if let Some(existing) = EXISTING.lock().unwrap().as_mut() {
+        existing.retain(|p, _| p.parent() != Some(dir));
+    }
+}
+
+/// One note for the files that existed before the run and were rewritten by it.
+pub fn report_overwritten() {
+    let Some(existing) = EXISTING.lock().unwrap().take() else { return };
+    let mut replaced: Vec<PathBuf> = existing
+        .into_iter()
+        .filter(|(p, t)| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|now| now != *t))
+        .map(|(p, _)| p)
+        .collect();
+    replaced.sort();
+    if let Some(first) = replaced.first() {
+        crate::report::note(
+            crate::report::PROGRAM,
+            format!(
+                "overwrote {} existing file(s), {} first; give -s SUFFIX or another -o to keep both",
+                replaced.len(),
+                first.display()
+            ),
+        );
+    }
 }
 
 /// Asks on the terminal; refuses to guess when there is no terminal to ask.

@@ -82,9 +82,7 @@ pub fn run(args: &BaderCmd) -> Result<()> {
     };
 
     // 目录在读 CHGCAR 之前建好:几百 MB 读完才发现路径打不开是白等
-    if let Some(dir) = &args.output {
-        crate::outpath::ensure_dir(dir, args.mkdir)?;
-    }
+    crate::outpath::ensure_dir(args.output.as_deref().unwrap_or(Path::new("")), args.mkdir)?;
 
     let (frame, chg) = read_charge_grid(input)?;
 

@@ -75,7 +75,11 @@ enum Command {
 
 fn main() {
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
-    if let Err(e) = run() {
+    let result = run();
+    // Same-named inputs from different runs (OUTCAR, vasprun.xml) share a product name;
+    // a product replaced is said out loud, also when the run failed after writing it
+    ferro::outpath::report_overwritten();
+    if let Err(e) = result {
         report::error(report::PROGRAM, format!("{e:#}"));
         std::process::exit(1);
     }

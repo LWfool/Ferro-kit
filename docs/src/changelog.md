@@ -184,6 +184,9 @@ command line alike; regenerate it rather than migrating it.
   meant "never bonds" and only gave a run with every former $Q^0$. Leave the pair out instead.
   `--P-O 2.4` (no `=`) names `--P-O=2.4` instead of clap's "unexpected argument", and the
   label legend gives this run's bridges (`Si-O-Si`) instead of a fixed `P-O-P`.
+- Every command notes the existing files it overwrote, once per run (`overwrote N existing
+  file(s), <first> first`); only `ferro convert` used to, the others replaced them silently.
+  `ferro dataset filter --overwrite` stays silent about its reports.
 - `ferro dataset filter --al6`: a system without Al or without O keeps its frames, with a note; a given
   cutoff used to drop all of them (exit code 0), a derived one failed the system.
 
