@@ -230,5 +230,6 @@ The binding's own argument errors are:
 | Exception | When |
 |---|---|
 | `IndexError` | a frame number past the end of the trajectory, or negative (frames are numbered from 0; `-1` is not the last frame) |
+| `OverflowError` | a frame number outside the 64-bit range; a negative count or bound to `tail` / `frame_indices` |
 | `ValueError` | `by=` other than `"element"` / `"label"`; `supercell` / `add_vacuum_layer` / `merge` of a trajectory that does not hold exactly one frame |
 | `KeyError` | `gr_pair` asked for a pair the trajectory does not hold |

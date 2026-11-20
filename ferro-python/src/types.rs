@@ -151,10 +151,8 @@ impl PyTrajectory {
     /// A new trajectory of the given frames, by their numbers here; one out of range, negative
     /// included, is an IndexError rather than skipped.
     fn subset(&self, indices: Vec<i64>) -> PyResult<PyTrajectory> {
-        for &i in &indices {
-            self.frame_ref(i)?;
-        }
-        let indices: Vec<usize> = indices.into_iter().map(|i| i as usize).collect();
+        // Checked and converted in one place: frame_ref has refused a negative before the cast
+        let indices = indices.iter().map(|&i| self.frame_ref(i).map(|_| i as usize)).collect::<PyResult<Vec<_>>>()?;
         Ok(PyTrajectory::new(self.inner.subset(&indices)))
     }
 
