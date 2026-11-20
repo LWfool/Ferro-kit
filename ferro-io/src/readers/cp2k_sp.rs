@@ -393,7 +393,12 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
     for (i, l) in lines.iter().enumerate() {
         // Split once per line (review 2026-11-06 A2-11); `w.starts_with` is `starts_with_tokens`
         let w: Vec<&str> = l.split_whitespace().collect();
-        if w.starts_with(&["ENERGY|", "Total", "FORCE_EVAL"]) || w.starts_with(&["ENERGY|", "Total", "force_eval"]) {
+        // The word after `( PROG )` must be `energy`: SIRIUS also prints `... ) gap [unit]` and
+        // `... ) free energy [unit]` after it, each an extra anchor (review 2026-11-13 C1-11).
+        // Same test in cp2k_md.rs's energy scan (the two readers share no code)
+        let total_energy = l.split_once(')').and_then(|(_, r)| r.split_whitespace().next()) == Some("energy");
+        if (w.starts_with(&["ENERGY|", "Total", "FORCE_EVAL"]) || w.starts_with(&["ENERGY|", "Total", "force_eval"]))
+            && total_energy {
             anchors.push(i);
         } else if w.windows(2).any(|p| p == ["SCF", "run"]) {
             // Same verdict as cp2k_md.rs (parse_cp2k_md), kept as two copies with a note each
@@ -591,6 +596,19 @@ mod tests {
         " STRESS|      z        0.00000000000E+00   0.00000000000E+00   3.00000000000E+04\n",
         " STRESS| 1/3 Trace                                            2.00000000000E+04\n",
     );
+
+    /// SIRIUS (PWDFT) prints `... ) gap [unit]` and `... ) free energy [unit]` after the energy
+    /// line (CP2K `force_env_methods.F`); they were anchors too, three frames for one point
+    /// (review 2026-11-13 C1-11).
+    #[test]
+    fn the_gap_and_free_energy_lines_are_not_anchors() {
+        let e = " ENERGY| Total FORCE_EVAL ( QS ) energy [hartree]            -10.000000000000000\n";
+        let sirius = format!("{e}\n ENERGY| Total FORCE_EVAL ( QS ) gap [hartree]                0.100000000000000\n\
+                              \n ENERGY| Total FORCE_EVAL ( QS ) free energy [hartree]      -10.200000000000000\n");
+        let (traj, _) = parse_cp2k_sp(&MINI.replace(e, &sirius)).unwrap();
+        assert_eq!(traj.n_frames(), 1);
+        assert!((traj.frames[0].energy.unwrap() - -10.0 * HARTREE_TO_EV).abs() < 1e-9);
+    }
 
     #[test]
     fn reads_energy_forces_cell_and_stress() {
