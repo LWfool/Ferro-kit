@@ -16,28 +16,28 @@ fn sort_atoms(traj: &PyTrajectory) -> PyTrajectory {
 
 /// 指定帧的 POSCAR 全文（`comment` 为首行）。
 #[pyfunction]
-#[pyo3(signature = (traj, frame_index = 0, comment = "ferro"))]
-fn poscar_string(traj: &PyTrajectory, frame_index: usize, comment: &str) -> PyResult<String> {
-    ferro_io::poscar_string(traj.frame_ref(frame_index)?, comment).map_err(pyerr)
+#[pyo3(signature = (traj, frame = 0, comment = "ferro"))]
+fn poscar_string(traj: &PyTrajectory, frame: usize, comment: &str) -> PyResult<String> {
+    ferro_io::poscar_string(traj.frame_ref(frame)?, comment).map_err(pyerr)
 }
 
 /// 指定帧的 QE 三张结构卡片 `[(卡片名, 原文)]`；`pseudos` 为 元素 → 赝势文件名，须覆盖全部元素。
 #[pyfunction]
-#[pyo3(signature = (traj, pseudos, frame_index = 0))]
+#[pyo3(signature = (traj, pseudos, frame = 0))]
 fn qe_structure_cards(
     traj: &PyTrajectory,
     pseudos: std::collections::BTreeMap<String, String>,
-    frame_index: usize,
+    frame: usize,
 ) -> PyResult<Vec<(String, String)>> {
     let pseudos: Vec<(String, String)> = pseudos.into_iter().collect();
-    ferro_io::qe_structure_cards(traj.frame_ref(frame_index)?, &pseudos).map_err(pyerr)
+    ferro_io::qe_structure_cards(traj.frame_ref(frame)?, &pseudos).map_err(pyerr)
 }
 
 /// 指定帧的 CP2K `&CELL` 与 `&COORD` 两段。
 #[pyfunction]
-#[pyo3(signature = (traj, frame_index = 0))]
-fn cp2k_structure_sections(traj: &PyTrajectory, frame_index: usize) -> PyResult<String> {
-    ferro_io::cp2k_structure_sections(traj.frame_ref(frame_index)?).map_err(pyerr)
+#[pyo3(signature = (traj, frame = 0))]
+fn cp2k_structure_sections(traj: &PyTrajectory, frame: usize) -> PyResult<String> {
+    ferro_io::cp2k_structure_sections(traj.frame_ref(frame)?).map_err(pyerr)
 }
 
 /// Python 侧的一个 namelist：`(名, [(键, 值原文), …])`

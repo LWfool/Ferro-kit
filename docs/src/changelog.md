@@ -18,6 +18,12 @@ command line alike; regenerate it rather than migrating it.
   --r-cut-ab` / `--r-cut-bc` are `--rcut-ab` / `--rcut-bc`; the old names are an error (clap
   suggests the new one). File headers read `# rcut`, `# rcut_ab`, `# rcut_bc`.
 
+### Renamed: ferro-py `frame_index=` is `frame=`
+
+- **Edit your scripts:** `poscar_string`, `qe_structure_cards` and `cp2k_structure_sections`
+  take the frame number as `frame=`, like `Trajectory`'s accessors; `frame_index=` is a
+  TypeError. Positional calls are unchanged.
+
 ### Output that changed
 
 - Integer columns are written as integers: `frame` / `step` of `ferro dataset inspect`'s
