@@ -414,8 +414,10 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
   Python `read(format=)` 共用。给了就走 `ferro_io::read_as`，不看文件名、不嗅探；`--atom-style` /
   `--type-map` 的读前检查按给定格式判。写出侧是 `convert` / `build` 的 `--format-out EXT`（取扩展名）
 - `net` 的 `--P-O=2.3` 由 `main` 在 clap 解析前从 argv 剥离，**只在 `argv[1] == "net"` 时**
-  （2026-10-08；此前对所有子命令剥离，`traj gr --P-O=2.3` 被静默吞掉）；截断须有限且 ≥ 0
-  （0 = 这一对不成键），由 `TypeParams::validate` 检查（2026-10-22，C-2）
+  （2026-10-08；此前对所有子命令剥离，`traj gr --P-O=2.3` 被静默吞掉）；漏了 `=` 的 `--P-O [截断]`
+  也剥离，由 `parse_pairs` 报错点名 `=`（2026-11-20，C5-16）。截断须有限且 > 0，由 `TypeParams::validate`
+  检查（2026-10-22，C-2；2026-11-20 起 0 也拒收，用户定）；输入缺这对元素时 `resolve_auto` 填
+  `f64::MIN_POSITIVE` 占位，`classify_with_cell` 只按本帧存在的元素对定邻居表截断
 - **`-s` 只收字母、数字、`_`、`+`、`-`**（`batch::check_suffix`，2026-10-08），traj / map / net /
   chg-sdf / bader 入口查；`dataset merge --suffix` 是目录后缀，另一套语义
 - **写侧格式判定是 `ferro_io::Format::for_output`**（2026-10-08 起在读输入前判定；原

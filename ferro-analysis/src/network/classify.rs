@@ -273,10 +273,18 @@ pub struct FrameTypes {
 /// Al6 criterion check both once for the whole trajectory. It went through a `classify_frame_detailed` that checked them
 /// again for every frame and rebuilt the cell (review 2026-10-30 A2-M4).
 pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &TypeParams) -> Result<FrameTypes> {
+    // Atom indices by element
+    let elem_map = build_elem_map(frame);
+
     // One neighbour list at the longest cutoff serves every pair; each pair is then
-    // measured again against its own cutoff
-    let rcut = params.cutoffs.values().chain(params.modifier_cutoffs.values())
-        .copied().fold(0.0, f64::max);
+    // measured again against its own cutoff. Only pairs with both elements in the frame
+    // count: `ferro net` gives a pair absent from an input a placeholder cutoff, and a
+    // frame with no pair present needs no list at all (review of C5-16: the placeholder
+    // used to build one with a single bin, an all-pairs scan per frame)
+    let rcut = params.cutoffs.iter().chain(&params.modifier_cutoffs)
+        .filter(|((a, b), _)| elem_map.contains_key(a) && elem_map.contains_key(b))
+        .map(|(_, &c)| c)
+        .fold(0.0, f64::max);
     let nl = if rcut > 0.0 {
         Some(NeighborList::build(frame.positions(), cell, rcut)?)
     } else {
@@ -287,9 +295,6 @@ pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &Ty
     let near = |i: usize| -> Vec<(usize, f64)> {
         nl.as_ref().map_or_else(Vec::new, |nl| nl.neighbors_of(i).into_iter().map(|(j, d, _)| (j, d)).collect())
     };
-
-    // Atom indices by element
-    let elem_map = build_elem_map(frame);
 
     // 1. Each ligand atom's former neighbours (ligand_idx → Vec<(former_elem, former_idx)>)
     let nf_map = build_nf_map(frame, params, &elem_map, &near);
@@ -586,6 +591,22 @@ mod tests {
         c.insert(("P".into(), "O".into()), 2.0);
         c.insert(("Al".into(), "O".into()), 2.0);
         TypeParams::new(c, CutoffTable::new())
+    }
+
+    /// A pair absent from the frame does not size the neighbour list: `ferro net` gives such a
+    /// pair a placeholder cutoff, and a frame with no pair present built a one-bin list, an
+    /// all-pairs scan (review of C5-16). Pinned with an absent pair whose cutoff exceeds the
+    /// minimum-image bound, which the list would refuse
+    #[test]
+    fn a_pair_absent_from_the_frame_does_not_size_the_neighbour_list() {
+        let frame = frame_of(&[("P", 10.0, 10.0, 10.0), ("O", 11.5, 10.0, 10.0)]);
+        let mut p = params_po_alo();
+        p.cutoffs.insert(("Al".into(), "O".into()), 15.0);
+        let types = classify_with_cell(&frame, &PeriodicCell::of(&frame).unwrap(), &p).expect("Al is absent");
+        assert_eq!(types.types, classify(&frame, &params_po_alo()));
+        // With no pair present there is no list to build
+        let only_al = TypeParams::new([(("Al".to_string(), "O".to_string()), 15.0)].into(), CutoffTable::new());
+        classify_with_cell(&frame, &PeriodicCell::of(&frame).unwrap(), &only_al).expect("no pair present");
     }
 
     /// Review C-2: a NaN cutoff bonded nothing for its pair, and a negative one bonded at

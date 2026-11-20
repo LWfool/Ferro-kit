@@ -185,11 +185,19 @@ fn print_label_scheme(params: &TypeParams) {
     println!("Labels:");
     // The example bridges are this run's: a fixed P-O-P misread on a silicate (review 2026-11-13 C5-16)
     if let Some(q) = qn.first() {
-        let ligand = params.cutoffs.keys().find(|(f, _)| f == q).map(|(_, l)| l.as_str()).unwrap_or("O");
-        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections ({q}-{ligand}-{q}), the n",
-                 join(qn.clone()));
-        match params.formers().into_iter().find(|f| f != q) {
-            Some(other) => println!("  {:<10}               of Q^n_m; {q}-{ligand}-{other} etc. are the m_ columns", ""),
+        let ligands_of = |f: &str| -> Vec<String> {
+            params.cutoffs.keys().filter(|(a, _)| a == f).map(|(_, l)| l.clone()).collect()
+        };
+        let homo: Vec<String> = ligands_of(q).iter().map(|l| format!("{q}-{l}-{q}")).collect();
+        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections ({}), the n",
+                 join(qn.clone()), homo.join(", "));
+        // A heteronuclear example only through a ligand both formers bond to
+        let hetero = params.formers().into_iter().filter(|f| f != q).find_map(|f| {
+            let theirs = ligands_of(&f);
+            ligands_of(q).into_iter().find(|l| theirs.contains(l)).map(|l| format!("{q}-{l}-{f}"))
+        });
+        match hetero {
+            Some(bridge) => println!("  {:<10}               of Q^n_m; {bridge} etc. are the m_ columns", ""),
             None => println!("  {:<10}               of Q^n_m", ""),
         }
     } else {
@@ -307,7 +315,8 @@ fn export_labelled(
 
 /// Splits `--Former-Ligand=cutoff` arguments out of argv; the rest goes to clap.
 pub fn split_pair_args(all: &[String]) -> (Vec<String>, Vec<String>) {
-    // 只有 net 收元素对；别的子命令原样交给 clap，写错了由它报 unexpected argument
+    // Only net takes pairs; any other subcommand gets argv untouched, and clap reports a
+    // stray pair as an unexpected argument
     if all.get(1).map(String::as_str) != Some("net") {
         return (Vec::new(), all.to_vec());
     }
@@ -324,7 +333,8 @@ pub fn split_pair_args(all: &[String]) -> (Vec<String>, Vec<String>) {
         } else {
             // `--P-O 2.4` used to be clap's bare "unexpected argument '--P-O'": kept, with the
             // value it was meant to take, for parse_pairs to name the `=` (review 2026-11-13 C5-16)
-            let value = args.next_if(|v| !v.starts_with('-') || v.parse::<f64>().is_ok());
+            // Only a cutoff is taken: `--P-O b.dump` must not suggest `--P-O=b.dump`
+            let value = args.next_if(|v| v.as_str() == "auto" || v.parse::<f64>().is_ok());
             pairs.push(value.map_or(arg.clone(), |v| format!("{arg} {v}")));
         }
     }
@@ -427,7 +437,7 @@ fn resolve_auto(
         let key = (a.clone(), b.clone());
         let slot = params.cutoffs.get_mut(&key)
             .or_else(|| params.modifier_cutoffs.get_mut(&key))
-            .expect("auto 对来自 build_params，必在两张表之一");
+            .expect("an auto pair comes from build_params, so it is in one of the two tables");
         // The pair is absent from this input (common in a composition scan, e.g. a sample
         // without Al): analysed as with a numeric cutoff. With no such atoms the value changes
         // nothing; it is the smallest positive number rather than NaN so that it passes
@@ -465,9 +475,11 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
     let mut map = BTreeMap::new();
     for arg in pair_args {
         let inner = arg.trim_start_matches('-');
-        let Some((pair, cutoff_str)) = inner.split_once('=') else {
-            let (name, value) = inner.split_once(' ').unwrap_or((inner, "<cutoff|auto>"));
-            bail!("--{name} takes its cutoff after '=': --{name}={value}");
+        // split_pair_args passes a pair missing its `=` as `--P-O` or `--P-O 2.4`; its shape
+        // is checked first, so `--PO 2.4` is told about the '-' before the '='
+        let (pair, cutoff_str) = match inner.split_once('=') {
+            Some((pair, c)) => (pair, Some(c)),
+            None => (inner.split_once(' ').map_or(inner, |(pair, _)| pair), None),
         };
         let (former, ligand) = pair.split_once('-')
             .ok_or_else(|| anyhow!("invalid pair argument (missing '-'): {arg}"))?;
@@ -479,6 +491,10 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
             bail!("invalid pair argument {arg}: a pair is two names joined by one '-', \
                    --Former-Ligand=cutoff, e.g. --P-O=2.3");
         }
+        let Some(cutoff_str) = cutoff_str else {
+            let value = inner.split_once(' ').map_or("<cutoff|auto>", |(_, v)| v);
+            bail!("--{pair} takes its cutoff after '=': --{pair}={value}");
+        };
         let cutoff = if cutoff_str == "auto" {
             None
         } else {
@@ -532,14 +548,21 @@ mod tests {
             (&["--P-O", "-1"][..], "--P-O=-1"),
             (&["--P-O", "auto"][..], "--P-O=auto"),
             (&["--P-O", "--qn", "P"][..], "--P-O=<cutoff|auto>"),
+            // Only a cutoff is taken as the value: a file name stays with clap
+            (&["--P-O", "b.dump"][..], "--P-O=<cutoff|auto>"),
         ] {
             let mut argv = args(&["ferro", "net", "-i", "a.dump"]);
             argv.extend(args(given));
             let (pairs, rest) = split_pair_args(&argv);
             assert!(!rest.iter().any(|a| a == "--P-O" || a == "2.4"), "{given:?}: {rest:?}");
+            assert_eq!(rest.iter().any(|a| a == "b.dump"), given.contains(&"b.dump"), "{given:?}: {rest:?}");
             let err = parse_pairs(&pairs).unwrap_err().to_string();
             assert!(err.contains(&format!("after '=': {want}")), "{given:?}: {err}");
         }
+        // The pair's shape is checked before its `=`
+        let (pairs, _) = split_pair_args(&args(&["ferro", "net", "--PO", "2.4"]));
+        let err = parse_pairs(&pairs).unwrap_err().to_string();
+        assert!(err.contains("missing '-'"), "{err}");
     }
 
     #[test]
@@ -699,12 +722,12 @@ mod tests {
 
     #[test]
     fn test_resolve_auto_skips_a_pair_absent_from_the_input() {
-        // 不含 Al 的样品照常分析：与给了定值截断时的行为一致，而不是整个文件失败
+        // A sample without Al is analysed, as with a numeric cutoff, rather than failing the file
         let (p, auto) = build_params(&args(&["--P-O=auto", "--Al-O=auto"]), None, None).unwrap();
         let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
-        assert!(shells[0].is_none(), "Al-O 不存在，应记为 None");
+        assert!(shells[0].is_none(), "Al-O is absent, so its shell is None");
         assert_eq!(p.cutoffs[&("Al".to_string(), "O".to_string())], f64::MIN_POSITIVE);
-        assert!(p.cutoffs.values().all(|c| c.is_finite()), "NaN 不能留到 calc_network");
-        calc_network(&phosphate_box(), &p).expect("缺 Al 的输入应能照常分析");
+        assert!(p.cutoffs.values().all(|c| c.is_finite()), "no NaN may reach calc_network");
+        calc_network(&phosphate_box(), &p).expect("an input without Al is analysed");
     }
 }
