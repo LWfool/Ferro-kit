@@ -22,10 +22,9 @@ pub enum StressKey {
     Virial,
 }
 
-/// Writes extxyz, a multi-frame trajectory as consecutive blocks, with a choice of
-/// stress key (see [`StressKey`]), and whether a
-/// charge / magnetic-moment column only some atoms carry is left out rather than
-/// refused (see `partial_column`).
+/// Writes extxyz, a multi-frame trajectory as consecutive blocks. `stress_key` picks the
+/// stress key (see [`StressKey`]); with `drop_partial` a charge / magnetic-moment column
+/// only some atoms carry is left out rather than refused (see `partial_column`).
 pub fn write_extxyz_with(
     trajectory: &Trajectory,
     path: &Path,
@@ -190,7 +189,8 @@ mod tests {
         Trajectory::from_frame(frame)
     }
 
-    /// 位点标签走自己的 `label:S:1` 列,species 保持纯元素 —— 两个方向都无损。
+    /// A site label gets its own `label:S:1` column and species stays the bare element;
+    /// lossless both ways.
     #[test]
     fn test_label_column_roundtrips_without_touching_species() {
         let cell = Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
@@ -207,10 +207,10 @@ mod tests {
         write_extxyz_with(&traj, p, StressKey::Stress, false).unwrap();
 
         let text = std::fs::read_to_string(p).unwrap();
-        assert!(text.contains("label:S:1"), "Properties 必须声明 label 列:\n{text}");
+        assert!(text.contains("label:S:1"), "Properties must declare the label column:\n{text}");
         let atom_line = text.lines().nth(2).unwrap();
-        assert!(atom_line.starts_with("P "), "species 列仍是纯元素: {atom_line}");
-        assert!(atom_line.ends_with("P_3"), "标签在自己的列里: {atom_line}");
+        assert!(atom_line.starts_with("P "), "species is still the bare element: {atom_line}");
+        assert!(atom_line.ends_with("P_3"), "the label is in its own column: {atom_line}");
 
         let back = read_extxyz(p).unwrap().0;
         let atoms: Vec<_> = back.frames[0].atoms().collect();
@@ -221,8 +221,9 @@ mod tests {
         assert_eq!(atoms[2].label, Some("Zn"));
     }
 
-    // 审查 A-2：速度写成 ASE 认的 momenta（m·v，ASE 时间单位）并带 masses 列。
-    // 锚点是 ASE 3.29 对同一组 Å/fs 速度写出的 momenta，不是本 writer 的往返
+    // Review A-2: velocities are written as the momenta ASE reads (m·v, ASE time unit), with a
+    // masses column. The anchor is the momenta ASE 3.29 writes for the same Å/fs velocities,
+    // not this writer's round trip
     #[test]
     fn test_velocities_written_as_ase_momenta() {
         let cell = Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
@@ -235,20 +236,20 @@ mod tests {
         write_extxyz_with(&Trajectory::from_frame(frame), &path, StressKey::Stress, false).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains(":masses:R:1:momenta:R:3"), "应写 masses 与 momenta 列：\n{text}");
-        assert!(!text.contains("velocities"), "不应再写 velocities 列：\n{text}");
+        assert!(text.contains(":masses:R:1:momenta:R:3"), "masses and momenta columns expected:\n{text}");
+        assert!(!text.contains("velocities"), "no velocities column any more:\n{text}");
         let ase = [[1.62877910, -3.25755820, 4.88633731], [1.02619497, 2.05238994, -3.07858491]];
         for (line, want) in text.lines().skip(2).zip(ase) {
             let cols: Vec<f64> = line.split_whitespace().skip(5).map(|s| s.parse().unwrap()).collect();
             for k in 0..3 {
-                assert!((cols[k] - want[k]).abs() < 1e-8, "momenta 与 ASE 不符：{line}");
+                assert!((cols[k] - want[k]).abs() < 1e-8, "momenta differ from ASE: {line}");
             }
         }
-        // 往返：ferro 自己读回的速度与写入的一致。writer 定点 {:.10}，momenta ~10 量级，
-        // 故误差 ~1e-11，与以前直接写 Å/fs 速度同一量级
+        // Round trip: the velocities ferro reads back are the ones written. The writer is fixed-
+        // point {:.10} and momenta are ~10, so the error is ~1e-11, as when Å/fs was written
         let back = read_extxyz(&path).unwrap().0.frames.remove(0).velocities().unwrap().to_vec();
         for (a, b) in back.iter().zip(&v) {
-            assert!((a - b).norm() < 1e-9, "往返速度 {a:?} ≠ {b:?}");
+            assert!((a - b).norm() < 1e-9, "round-trip velocity {a:?} != {b:?}");
         }
     }
 
@@ -269,10 +270,10 @@ mod tests {
     }
     #[test]
     fn test_stress_written_in_ase_sign() {
-        // 锚点是 ASE 3.29.0 对同一张量写出的文本,不是本 writer 自己的往返 ——
-        // 写侧与读侧同时漏掉变号时,往返测试照样通过。
-        //   σ_ferro(正 = 压缩) = -[[0.01,0.002,0.003],[...]]
-        //   ASE 对应写出的 stress= 必须是 +0.01 0.002 0.003 ...
+        // The anchor is the text ASE 3.29.0 writes for the same tensor, not this writer's own
+        // round trip: with the sign flip missing on both sides, a round trip still passes.
+        //   σ_ferro (positive = compressive) = -[[0.01,0.002,0.003],[...]]
+        //   the stress= ASE writes for it must be +0.01 0.002 0.003 ...
         use nalgebra::Matrix3;
         let mut traj = bcc_traj();
         traj.frames[0].stress = Some(-Matrix3::new(
@@ -287,7 +288,7 @@ mod tests {
             line.contains("stress=\"0.0100000000 0.0020000000 0.0030000000 \
 0.0020000000 0.0200000000 0.0040000000 0.0030000000 0.0040000000 0.0300000000\""),
             "{line}");
-        // virial= 不写:两个键 = 两处可能互相矛盾的事实
+        // No virial=: two keys would be two facts that can contradict each other
         assert!(!line.contains("virial="), "{line}");
     }
 
