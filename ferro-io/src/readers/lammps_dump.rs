@@ -419,8 +419,14 @@ fn parse_frame(
         let mut atom = Atom::new(element, pos);
         atom.label = label;
         atom.charge = get_col("q").map(num).transpose()?;
-        // LAMMPS 的 mass 在 real 与 metal 下都是 g/mol，即 amu
-        atom.mass = get_col("mass").map(num).transpose()?;
+        // LAMMPS mass is g/mol, i.e. amu, under both real and metal. The table's own mass is
+        // no explicit mass (as the QE reader), so a column ferro wrote for one isotope does not
+        // turn every other atom explicit on read-back (review 2026-11-13 C2-4)
+        if let Some(m) = get_col("mass").map(num).transpose()? {
+            if atom.effective_mass().map_or(true, |t| (t - m).abs() > crate::SAME_MASS_TOL) {
+                atom.mass = Some(m);
+            }
+        }
 
         let vel = triple("vx", "vy", "vz").map(vec3).transpose()?.map(|v| v * vscale);
         let force = triple("fx", "fy", "fz").map(vec3).transpose()?.map(|f| f * fscale);
@@ -904,8 +910,9 @@ ITEM: ATOMS id type element x y z
         let traj = parse_traj(&tri_dump("x y z mass", ["1 2 3 2.014", "1 2 3 15.999"]), Some(LammpsUnits::Real)).unwrap();
         let f = traj.first().unwrap();
         assert_eq!(f.atom(0).mass, Some(2.014));
-        assert_eq!(f.atom(1).mass, Some(15.999));
-        // 没有 mass 列就是 None，不补零
+        // O's table mass is no explicit mass
+        assert_eq!(f.atom(1).mass, None);
+        // No mass column is None, never zero
         let plain = parse_traj(&tri_dump("x y z", ["1 2 3", "1 2 3"]), Some(LammpsUnits::Real)).unwrap();
         assert_eq!(plain.first().unwrap().atom(0).mass, None);
     }

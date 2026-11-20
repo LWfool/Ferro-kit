@@ -27,7 +27,7 @@ pub fn dump_name<'a>(atom: AtomRef<'a>) -> &'a str {
 /// Writes a LAMMPS dump file.
 /// Columns: id type element x y z [vx vy vz] [fx fy fz] \[q\] \[mass\]
 /// The mass column is written when any atom of the frame carries an explicit mass; atoms
-/// without one get their element's mass (same rule as the extxyz `masses` column).
+/// without one get their element's mass.
 /// With `units` `None` a trajectory with velocities or forces is an error: the numbers written
 /// depend on which `units` the LAMMPS reading them runs.
 /// A frame with charges on some atoms only is an error; with `drop_partial` the q column is
@@ -59,6 +59,13 @@ pub fn write_lammps_dump(
     for (k, f) in trajectory.frames.iter().enumerate() {
         if let Some(c) = &f.cell {
             c.check(&format!("frame {k}: the cell"))?;
+        }
+        // An atom with no mass of its own and none in the table would fail the mass column
+        // halfway through the file
+        if f.atoms().any(|a| a.mass.is_some()) {
+            for a in f.atoms() {
+                a.effective_mass().with_context(|| format!("{path_}: frame {k}: cannot write the mass column"))?;
+            }
         }
     }
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
@@ -251,10 +258,9 @@ mod tests {
         assert_eq!(f.atom(0).element, "Fe");
     }
 
-    /// The dump reader splits `<element>_<suffix>` into element + label; the writer must
-    /// fold it back, or a dump -> dump `convert` silently drops every site label.
     /// An explicit mass (an isotope) survives a dump round trip; the other atoms get their
-    /// element's mass in the column, and no column at all when no atom has one (review C2-4).
+    /// element's mass in the column and read back with none of their own; no column at all
+    /// when no atom has one (review C2-4).
     #[test]
     fn an_explicit_mass_survives_a_roundtrip() {
         let mut traj = bcc_traj();
@@ -268,10 +274,18 @@ mod tests {
         write_lammps_dump(&traj, &path, Some(LammpsUnits::Real), false).unwrap();
         let back = read_lammps_dump(&path, Some(LammpsUnits::Real)).unwrap().0;
         let f = back.first().unwrap();
-        let table = traj.first().unwrap().atom(1).effective_mass().unwrap();
-        assert_eq!((f.atom(0).mass, f.atom(1).mass), (Some(57.9353), Some(table)));
+        assert_eq!((f.atom(0).mass, f.atom(1).mass), (Some(57.9353), None));
+
+        // An atom with no mass anywhere is refused before the file is created
+        let _ = std::fs::remove_file(&path);
+        traj.frames[1].add_atom(Atom::new("Xx", Vector3::new(0.5, 0.5, 0.0)));
+        let e = write_lammps_dump(&traj, &path, Some(LammpsUnits::Real), false).unwrap_err();
+        assert!(format!("{e:#}").contains("frame 1") && format!("{e:#}").contains("'Xx'"), "{e:#}");
+        assert!(!path.exists(), "a refused write must not leave a file");
     }
 
+    /// The dump reader splits `<element>_<suffix>` into element + label; the writer must
+    /// fold it back, or a dump -> dump `convert` silently drops every site label.
     /// Labels not of that form (CIF / CP2K site names `O1`, `Fe1`) stay out of the column.
     #[test]
     fn test_site_labels_survive_a_roundtrip() {

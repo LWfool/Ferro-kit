@@ -36,7 +36,9 @@ command line alike; regenerate it rather than migrating it.
 - LAMMPS data / dump output keeps a tilt of exactly half the edge: a hexagonal cell stays
   $\gamma = 120^\circ$ where it was written as the same lattice with $\gamma = 60^\circ$.
 - LAMMPS dump output has a `mass` column when any atom carries an explicit mass (an isotope),
-  so `.dump` to `.dump` keeps it; it was dropped.
+  so `.dump` to `.dump` keeps it; it was dropped.  Reading a dump, a `mass` value equal to the
+  element's own mass is no explicit mass (as for QE input), so such a column no longer adds a
+  `masses` column to `.extxyz` output.
 - `ferro doc`: a link to another manual page prints its text only, without the `.md` path.
 - `ferro dataset filter`: the report header also names `range`, `stride` (or `number`), `ratio`
   with its seed, and the output `type`, so a filtering can be repeated from its report.
