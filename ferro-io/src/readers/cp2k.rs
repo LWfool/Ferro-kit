@@ -410,11 +410,11 @@ const NUMBERS_ONLY: &str =
 
 fn parse_vec3(parts: &[&str]) -> Option<[f64; 3]> {
     if parts.len() < 3 { return None; }
-    Some([
-        parts[0].parse().ok()?,
-        parts[1].parse().ok()?,
-        parts[2].parse().ok()?,
-    ])
+    // CP2K reads reals with Fortran READ, so `1.435D0` is a number; the hint above told such a
+    // line to write decimals (review of C1-14). Same one-liner as qe.rs's `ffloat`, not shared
+    // for one line across readers
+    let f = |s: &str| s.replace(['d', 'D'], "e").parse().ok();
+    Some([f(parts[0])?, f(parts[1])?, f(parts[2])?])
 }
 
 #[cfg(test)]
@@ -501,6 +501,12 @@ mod tests {
             let err = format!("{:#}", read_cp2k_inp(&tmp(&format!("expr_{k}.inp"), &text)).unwrap_err());
             assert!(err.contains("arithmetic expressions"), "{err}");
         }
+        // A Fortran D exponent is a number, not an expression (review of C1-14)
+        let text = FE_INP.replacen("1.435 1.435 1.435", "1.435D0 1.435d0 14.35D-1", 1)
+            .replacen("A 2.87 0.0  0.0", "A 2.87D0 0.0  0.0", 1);
+        let (traj, _) = read_cp2k_inp(&tmp("d_exp.inp", &text)).unwrap();
+        assert!((traj.frames[0].positions()[1] - Vector3::new(1.435, 1.435, 1.435)).norm() < 1e-12);
+        assert!((traj.frames[0].cell.as_ref().unwrap().matrix[(0, 0)] - 2.87).abs() < 1e-12);
     }
 
     /// An unclosed `&KIND` is an error like every other unclosed section; it used to run on to

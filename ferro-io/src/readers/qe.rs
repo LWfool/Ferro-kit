@@ -399,7 +399,8 @@ fn ffloat(s: &str) -> Option<f64> {
 /// 行首三个 Fortran 实数；不足三个或解析失败即 `Err`，不补零
 fn fortran_vec3(line: &str) -> Result<Vector3<f64>> {
     let v: Vec<f64> = line.split_whitespace().take(3).map_while(ffloat).collect();
-    // pw.x evaluates expressions in a card, ferro does not (review 2026-11-13 C1-14). Same
+    // pw.x evaluates expressions in ATOMIC_POSITIONS (CELL_PARAMETERS is a plain list-directed
+    // READ, where `2*2.565` repeats a value); ferro evaluates none (review 2026-11-13 C1-14). Same
     // wording as cp2k.rs's NUMBERS_ONLY; one sentence is not worth a cross-reader constant
     anyhow::ensure!(
         v.len() == 3,
@@ -693,17 +694,14 @@ CELL_PARAMETERS {angstrom}
         assert!((a.atom(2).position - b.atom(2).position).norm() < 1e-12);
     }
 
-    /// pw.x evaluates `1/3` or `sqrt(3)/2` in a card; ferro does not, and says so
+    /// pw.x evaluates `1/4` or `sqrt(3)/2` in ATOMIC_POSITIONS; ferro does not, and says so
     /// (review 2026-11-13 C1-14)
     #[test]
     fn an_expression_in_a_card_is_an_error_saying_so() {
-        let pos = si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal", "Si 0 0 0\nSi 1/4 1/4 1/4");
-        let cell = si("", "CELL_PARAMETERS bohr", "0.0 5.13 5.13\n5.13 0.0 5.13\n5.13 5.13 2*2.565",
-                      "ATOMIC_POSITIONS crystal", P);
-        for text in [pos, cell] {
-            let err = format!("{:#}", parse_qe(&text).unwrap_err());
-            assert!(err.contains("arithmetic expressions"), "{err}");
-        }
+        let text = si("", "CELL_PARAMETERS bohr", FCC_BOHR, "ATOMIC_POSITIONS crystal",
+                      "Si 0 0 0\nSi 1/4 sqrt(3)/2 0.25");
+        let err = format!("{:#}", parse_qe(&text).unwrap_err());
+        assert!(err.contains("arithmetic expressions"), "{err}");
     }
 
     #[test]

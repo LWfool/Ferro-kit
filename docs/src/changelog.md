@@ -144,6 +144,9 @@ command line alike; regenerate it rather than migrating it.
   taken for the cell; such inputs used to be refused with an error about the cell.
 - CP2K input: `&KIND` takes `ELEMENT_SYMBOL` (the alias of `ELEMENT`), and the element is
   capitalised as a symbol: `ELEMENT fe` used to give element `fe`.
+- QE / CP2K input: a coordinate or cell value written as an expression (`1/3`, `sqrt(3)/2`) is
+  an error saying expressions are not supported and to write a decimal. CP2K input reads a
+  Fortran `D` exponent (`1.435D0`); it used to be refused.
 - CP2K input: several `&FORCE_EVAL` sections (a MIXED run) get a note that the structure is
   read from the first `&SUBSYS`; the others used to be passed over silently.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
