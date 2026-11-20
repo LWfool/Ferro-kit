@@ -64,6 +64,8 @@ The ``-s`` batch tag of ``ferro net`` is the last segment of the name, so
 (renamed or hidden in ``labels.csv`` like any key).
 """
 
+from pathlib import Path
+
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
@@ -578,8 +580,13 @@ def plot(inputs, table, outdir=None, suffix=None, elements=None):
     """
     if table not in RUN:
         raise ferro.FerroError(f"unknown network figure '{table}'; one of {', '.join(RUN)}")
+    # The same file given twice is read once, as the CLI's expand_inputs does; a library call
+    # keeps its repeats, which the group check below would take for a name collision
+    first = {}
+    for p in inputs:
+        first.setdefault(Path(p).resolve(), p)
     with common.style():
-        frames = common.read_all(inputs)
+        frames = common.read_all(first.values())
         for p, df in frames:
             missing = NEEDS[table] - set(df.columns)
             if missing:
@@ -589,14 +596,17 @@ def plot(inputs, table, outdir=None, suffix=None, elements=None):
         # Group names show only with several csv side by side; with one csv the name falls back
         # to the whole stem and registering it would only clutter labels.csv
         groups = [suffix_of(p) for p, _ in frames] if len(frames) > 1 else []
-        # Two csv of one name (a/network_qn.csv, b/network_qn.csv) were two groups of the same
-        # label, indistinguishable in the figure and in labels.csv (review 2026-11-13 C6-10)
+        # Two csv that give one group name (a/network_qn.csv, b/network_qn.csv) were two groups
+        # of the same label, indistinguishable in the figure and in labels.csv (review
+        # 2026-11-13 C6-10)
         for g in dict.fromkeys(groups):
-            same = [str(p) for p, _ in frames if suffix_of(p) == g]
+            same = [p for p, _ in frames if suffix_of(p) == g]
             if len(same) > 1:
+                stem = same[0].stem
+                how = (f"run ferro net with -s to give each batch its own name ({stem}_<name>.csv)"
+                       if stem == g else "give the batches different -s names")
                 raise ferro.FerroError(
-                    f"{', '.join(same)} would all be group '{g}' in the figure; run ferro net with "
-                    "-s to give each batch its own name (network_qn_<name>.csv)")
+                    f"{', '.join(map(str, same))} would all be group '{g}' in the figure; {how}")
         ctx = common.context(frames, outdir, groups=groups)
         # A group with show=0 in labels.csv is left out whole
         frames = [(p, df) for p, df in frames if not groups or suffix_of(p) in ctx.groups_shown]

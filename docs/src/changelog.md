@@ -155,9 +155,10 @@ command line alike; regenerate it rather than migrating it.
   process on allocation. The maps also need far less memory: no longer two full grids per frame
   in flight (2 × the thread count of them), so peak memory no longer grows with the core count;
   the products are unchanged.
-- `ferro-py plot net`: two csv of one name (`a/network_qn.csv`, `b/network_qn.csv`) are an
-  error naming them and `-s`; they used to be two groups of the same name, indistinguishable
-  in the figure and in `labels.csv`.
+- `ferro-py plot net`: two csv that give one group name (`a/network_qn.csv` and
+  `b/network_qn.csv`, or two with the same `-s`) are an error naming them and how to tell them
+  apart; they used to be two groups of the same name, indistinguishable in the figure and in
+  `labels.csv`. The same file given twice is read once.
 - ferro-py: a negative frame number (`positions(-1)`, `subset([-1])`, `frame=-1`) is an
   `IndexError`, as one past the end is; it was an `OverflowError`.
 - `ferro net`: a cutoff of 0 is an error again (`P-O cutoff must be a finite number > 0`); it

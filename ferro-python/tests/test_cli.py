@@ -376,7 +376,19 @@ def test_plot_net_refuses_two_csv_of_one_name(tmp_path, capsys):
     paths = [str(tmp_path / d / "network_qn.csv") for d in ("a", "b")]
     assert cli.main(["plot", "net", "qn", "-i", *paths, "-o", str(tmp_path / "out"), "--mkdir"]) == 1
     err = capsys.readouterr().err
-    assert "would all be group 'network_qn'" in err and "-s" in err, err
+    assert "would all be group 'network_qn'" in err, err
+    assert "run ferro net with -s to give each batch its own name (network_qn_<name>.csv)" in err, err
+    # Both already tagged with one -s: the hint is to make them differ
+    for d in ("a", "b"):
+        (tmp_path / d / "network_qn.csv").rename(tmp_path / d / "network_qn_CMD.csv")
+    paths = [str(tmp_path / d / "network_qn_CMD.csv") for d in ("a", "b")]
+    assert cli.main(["plot", "net", "qn", "-i", *paths, "-o", str(tmp_path / "out"), "--mkdir"]) == 1
+    err = capsys.readouterr().err
+    assert "would all be group 'CMD'" in err and "give the batches different -s names" in err, err
+    # One file given twice is one input, not a collision
+    from ferro.plot import net
+    one = str(tmp_path / "a" / "network_qn_CMD.csv")
+    assert net.plot([one, one], "qn", outdir=tmp_path / "out")
 
 
 def test_expand_inputs_takes_an_existing_name_literally_and_drops_duplicates(tmp_path, capsys):
