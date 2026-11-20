@@ -65,11 +65,10 @@ pub(crate) fn at_least_one(name: &str, n: usize) -> Check {
     Ok(())
 }
 
-/// 可省略的计数：给了就必须 >= 1（上限取决于帧数，由 `resolve_max_lag` 逐文件查）
-/// The most voxels a map grid may hold. Each frame in flight holds two f64 grids of this size
-/// (16 bytes a voxel, 1.6 GB at the limit) and the `.cube` text runs to ~13 bytes a voxel; an
-/// `--nx 100000` used to abort the process on allocation, and a product past `usize` wrapped
-/// (review 2026-11-13 C5-8)
+/// The most voxels a map grid may hold. A map holds at most two f64 grids of this size plus
+/// the output's copy (2.4 GB at the limit; the frames in flight are sparse) and the `.cube`
+/// text runs to ~13 bytes a voxel; an `--nx 100000` used to abort the process on allocation,
+/// and a product past `usize` wrapped (review 2026-11-13 C5-8)
 pub(crate) const MAX_VOXELS: usize = 100_000_000;
 
 /// `nx * ny * nz` within [`MAX_VOXELS`]; each of them >= 1 is checked by the caller
@@ -80,6 +79,7 @@ pub(crate) fn grid_size(nx: usize, ny: usize, nz: usize) -> Check {
     }
 }
 
+/// 可省略的计数：给了就必须 >= 1（上限取决于帧数，由 `resolve_max_lag` 逐文件查）
 pub(crate) fn at_least_one_if_given(name: &str, n: Option<usize>) -> Check {
     n.map_or(Ok(()), |n| at_least_one(name, n))
 }

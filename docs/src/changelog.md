@@ -152,7 +152,9 @@ command line alike; regenerate it rather than migrating it.
   with a TypeError after appending duplicate rows to `labels.csv`.
 - `ferro map density|velocity|force|radius`: a grid of more than $10^8$ voxels
   (`--nx × --ny × --nz`) is an error before any input is read; `--nx 100000` used to abort the
-  process on allocation.
+  process on allocation. The maps also need far less memory: no longer two full grids per frame
+  in flight (2 × the thread count of them), so peak memory no longer grows with the core count;
+  the products are unchanged.
 - ferro-py: a negative frame number (`positions(-1)`, `subset([-1])`, `frame=-1`) is an
   `IndexError`, as one past the end is; it was an `OverflowError`.
 - `ferro net`: a cutoff of 0 is an error again (`P-O cutoff must be a finite number > 0`); it

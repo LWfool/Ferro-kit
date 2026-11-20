@@ -20,6 +20,7 @@ use ferro_core::ChemError;
 use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
+use std::collections::HashMap;
 use super::util::{cube_from_grid, par_map_in_order, select_atoms};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
@@ -98,7 +99,12 @@ fn voxel_idx(frac: Vector3<f64>, nx: usize, ny: usize, nz: usize) -> (usize, usi
     (ix, iy, iz)
 }
 
-/// Process one frame into (count, value_sum) accumulator arrays.
+/// One frame's (count, value_sum) per voxel it touches, keyed by the voxel's index.
+///
+/// Sparse, not a grid per frame: a frame touches at most as many voxels as it has atoms, and
+/// `par_map_in_order` holds 2 x threads frames at once; two full f64 grids each ran a 1e8-voxel
+/// map to tens of GB (review of C5-8). Each voxel's sums still run in atom order and reach the
+/// total once per frame, so the result is bit for bit the old one.
 ///
 /// The entry has checked that every frame carries the data the mode needs.
 fn process_frame(
@@ -108,33 +114,23 @@ fn process_frame(
     nx: usize,
     ny: usize,
     nz: usize,
-) -> (Array3<f64>, Array3<f64>) {
-    let mut count = Array3::<f64>::zeros((nx, ny, nz));
-    let mut value_sum = Array3::<f64>::zeros((nx, ny, nz));
+) -> HashMap<(usize, usize, usize), (f64, f64)> {
+    let mut voxels: HashMap<(usize, usize, usize), (f64, f64)> = HashMap::new();
 
     for (i, atom) in frame.atoms().enumerate() {
         if let Some(elems) = &params.elements {
             if !elems.iter().any(|e| e == atom.element) { continue; }
         }
         let frac = pc.to_fractional(atom.position);
-        let (ix, iy, iz) = voxel_idx(frac, nx, ny, nz);
+        let (count, value_sum) = voxels.entry(voxel_idx(frac, nx, ny, nz)).or_insert((0.0, 0.0));
         match params.mode {
-            CubeMode::Density => {
-                count[[ix, iy, iz]] += 1.0;
-            }
-            CubeMode::Velocity => {
-                let v = frame.velocities().expect("checked at the entry")[i];
-                value_sum[[ix, iy, iz]] += v.norm();
-                count[[ix, iy, iz]] += 1.0;
-            }
-            CubeMode::Force => {
-                let f = frame.forces().expect("checked at the entry")[i];
-                value_sum[[ix, iy, iz]] += f.norm();
-                count[[ix, iy, iz]] += 1.0;
-            }
+            CubeMode::Density => {}
+            CubeMode::Velocity => *value_sum += frame.velocities().expect("checked at the entry")[i].norm(),
+            CubeMode::Force => *value_sum += frame.forces().expect("checked at the entry")[i].norm(),
         }
+        *count += 1.0;
     }
-    (count, value_sum)
+    voxels
 }
 
 
@@ -178,11 +174,16 @@ pub fn calc_cube_density(
     // Parallel over frames, summed in frame order
     let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
     let mut count = Array3::<f64>::zeros((nx, ny, nz));
-    let mut value_sum = Array3::<f64>::zeros((nx, ny, nz));
+    // A density map reads no value_sum, so it holds no grid for one
+    let mut value_sum = (params.mode != CubeMode::Density).then(|| Array3::<f64>::zeros((nx, ny, nz)));
     let n_frames = pairs.len();
-    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params, nx, ny, nz), |(dc, dv)| {
-        count += &dc;
-        value_sum += &dv;
+    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params, nx, ny, nz), |voxels| {
+        for (v, (c, s)) in voxels {
+            count[v] += c;
+            if let Some(sum) = &mut value_sum {
+                sum[v] += s;
+            }
+        }
     });
 
     let voxel_vol = ref_cell.volume() / (nx * ny * nz) as f64;
@@ -193,7 +194,8 @@ pub fn calc_cube_density(
             (nx, ny, nz),
             |(ix, iy, iz)| {
                 let c = count[[ix, iy, iz]];
-                if c > 0.0 { value_sum[[ix, iy, iz]] / c } else { 0.0 }
+                let sum = value_sum.as_ref().expect("held for a velocity / force map");
+                if c > 0.0 { sum[[ix, iy, iz]] / c } else { 0.0 }
             },
         ),
     };
