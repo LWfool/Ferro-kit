@@ -260,11 +260,14 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
             )));
         }
         if count_types(frame) != first_counts {
+            let way_out = match by {
+                GroupBy::Label => "site labels that change between frames (Q^n labels) hold for \
+                                   one frame at a time; select by element for several",
+                GroupBy::Element => "analyse a stretch of frames that keeps one composition",
+            };
             return Err(ChemError(format!(
-                "per-type atom counts change at frame {fi}; \
-                 g(r) is normalised by a fixed particle number per type: site labels that \
-                 change between frames (Q^n labels) hold for one frame at a time; select by \
-                 element for several"
+                "per-type atom counts change at frame {fi}; g(r) is normalised by a fixed \
+                 particle number per type: {way_out}"
             )));
         }
     }
@@ -640,7 +643,7 @@ mod tests {
 
     #[test]
     fn test_changing_per_type_counts_is_rejected() {
-        // 总原子数不变但组成变了 —— 这类轨迹拼接最容易被静默接受
+        // The atom count holds but the composition changes: the join most easily taken silently
         let f1 = sc_crystal(3, 3.0, &["O", "Si"]);
         let mut f2 = f1.clone();
         f2.sites_mut()[0].element = "Si".to_string();
@@ -648,6 +651,12 @@ mod tests {
         traj.add_frame(f2);
         let err = calc_gr(&traj, &GrParams::default()).unwrap_err();
         assert!(format!("{err}").contains("per-type atom counts change"), "got: {err}");
+        // Already by element: the way out is a stretch of one composition, not "select by
+        // element" (review of 0e453ec)
+        assert!(format!("{err}").ends_with("analyse a stretch of frames that keeps one composition"), "got: {err}");
+        let by_label = GrParams { group_by: GroupBy::Label, ..GrParams::default() };
+        let err = calc_gr(&traj, &by_label).unwrap_err();
+        assert!(format!("{err}").ends_with("select by element for several"), "got: {err}");
     }
 
     #[test]

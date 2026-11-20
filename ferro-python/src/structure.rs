@@ -2,7 +2,7 @@
 
 use ferro_core::{matrix3_from_row_major, Cell, Trajectory};
 use ferro_structure::{
-    add_vacuum, build_box as build_mixed_box, make_supercell, merge_frames, Component,
+    add_vacuum, build_box as build_mixed_box, make_supercell, merge_frames, Component, PackedBox,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -76,7 +76,7 @@ fn build_box(
 ) -> PyResult<PyTrajectory> {
     let comps: Vec<Component> =
         components.into_iter().map(|(compound, n_molecules)| Component { compound, n_molecules }).collect();
-    let (frame, close) = build_mixed_box(&comps, density, min_dist, relax_steps, seed).map_err(pyerr)?;
+    let PackedBox { frame, close } = build_mixed_box(&comps, density, min_dist, relax_steps, seed).map_err(pyerr)?;
     // Worded as `ferro build box`, in this function's argument names (review 2026-11-13 C5-15)
     if close > 0 {
         return Err(pyerr(format!(

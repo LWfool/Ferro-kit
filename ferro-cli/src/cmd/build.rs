@@ -15,7 +15,7 @@ use crate::io_dispatch::{check_read_args, format_out, read_trajectory};
 use ferro_core::{Frame, Trajectory};
 use ferro_io::{Format, WriteOptions};
 use ferro_structure::{
-    add_vacuum, build_box, find_supercell_dims, make_supercell, merge_frames, Component, MAX_SUPERCELL_ATOMS,
+    add_vacuum, build_box, find_supercell_dims, make_supercell, merge_frames, Component, MAX_SUPERCELL_ATOMS, NO_CELL, PackedBox,
 };
 
 #[derive(Subcommand, Debug)]
@@ -315,7 +315,7 @@ fn run_supercell(c: &SupercellCmd) -> Result<()> {
         let (dims, how) = match &c.dims {
             Some(d) => ([d[0], d[1], d[2]], "given"),
             None => {
-                let Some(cell) = &first.cell else { bail!("the structure has no cell") };
+                let Some(cell) = &first.cell else { bail!("a supercell needs a cell, and {NO_CELL}") };
                 let dims = find_supercell_dims(
                     cell, first.n_atoms(), c.min_length.unwrap_or(0.0), c.min_atoms.unwrap_or(0))?;
                 (dims, "auto")
@@ -391,9 +391,11 @@ fn run_box(c: &BoxCmd) -> Result<()> {
         Some(f) => format_out(f)?.0,
         None => "vasp".to_string(),
     };
-    // 先建盒再建目录：密度、最小间距、化学式的错误都由 build_box 报，不该先留下一个空目录
-    let (frame, close) = build_box(&c.component, rho, c.min_dist, c.relax_steps, c.seed)?;
-    // Worded as ferro-py's build_box, in its own option names (review 2026-11-13 C5-15)
+    // The box before the directory: a bad density, minimum distance or formula (build_box)
+    // or close pairs left (refused here) must not leave an empty directory behind.
+    // The close pairs are worded as ferro-py's build_box, in this command's option names
+    // (review 2026-11-13 C5-15)
+    let PackedBox { frame, close } = build_box(&c.component, rho, c.min_dist, c.relax_steps, c.seed)?;
     if close > 0 {
         bail!("{close} atom pair(s) still closer than --min-dist {} Å after --relax-steps {}; \
                raise --relax-steps, or lower --density or --min-dist", c.min_dist, c.relax_steps);

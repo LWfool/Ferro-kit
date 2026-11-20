@@ -313,6 +313,12 @@ fn errors_name_the_options_and_a_way_out() {
     let out = ferro(&["build", "supercell", "-i", xyz.to_str().unwrap(), "--dims", "2", "1", "1",
                       "-o", d.to_str().unwrap()]);
     let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
     assert!(err.contains("a supercell needs a cell, and this structure has none; read it from a format")
             && !err.contains("make_supercell"), "{err}");
+    // The auto-sized supercell refuses it in the same words
+    let out = ferro(&["build", "supercell", "-i", xyz.to_str().unwrap(), "--min-atoms", "8",
+                      "-o", d.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("a supercell needs a cell, and this structure has none"));
 }

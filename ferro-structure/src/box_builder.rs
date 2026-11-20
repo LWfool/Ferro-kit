@@ -211,6 +211,16 @@ fn box_length(total_mass: f64, density: f64) -> Result<f64> {
     Ok(volume_ang3.cbrt())
 }
 
+/// What [`build_box`] made: the box, and how many atom pairs are still closer than
+/// `min_dist`. Only a box with `close == 0` may be used.
+#[derive(Debug)]
+#[must_use = "a box with close > 0 must be refused"]
+pub struct PackedBox {
+    pub frame: Frame,
+    /// Atom pairs still closer than `min_dist` after the relaxation.
+    pub close: usize,
+}
+
 /// Build a mixed-compound box.
 ///
 /// 1. Parse compound formulas to get element stoichiometry.
@@ -223,17 +233,17 @@ fn box_length(total_mass: f64, density: f64) -> Result<f64> {
 ///   `Ca3(PO4)2` boxes of 15-1500 atoms: 100 steps can leave pairs short of `min_dist`).
 /// - `seed`: the same seed gives the same box, atom for atom.
 ///
-/// Returns the box and the number of atom pairs still closer than `min_dist` after
-/// `relax_steps`. A box with such pairs must be refused (review A-11: it used to be returned
-/// without a word); the caller does it, in the names its user typed: `--relax-steps` or
-/// `relax_steps` (review 2026-11-13 C5-15).
+/// A box with pairs left closer than `min_dist` comes back with `close > 0`, and the caller
+/// must refuse it (review A-11: such a box used to be returned without a word); the caller
+/// does it so the message can use the names its user typed, `--relax-steps` or `relax_steps`
+/// (review 2026-11-13 C5-15).
 pub fn build_box(
     components: &[Component],
     density: f64,
     min_dist: f64,
     relax_steps: usize,
     seed: u64,
-) -> Result<(Frame, usize)> {
+) -> Result<PackedBox> {
     // Written so that NaN fails too: a NaN box length panics in the RNG's range.
     if !(min_dist > 0.0 && min_dist.is_finite()) {
         return Err(ChemError(format!(
@@ -295,7 +305,7 @@ pub fn build_box(
 
     let mut frame = Frame::with_cell(cell, [true; 3]);
     frame.set_atoms(atoms);
-    Ok((frame, close))
+    Ok(PackedBox { frame, close })
 }
 
 /// Cell list for the packing relaxation: space split into bins to speed up the neighbour search.
@@ -584,11 +594,18 @@ mod tests {
         assert!(format!("{err}").contains("unknown element"), "got: {err}");
     }
 
+    /// The box of a test that expects a clean one: a regression in `relax` that leaves close
+    /// pairs must fail it, as `build_box` itself did before the count was returned.
+    fn clean(packed: PackedBox) -> Frame {
+        assert_eq!(packed.close, 0, "pairs left closer than min_dist");
+        packed.frame
+    }
+
     #[test]
     fn test_build_box_accepts_formula_outside_database() {
-        // 端到端：库外带括号公式一路走到建盒
+        // End to end: a formula with parentheses outside the database reaches the box
         let comps = vec![Component { compound: "Ca3(PO4)2".to_string(), n_molecules: 8 }];
-        let frame = build_box(&comps, 3.0, 1.5, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 3.0, 1.5, 500, 7).unwrap());
         assert_eq!(frame.atoms().filter(|a| a.element == "Ca").count(), 24);
         assert_eq!(frame.atoms().filter(|a| a.element == "P").count(), 16);
         assert_eq!(frame.atoms().filter(|a| a.element == "O").count(), 64);
@@ -666,8 +683,8 @@ mod tests {
             compound: "water".into(),
             n_molecules: 10,
         }];
-        let frame = build_box(&comps, 1.0, 1.5, 500, 7).unwrap().0;
-        // 10 个 H2O = 30 个原子
+        let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
+        // 10 H2O = 30 atoms
         assert_eq!(frame.n_atoms(), 30);
     }
 
@@ -677,7 +694,7 @@ mod tests {
             compound: "water".into(),
             n_molecules: 5,
         }];
-        let frame = build_box(&comps, 1.0, 1.5, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
         assert_eq!(frame.count_element("H"), 10);
         assert_eq!(frame.count_element("O"), 5);
     }
@@ -688,7 +705,7 @@ mod tests {
             compound: "water".into(),
             n_molecules: 5,
         }];
-        let frame = build_box(&comps, 1.0, 1.5, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
         assert_eq!(frame.pbc, [true; 3]);
     }
 
@@ -698,7 +715,7 @@ mod tests {
             compound: "water".into(),
             n_molecules: 20,
         }];
-        let frame = build_box(&comps, 1.0, 1.5, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
         let box_len = frame.cell.as_ref().unwrap().lengths()[0];
         for atom in frame.atoms() {
             assert!(atom.position.x >= 0.0 && atom.position.x < box_len);
@@ -714,7 +731,7 @@ mod tests {
             n_molecules: 20,
         }];
         let min_dist = 1.5;
-        let frame = build_box(&comps, 0.5, min_dist, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 0.5, min_dist, 500, 7).unwrap());
         let box_len = frame.cell.as_ref().unwrap().lengths()[0];
         let n = frame.n_atoms();
         // 检查所有原子对的最小距离
@@ -747,8 +764,8 @@ mod tests {
                 n_molecules: 3,
             },
         ];
-        let frame = build_box(&comps, 0.8, 1.5, 500, 7).unwrap().0;
-        // 5×3 + 3×6 = 33 个原子
+        let frame = clean(build_box(&comps, 0.8, 1.5, 500, 7).unwrap());
+        // 5×3 + 3×6 = 33 atoms
         assert_eq!(frame.n_atoms(), 33);
     }
 
@@ -759,7 +776,7 @@ mod tests {
             Component { compound: "methanol".into(), n_molecules: 3 },
         ];
         let atoms = |seed| -> Vec<(String, [f64; 3])> {
-            let frame = build_box(&comps, 0.8, 1.5, 500, seed).unwrap().0;
+            let frame = clean(build_box(&comps, 0.8, 1.5, 500, seed).unwrap());
             frame.atoms().map(|a| (a.element.to_string(), a.position.into())).collect()
         };
         assert_eq!(atoms(7), atoms(7));
@@ -818,17 +835,17 @@ mod tests {
     #[test]
     fn test_atoms_come_in_canonical_element_order() {
         let comps = vec![Component { compound: "NaCl".into(), n_molecules: 4 }];
-        let frame = build_box(&comps, 2.0, 1.0, 500, 7).unwrap().0;
+        let frame = clean(build_box(&comps, 2.0, 1.0, 500, 7).unwrap());
         let order: Vec<&str> = frame.atoms().map(|a| a.element).collect();
         assert_eq!(order, ["Na", "Na", "Na", "Na", "Cl", "Cl", "Cl", "Cl"]);
     }
 
     // Review A-11: 20 steps left 57 pairs under 1.35 A and the box came back as if fine
     #[test]
-    fn test_pairs_left_too_close_are_an_error() {
+    fn test_pairs_left_too_close_are_counted() {
         let comps = vec![Component { compound: "water".into(), n_molecules: 50 }];
-        assert!(build_box(&comps, 1.0, 1.5, 0, 7).unwrap().1 > 0);
-        assert_eq!(build_box(&comps, 1.0, 1.5, 500, 7).unwrap().1, 0);
+        assert!(build_box(&comps, 1.0, 1.5, 0, 7).unwrap().close > 0);
+        assert_eq!(build_box(&comps, 1.0, 1.5, 500, 7).unwrap().close, 0);
     }
 
     // Review A-12: rem_euclid(-1e-17, L) is L, outside [0, L)

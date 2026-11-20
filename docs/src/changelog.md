@@ -184,11 +184,12 @@ command line alike; regenerate it rather than migrating it.
   meant "never bonds" and only gave a run with every former $Q^0$. Leave the pair out instead.
   `--P-O 2.4` (no `=`) names `--P-O=2.4` instead of clap's "unexpected argument", and the
   label legend gives this run's bridges (`Si-O-Si`) instead of a fixed `P-O-P`.
-- Error messages give the way out in your own names: `ferro build box` left with close pairs
-  names `--relax-steps` / `--density` / `--min-dist` (ferro-py `build_box`: `relax_steps` /
-  `density` / `min_dist`); `build supercell` / `vacuum` on a structure without a cell name the
-  formats that store one instead of `make_supercell` / `add_vacuum`; `ferro traj gr` on a
-  trajectory whose particle numbers change says to select by element or take one stretch.
+- `ferro build box` left with close pairs names `--relax-steps` / `--density` / `--min-dist`
+  (ferro-py `build_box`: `relax_steps` / `density` / `min_dist`); `build supercell` / `vacuum`
+  on a structure without a cell name the formats that store one instead of `make_supercell` /
+  `add_vacuum`, and a slab replicated along its vacuum no longer names a CLI option in ferro-py.
+- `ferro traj gr` on a trajectory whose particle numbers change says how to proceed: a stretch
+  of frames with one atom count or composition, or, for site labels, one frame or elements.
 - `ferro dataset merge`: a composition whose systems differ in energy, forces, virial or a
   periodic box (DeePMD output), or in energy or forces (`--type nep`), is refused naming the
   systems that lack it; the DeePMD error used to name no system, and NEP output was written

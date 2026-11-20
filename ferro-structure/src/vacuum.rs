@@ -47,10 +47,7 @@ pub fn add_vacuum(frame: &Frame, axis: &str, thickness: f64) -> Result<Frame> {
 
     let cell = frame.cell.as_ref().ok_or_else(|| {
         // No library name in the text, as make_supercell (review 2026-11-13 C5-15)
-        ChemError(
-            "vacuum is added to a cell, and this structure has none; read it from a format that \
-             stores one (POSCAR, CIF, extxyz with Lattice=, LAMMPS data)".into(),
-        )
+        ChemError(format!("vacuum is added to a cell, and {}", crate::NO_CELL))
     })?;
     // A singular cell (ASE's c = 0 for a 2D material) has spacing 0/0; filling c in
     // from the atoms' extent is a feature of its own

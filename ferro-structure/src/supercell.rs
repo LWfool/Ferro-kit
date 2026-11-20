@@ -128,10 +128,7 @@ pub fn make_supercell(frame: &Frame, nx: usize, ny: usize, nz: usize) -> Result<
     }
     let cell = frame.cell.as_ref().ok_or_else(|| {
         // No library name in the text: the CLI and ferro-py both show it (review 2026-11-13 C5-15)
-        ChemError(
-            "a supercell needs a cell, and this structure has none; read it from a format that \
-             stores one (POSCAR, CIF, extxyz with Lattice=, LAMMPS data)".into(),
-        )
+        ChemError(format!("a supercell needs a cell, and {}", crate::NO_CELL))
     })?;
     cell.check("the cell")?;
     // Copies along an axis the frame is not periodic in would be stacked through its vacuum:
@@ -140,7 +137,7 @@ pub fn make_supercell(frame: &Frame, nx: usize, ny: usize, nz: usize) -> Result<
         if n > 1 && !periodic {
             return Err(ChemError(format!(
                 "cannot replicate {n} times along {axis}: the frame is not periodic along it \
-                 (pbc = {:?}); give 1 for that axis (CLI: --dims)", frame.pbc)));
+                 (pbc = {:?}); give 1 replica for that axis", frame.pbc)));
         }
     }
 
