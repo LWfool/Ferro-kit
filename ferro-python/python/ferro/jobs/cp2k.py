@@ -169,16 +169,18 @@ DEFAULTS = {"basis_family": "DZVP-MOLOPT-SR-GTH", "potential_family": "GTH-PBE",
 
 
 def data_entries(path):
-    """CP2K 基组 / 势文件 → {元素: [(名字与别名, 下一行的数字)]}。
+    """CP2K basis / potential file → {element: [(name and aliases, numbers of the next line)]}.
 
-    条目头是 ``O DZVP-MOLOPT-SR-GTH DZVP-MOLOPT-SR-GTH-q6``：元素、名字、别名。势文件
-    条目的下一行是各角动量的电子数（``2 4``），求和即这个势的电子数。
+    An entry header is ``O DZVP-MOLOPT-SR-GTH DZVP-MOLOPT-SR-GTH-q6``: element, name, aliases.
+    The line after a potential's header holds its electrons per angular momentum (``2 4``);
+    their sum is the potential's electron count. A name may start with a digit (``6-31G*``);
+    only a second word that is a number makes the line data, not a header.
     """
     entries = {}
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     for i, line in enumerate(lines):
         words = line.split("#")[0].split()
-        if len(words) >= 2 and re.fullmatch(r"[A-Z][a-z]?", words[0]) and not re.match(r"[-+\d.]", words[1]):
+        if len(words) >= 2 and re.fullmatch(r"[A-Z][a-z]?", words[0]) and not re.fullmatch(r"[-+]?(\d+\.?\d*|\.\d+)([eEdD][-+]?\d+)?", words[1]):
             following = lines[i + 1].split("#")[0].split() if i + 1 < len(lines) else []
             numbers = [int(w) for w in following if re.fullmatch(r"\d+", w)]
             entries.setdefault(words[0], []).append((words[1:], numbers))

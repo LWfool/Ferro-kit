@@ -90,6 +90,12 @@ def test_data_entries(tmp_path):
     assert data_entries(tmp_path / "P")["Zn"] == [(["GTH-PBE-q12", "GTH-PBE"], [2, 0, 10])]
 
 
+def test_a_basis_name_may_start_with_a_digit(tmp_path):
+    # A Pople name such as 6-31G* used to be taken for a data line and dropped
+    (tmp_path / "B").write_text("O 6-31G*\n 1\n 1 0 0 1 1\n 0.27 1.0\n")
+    assert data_entries(tmp_path / "B") == {"O": [(["6-31G*"], [1])]}
+
+
 @pytest.mark.parametrize("task", ["sp", "opt", "aimd"])
 def test_builtin_templates_generate(cfg, nvt, task, tmp_path):
     s = Cp2kGenerator(cfg).generate(nvt, 0, JobOptions(task))
