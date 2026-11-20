@@ -13,20 +13,15 @@ pub fn read_qe_input(path: &Path) -> Result<Trajectory> {
     parse_qe(&content).with_context(|| format!("parsing {path_}"))
 }
 
-/// 逐行去注释（`!` 与 `#`，同 pw.x）并去首尾空白；行号与原文一一对应。
-/// Marks inside quotes are text (`prefix = 'run#2'`), as for the namelist's `/` in
-/// `namelist_end` (review 2026-11-13 C1-13)
+/// Strips `!` and `#` comments line by line (as pw.x does) and trims each line; line numbers
+/// match the original. Marks inside quotes are text (`prefix = 'run#2'`), also on the later
+/// lines of a string that spans lines (review 2026-11-13 C1-13)
 fn strip_comments(content: &str) -> Vec<&str> {
+    let mut quote = None;
     content.lines()
         .map(|l| {
             let t = l.trim();
-            let mut quote = None;
-            let cut = t.char_indices().find(|&(_, c)| match quote {
-                Some(q) => { if c == q { quote = None } false }
-                None if c == '\'' || c == '"' => { quote = Some(c); false }
-                None => c == '!' || c == '#',
-            });
-            cut.map_or(t, |(p, _)| t[..p].trim_end())
+            first_unquoted(t, &['!', '#'], &mut quote).map_or(t, |p| t[..p].trim_end())
         })
         .collect()
 }
@@ -241,7 +236,9 @@ fn parse_namelists(lines: &[&str]) -> Result<Vec<(Namelist, std::ops::RangeInclu
         let first_line = i + 1;
         let mut body = first.to_string();
         let end = loop {
-            if let Some(end) = namelist_end(&body) { break end; }
+            // the first `/` or `&` outside quotes (the `/` of `pseudo_dir='./pp/'` does not
+            // count); whether a `&` is a valid `&end` is checked below
+            if let Some(end) = first_unquoted(&body, &['/', '&'], &mut None) { break end; }
             i += 1;
             anyhow::ensure!(i < lines.len(), "namelist &{name} (line {first_line}) is not closed with /");
             body.push('\n');
@@ -281,22 +278,24 @@ fn celldm_key(k: &str) -> Result<String> {
     Ok(k.to_string())
 }
 
-/// namelist 正文里引号外第一个 `/` 或 `&` 的字节位置（`pseudo_dir='./pp/'` 里的
-/// `/` 不算）；`&` 是否为合法的 `&end` 由调用方判断
-fn namelist_end(body: &str) -> Option<usize> {
-    let mut quote = None;
-    for (p, c) in body.char_indices() {
-        match quote {
-            Some(q) => if c == q { quote = None },
-            None if c == '\'' || c == '"' => quote = Some(c),
-            None if c == '/' || c == '&' => return Some(p),
+/// Byte position in `s` of the first char of `set` outside Fortran quotes (`'` or `"`, closed by
+/// the same mark; a doubled `''` closes and reopens, which comes to the same). `quote` carries an
+/// open quote in and out, so a string may span lines. Shared by `strip_comments` and
+/// `parse_namelists`; `namelist_items` tracks the same quotes but splits words and parentheses as
+/// it goes, so it keeps its own loop (review of C1-13).
+fn first_unquoted(s: &str, set: &[char], quote: &mut Option<char>) -> Option<usize> {
+    for (p, c) in s.char_indices() {
+        match *quote {
+            Some(q) => if c == q { *quote = None },
+            None if c == '\'' || c == '"' => *quote = Some(c),
+            None if set.contains(&c) => return Some(p),
             None => {}
         }
     }
     None
 }
 
-/// namelist 一行 → `key=value` 项。Fortran namelist 里逗号与空白都是分隔符
+/// namelist 一行 → `key=value` 项。Quotes tracked as in `first_unquoted`, not shared: see there.Fortran namelist 里逗号与空白都是分隔符
 /// （`ibrav=0 nat=3 ntyp=1` 合法，pw.x 与 ASE 都认）；`=` 两侧、括号内的空白不算，
 /// 引号内原样。以前只按逗号切，空白分隔的一整行成了 `ibrav` 一个键的值
 fn namelist_items(line: &str) -> Vec<String> {
@@ -596,6 +595,10 @@ CELL_PARAMETERS {angstrom}
             ("prefix".to_string(), "'run#2'".to_string()),
             ("outdir".to_string(), "\"./tmp!x/\"".to_string()),
         ]);
+        // a string that spans lines keeps its marks on the later line too (review of C1-13)
+        let parts = parse_qe_input_parts("&CONTROL\n title = 'first part\n second!part' ! c\n/\n").unwrap();
+        assert_eq!(parts.namelists[0].entries,
+                   [("title".to_string(), "'first part\nsecond!part'".to_string())]);
     }
 
     #[test]
