@@ -59,9 +59,12 @@ fn merge(
     Ok(PyTrajectory::new(Trajectory::from_frame(merged)))
 }
 
-// The seed is written out so `help(ferro.build_box)` shows it (a path shows as `seed=...`);
-// this fails to compile if it drifts from the CLI's (review 2026-11-06 D3)
+// The defaults are written out so `help(ferro.build_box)` shows them (a path shows as
+// `seed=...`); these fail to compile if one drifts from the CLI's (review 2026-11-06 D3,
+// 2026-11-13 C7-7)
 const _: () = assert!(ferro_analysis::ml::dataset::DEFAULT_SEED == 666);
+const _: () = assert!(ferro_structure::DEFAULT_MIN_DIST == 1.5);
+const _: () = assert!(ferro_structure::DEFAULT_RELAX_STEPS == 500);
 
 /// Pack `components`, `[(name or formula, count), ...]`, at random into a cubic box of
 /// `density` g/cm³; a one-frame trajectory. Defaults are those of `ferro build box`.

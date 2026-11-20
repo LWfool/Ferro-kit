@@ -172,11 +172,11 @@ pub struct BoxCmd {
     pub density: Option<f64>,
 
     /// Closest allowed distance between two atoms [Å]
-    #[arg(long, value_name = "LEN", default_value_t = 1.5)]
+    #[arg(long, value_name = "LEN", default_value_t = ferro_structure::DEFAULT_MIN_DIST)]
     pub min_dist: f64,
 
     /// Soft-core relaxation steps that push overlapping atoms apart
-    #[arg(long, value_name = "N", default_value_t = 500)]
+    #[arg(long, value_name = "N", default_value_t = ferro_structure::DEFAULT_RELAX_STEPS)]
     pub relax_steps: usize,
 
     /// Random seed; the same seed gives the same box, atom for atom

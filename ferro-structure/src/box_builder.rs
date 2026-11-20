@@ -221,6 +221,11 @@ pub struct PackedBox {
     pub close: usize,
 }
 
+/// Default `min_dist` of `ferro build box` and `ferro.build_box` [Å]
+pub const DEFAULT_MIN_DIST: f64 = 1.5;
+/// Default `relax_steps` of `ferro build box` and `ferro.build_box`
+pub const DEFAULT_RELAX_STEPS: usize = 500;
+
 /// Build a mixed-compound box.
 ///
 /// 1. Parse compound formulas to get element stoichiometry.
@@ -228,8 +233,8 @@ pub struct PackedBox {
 /// 3. Place atoms randomly.
 /// 4. Soft-core relaxation to remove overlaps.
 ///
-/// - `min_dist`: minimum allowed distance between atoms (Å). Suggested: 1.5.
-/// - `relax_steps`: number of relaxation steps. Suggested: 500 (measured on water and
+/// - `min_dist`: minimum allowed distance between atoms (Å). Suggested: [`DEFAULT_MIN_DIST`].
+/// - `relax_steps`: number of relaxation steps. Suggested: [`DEFAULT_RELAX_STEPS`] (measured on water and
 ///   `Ca3(PO4)2` boxes of 15-1500 atoms: 100 steps can leave pairs short of `min_dist`).
 /// - `seed`: the same seed gives the same box, atom for atom.
 ///

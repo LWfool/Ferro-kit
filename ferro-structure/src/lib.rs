@@ -5,7 +5,7 @@ mod supercell;
 mod typing;
 mod vacuum;
 
-pub use box_builder::{build_box, Component, PackedBox};
+pub use box_builder::{build_box, Component, PackedBox, DEFAULT_MIN_DIST, DEFAULT_RELAX_STEPS};
 pub use merge::merge_frames;
 pub use supercell::{find_supercell_dims, make_supercell, MAX_SUPERCELL_ATOMS};
 pub use typing::apply_type_labels;
