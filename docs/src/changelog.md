@@ -144,6 +144,8 @@ command line alike; regenerate it rather than migrating it.
 - `ferro-py plot`: an input named like a number (`300`) or like a missing value (`NA`, `null`)
   keeps its name. `plot msd` used to drop its fit line and D silently, and a second run failed
   with a TypeError after appending duplicate rows to `labels.csv`.
+- `ferro dataset filter --al6`: a system without Al keeps its frames, with a note; a given
+  cutoff used to drop all of them (exit code 0), a derived one failed the system.
 
 ### Code review fixes (2026-11-10)
 
