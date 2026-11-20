@@ -140,14 +140,15 @@ in `scripts/trajcheck.py`.
 
 ## Output
 
-`sq[_<suffix>].csv` (**no label segment** — this command has no type selection), **wide table**: `file, q, total_xrd, total_neutron`, then three columns per pair
-(`<pair>_sq` / `_xrd` / `_neutron`, canonical half only — $S(q)$ has no directed counterpart).
-`--weighting` keeps only the weighted columns it names: `xrd` drops `total_neutron` and every
-`_neutron`, `none` leaves `file, q` and the `_sq` columns; the header's `partials:` line names
-the same.
+`sq[_<suffix>].csv` (**no label segment** — this command has no type selection), **wide table**: under the default `--weighting both`, `file, q, total_xrd, total_neutron`, then three
+columns per pair (`<pair>_sq` / `_xrd` / `_neutron`, canonical half only — $S(q)$ has no directed
+counterpart). The other weightings keep only the weighted columns they name: `xrd` drops
+`total_neutron` and every `_neutron`, `neutron` drops `total_xrd` and every `_xrd`, `none` leaves
+`file, q` and the `_sq` columns; the header's `partials:` line names the same.
 
-The primary output is the two totals (one $q$ per row); the weighted partials $w_{ij}(q)\,S_{ij}(q)$ are a
-diagnostic decomposition that sums point by point back to the total.  Inputs with different element sets take the union of columns; **gaps stay empty (NaN), never interpolated, never padded with zeros**.
+The primary output is the totals (one $q$ per row); the weighted partials $w_{ij}(q)\,S_{ij}(q)$ are a
+diagnostic decomposition that sums point by point back to its total. Under `none` there is no
+total, only the unweighted partials.  Inputs with different element sets take the union of columns; **gaps stay empty (NaN), never interpolated, never padded with zeros**.
 
 The `[inputs]` block carries `r_max` (after clamping to the minimum-image bound), `dr` (the
 $g(r)$ bin width actually used, see [g(r)](gr.md)) and

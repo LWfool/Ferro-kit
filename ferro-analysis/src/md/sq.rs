@@ -365,7 +365,8 @@ fn weights_from_factors(elems: &[(&str, f64, usize)], factors: &[f64]) -> BTreeM
 impl SqResult {
     /// Projects the result into the wide table the writers consume.
     ///
-    /// Columns: `q, total_xrd, total_neutron`, then `<pair>_sq / _xrd / _neutron` per pair.
+    /// Columns: `q, total_xrd, total_neutron`, then `<pair>_sq / _xrd / _neutron` per pair;
+    /// a total and its weighted partials are there only under the weighting that asks for them.
     ///
     /// Wide rather than long — the mirror image of `GrResult::to_tables` — because the
     /// **primary product here is the pair of totals**, which are one value per `q`.
@@ -407,8 +408,13 @@ impl SqResult {
         v.push(format!("q_min   = {} Ang^-1", self.params.q_min));
         v.push(format!("q_max   = {} Ang^-1", self.params.q_max));
         v.push(format!("dq      = {} Ang^-1", self.params.dq));
-        // Only the weightings written: --weighting xrd has no _neutron columns to describe
-        let weighted: Vec<&str> = [("xrd", self.total_xrd.is_some()), ("neutron", self.total_neutron.is_some())]
+        // Only the weightings asked for: --weighting xrd has no _neutron columns to describe.
+        // From the batch-wide parameter, not this result's totals, which an input with no
+        // atoms leaves out: the header describes the whole batch
+        let w = &self.params.weighting;
+        let want_xrd = matches!(w, SqWeighting::Xrd | SqWeighting::Both);
+        let want_neu = matches!(w, SqWeighting::Neutron | SqWeighting::Both);
+        let weighted: Vec<&str> = [("xrd", want_xrd), ("neutron", want_neu)]
             .into_iter().filter(|w| w.1).map(|w| w.0).collect();
         if weighted.is_empty() {
             v.push("partials: <A>-<B>_sq unweighted".to_string());
@@ -416,8 +422,9 @@ impl SqResult {
             v.push(format!("partials: <A>-<B>_sq unweighted; _{} are w_ij(q)*S_ij(q),", weighted.join(" / _")));
             v.push(format!("          which sum over pairs to total_{}", weighted.join(" / total_")));
         }
-        if self.total_neutron.is_some() {
-            // ¹¹B 是有意的（富集样品），但不写出来，天然硼样品的用户会拿错的权重比实验
+        if want_neu {
+            // 11B is deliberate (enriched samples), but said out loud: a natural-boron sample
+            // compared with these weights would be off
             v.push("neutron b: NIST coherent lengths; B is 11B (6.65 fm), natural B is 5.30 fm".to_string());
         }
         v
@@ -993,9 +1000,12 @@ mod tests {
             (SqWeighting::Both, "_xrd / _neutron are w_ij(q)*S_ij(q),\n          which sum over pairs to total_xrd / total_neutron\n"),
         ] {
             let name = format!("{weighting:?}");
-            let sq_res = calc_sq_from_gr(&gr_res, &SqParams {
+            let mut sq_res = calc_sq_from_gr(&gr_res, &SqParams {
                 q_min: 1.0, q_max: 10.0, dq: 0.5, weighting,
             }).unwrap();
+            // An input with no atoms has no totals; the header still describes the batch
+            sq_res.total_xrd = None;
+            sq_res.total_neutron = None;
             let meta = sq_res.meta_lines(&gr_res).join("\n") + "\n";
             assert!(meta.contains(want), "{name}: {meta}");
         }

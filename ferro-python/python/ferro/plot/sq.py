@@ -3,9 +3,10 @@
 Left $S^{N}(Q)$ (neutron), right $S^{X}(Q)$ (X-ray). They are quantities of different probes
 on different scales, so they get separate panels rather than one. Several csv give N rows × 2.
 
-Only the two totals are drawn. The weighted partials (three columns per pair) are a diagnostic
-decomposition that adds up to the total, not drawn here: ``ferro traj sq`` always writes them
-into the same csv, select the columns in pandas to look at them.
+Only the two totals are drawn. The weighted partials (``<pair>_xrd`` / ``<pair>_neutron``, beside
+the unweighted ``<pair>_sq``) are a diagnostic decomposition that adds up to the total, not drawn
+here: ``ferro traj sq`` writes them into the same csv for each weighting ``--weighting`` keeps,
+select the columns in pandas to look at them.
 """
 
 
