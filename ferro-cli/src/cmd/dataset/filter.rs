@@ -280,8 +280,8 @@ fn report_params(args: &FilterCmd, params: &FilterParams) -> Vec<String> {
         format!("oo_min    = {}", off(params.oo_min, "Ang")),
         match args.al6 {
             None => "al6       = off".to_string(),
-            Some(Al6::Auto) => "al6       = on (cutoff from the Al-O RDF, per system)".to_string(),
-            Some(Al6::Cutoff(v)) => format!("al6       = on (cutoff {v} Ang)"),
+            Some(Al6::Auto) => "al6       = on (cutoff from the Al-O RDF, per system; off without Al or O)".to_string(),
+            Some(Al6::Cutoff(v)) => format!("al6       = on (cutoff {v} Ang; off for systems without Al or O)"),
         },
         // Both ends inclusive, as FilterResult::meta_lines writes it (review 2026-10-30 CR-8)
         format!("range     = [{}, {}]", params.start, params.end.map_or("last".to_string(), |e| e.to_string())),
@@ -344,14 +344,15 @@ fn filter_one(
         params.f_max = 0.0;
         crate::report::note(sys.display(), "no forces; the default force criterion is off for it");
     }
-    // A system without Al has no Al6 to keep or lose: the criterion is off for it and its
-    // frames stay, as ferro net skips an input lacking the pair (review 2026-11-13 C4-7)
-    let no_al = args.al6.is_some() && !traj.frames.iter().any(|f| f.symbols().contains(&"Al"));
-    if no_al {
+    // A system without Al or without O has no Al-O pair to judge: the criterion is off for it
+    // and its frames stay, as ferro net skips an input lacking the pair (review 2026-11-13 C4-7)
+    let has = |e: &str| traj.frames.iter().any(|f| f.symbols().contains(&e));
+    let no_pair = args.al6.is_some() && !(has("Al") && has("O"));
+    if no_pair {
         params.al6_rcut = None;
-        crate::report::note(sys.display(), "no Al; the --al6 criterion is off for it");
+        crate::report::note(sys.display(), "no Al or no O; the --al6 criterion is off for it");
     }
-    if args.al6 == Some(Al6::Auto) && !no_al {
+    if args.al6 == Some(Al6::Auto) && !no_pair {
         let shell = first_shell_cutoffs(&traj, &[("Al", "O")])?[0]
             .context("no Al-O pair, or no Al-O g(r) peak above 1, in this system: give --al6 a number")?;
         println!(
@@ -498,7 +499,7 @@ mod tests {
         assert!(lines.iter().all(|l| !l.contains('\u{c5}')), "{lines:?}");
         assert!(lines.contains(&"f_max     = 20 eV/Ang".to_string()), "{lines:?}");
         assert!(lines.contains(&"oo_min    = 2 Ang".to_string()), "{lines:?}");
-        assert!(lines.contains(&"al6       = on (cutoff 2.5 Ang)".to_string()), "{lines:?}");
+        assert!(lines.contains(&"al6       = on (cutoff 2.5 Ang; off for systems without Al or O)".to_string()), "{lines:?}");
     }
 
     /// The report header carries every parameter that decides which frames land where, so a
@@ -720,11 +721,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// 审查 D-4：`-s` 默认开着 10 GPa，无 virial 的数据集按默认参数整批失败，报错却说「你给了阈值」
-    /// `--al6` on a system without Al keeps its frames, whether the cutoff is given or derived;
-    /// a given one dropped them all, a derived one failed the system (review 2026-11-13 C4-7)
+    /// `--al6` on a system without Al or without O keeps its frames, whether the cutoff is given
+    /// or derived; a given one dropped them all, a derived one failed the system. A system with
+    /// both, in the same batch, is still judged (review 2026-11-13 C4-7)
     #[test]
-    fn al6_is_off_for_a_system_without_al() {
+    fn al6_is_off_for_a_system_without_al_or_o() {
         use ferro_core::{Atom, Cell, Frame};
         use nalgebra::{Matrix3, Vector3};
         #[derive(clap::Parser)]
@@ -737,18 +738,29 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ferro_c47_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let cell = Cell::from_matrix(Matrix3::from_diagonal_element(10.0));
-        let frames = (0..3)
-            .map(|_| {
-                let mut f = Frame::with_cell(cell.clone(), [true; 3]);
-                f.set_atoms(vec![Atom::new("Si", Vector3::new(5.0, 5.0, 5.0)), Atom::new("O", Vector3::new(6.6, 5.0, 5.0))]);
-                f.energy = Some(-1.0);
-                f.set_forces(Some(vec![Vector3::zeros(); 2])).unwrap();
-                f.stress = Some(Matrix3::zeros());
-                f
-            })
-            .collect();
-        let t = Trajectory { frames, metadata: Default::default() };
-        ferro_io::write_deepmd_npy(&t, &root.join("in").join("noal")).unwrap();
+        // A centre with six ligands at 1.9 Å: "al" holds an Al6 in every frame
+        for (name, centre, ligand) in [("al", "Al", "O"), ("noal", "Si", "O"), ("noo", "Al", "F")] {
+            let frames = (0..3)
+                .map(|_| {
+                    let mut f = Frame::with_cell(cell.clone(), [true; 3]);
+                    let c = Vector3::new(5.0, 5.0, 5.0);
+                    f.set_atoms(vec![Atom::new(centre, c)]);
+                    for k in 0..3 {
+                        for sgn in [1.0, -1.0] {
+                            let mut v = Vector3::zeros();
+                            v[k] = sgn * 1.9;
+                            f.add_atom(Atom::new(ligand, c + v));
+                        }
+                    }
+                    f.energy = Some(-1.0);
+                    f.set_forces(Some(vec![Vector3::zeros(); 7])).unwrap();
+                    f.stress = Some(Matrix3::zeros());
+                    f
+                })
+                .collect();
+            let t = Trajectory { frames, metadata: Default::default() };
+            ferro_io::write_deepmd_npy(&t, &root.join("in").join(name)).unwrap();
+        }
         let (inp, out) = (root.join("in"), root.join("out"));
         for al6 in [&["--al6", "2.3"][..], &["--al6"][..]] {
             let _ = std::fs::remove_dir_all(&out);
@@ -756,18 +768,21 @@ mod tests {
             argv.extend(al6);
             let w = Wrap::try_parse_from(&argv).unwrap();
             assert_eq!(run_filter(&w.cmd).unwrap(), 0, "{al6:?}");
-            let (kept, _) = ferro_io::read_deepmd_npy(&out.join("noal.train")).unwrap();
-            assert_eq!(kept.n_frames(), 3, "{al6:?}");
-            // The [inputs] row reports no cutoff: none was used on this system
             let text = std::fs::read_to_string(out.join("filter_funnel.csv")).unwrap();
             let header = text.lines().find(|l| l.contains("al6_rcut")).expect("no al6_rcut column");
             let at = header.split_whitespace().position(|c| c == "al6_rcut").unwrap();
-            let row = text.lines().find(|l| l.split_whitespace().nth(1) == Some("noal")).expect("no noal row");
-            assert_eq!(row.split_whitespace().nth(at), Some("-"), "{al6:?}: {row}");
+            for name in ["al", "noal", "noo"] {
+                let (kept, _) = ferro_io::read_deepmd_npy(&out.join(format!("{name}.train"))).unwrap();
+                assert_eq!(kept.n_frames(), 3, "{al6:?} {name}");
+                // Only the judged system reports a cutoff in [inputs]
+                let row = text.lines().find(|l| l.split_whitespace().nth(1) == Some(name)).expect("no row");
+                assert_eq!(row.split_whitespace().nth(at) == Some("-"), name != "al", "{al6:?}: {row}");
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// 审查 D-4：`-s` 默认开着 10 GPa，无 virial 的数据集按默认参数整批失败，报错却说「你给了阈值」
     #[test]
     fn a_default_threshold_is_switched_off_for_a_system_without_that_label() {
         use ferro_core::{Atom, Cell, Frame};

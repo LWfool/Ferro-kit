@@ -286,9 +286,10 @@ Check the printed peak position on data with collapsed frames: an Al–O contact
 well below 1 Å makes a spike that stays the highest point even after averaging,
 and the cutoff then lands right behind it. Give `--al6` a number for such data.
 
-A system without Al has no $Al^6$ to keep or lose: `--al6`, bare or with a number, is
-switched off for that system alone, with a `FerroNote`, and its frames stay; its
-`al6_rcut` in `[inputs]` is empty. This is how `ferro net` treats an input lacking a pair.
+A system without Al or without O has no Al–O pair to judge: `--al6`, bare or with a
+number, is switched off for that system alone, with a `FerroNote`, and its frames stay;
+its `al6_rcut` in `[inputs]` is empty, and the report header says so. This is how
+`ferro net` treats an input lacking a pair.
 
 ### `--oo-min` — drop frames with a too-short O–O contact
 
