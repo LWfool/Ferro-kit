@@ -145,9 +145,7 @@ fn merge_group(
         .map(|(p, t)| (p, t.canonically_sorted()))
         .collect();
 
-    if args.out_type.stress_key().is_none() {
-        refuse_mixed_labels(&sorted)?;
-    }
+    refuse_mixed_labels(&sorted, args.out_type)?;
     let name = group_name(&sorted[0].1);
     let split = merge_split(args)?;
     // 划分时后缀由 write_split 给三部分各自命名,这里不能先贴一个
@@ -252,14 +250,12 @@ fn merge_group(
     Ok(())
 }
 
-/// The split `merge` was asked for; the seed is shared with `--mode shuffle`.
-///
-/// Same body as `filter_split` in filter.rs; two copies of five lines over two argument
-/// types, not merged (R6, review 2026-10-30 A5-L8). Change one, change the other.
-/// A DeePMD set holds a label for every frame or for none. The writer can only count the
-/// frames that lack one; here the systems of a group are still apart, so the error names
-/// those that lack it (review 2026-11-13 C4-5).
-fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)]) -> Result<()> {
+/// The output holds a label for every frame or for none: DeePMD all four, NEP (GPUMD) energy
+/// and forces. The writer can only count the frames that lack one, or not notice at all
+/// (extxyz leaves `energy=` out); here the systems of a group are still apart, so the error
+/// names those that lack it (review 2026-11-13 C4-5). extxyz is not checked: it is written
+/// per frame, a missing label is a missing key.
+fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)], out_type: OutType) -> Result<()> {
     type Has = fn(&ferro_core::Frame) -> bool;
     let labels: [(&str, Has); 4] = [
         ("energy", |f| f.energy.is_some()),
@@ -268,25 +264,47 @@ fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)]) -> Result<
         // As the writer's nopbc: no cell, or periodic along no axis
         ("a periodic box", |f| f.cell.is_some() && f.pbc != [false; 3]),
     ];
-    for (what, has) in labels {
-        let lacking: Vec<String> = members
-            .iter()
-            .filter(|(_, t)| !t.frames.iter().all(has))
-            .map(|(p, _)| format!("  {}", p.display()))
-            .collect();
-        if !lacking.is_empty() && lacking.len() < members.len() {
+    let (format, checked) = match out_type {
+        OutType::Deepmd => ("a DeePMD set", &labels[..]),
+        OutType::Nep => ("a NEP training set", &labels[..2]),
+        OutType::Extxyz => return Ok(()),
+    };
+    let lacking = |has: Has| -> Vec<&PathBuf> {
+        members.iter().filter(|(_, t)| !t.frames.iter().all(has)).map(|(p, _)| p).collect()
+    };
+    for (what, has) in checked {
+        let lack = lacking(*has);
+        if !lack.is_empty() && lack.len() < members.len() {
+            let lines: Vec<String> = lack.iter().map(|p| format!("  {}", p.display())).collect();
             bail!(
-                "{} of the {} systems of this composition lack {what}, which a DeePMD set holds \
+                "{} of the {} systems of this composition lack {what}, which {format} holds \
                  for every frame or none:\n{}\nMerge them separately",
-                lacking.len(),
+                lack.len(),
                 members.len(),
-                lacking.join("\n")
+                lines.join("\n")
             );
+        }
+    }
+    // Every system is now nopbc or every one periodic. box.npy is written only when every
+    // frame has a cell; a nopbc box carries nothing DeePMD reads, so it is dropped with a note
+    // rather than refused (user decision 2026-11-20)
+    if out_type == OutType::Deepmd {
+        let boxless = lacking(|f| f.cell.is_some());
+        if !boxless.is_empty() && boxless.len() < members.len() {
+            for (p, _) in members.iter().filter(|(p, _)| !boxless.contains(&p)) {
+                crate::report::note(p.display(), format!(
+                    "its box is dropped: {} other system(s) of this composition have none, \
+                     and box.npy is written only when every frame has one", boxless.len()));
+            }
         }
     }
     Ok(())
 }
 
+/// The split `merge` was asked for; the seed is shared with `--mode shuffle`.
+///
+/// Same body as `filter_split` in filter.rs; two copies of five lines over two argument
+/// types, not merged (R6, review 2026-10-30 A5-L8). Change one, change the other.
 fn merge_split(args: &MergeCmd) -> Result<Split> {
     let seed = args.seed.unwrap_or(DEFAULT_SEED);
     match &args.ratio {
@@ -501,10 +519,43 @@ mod tests {
         ferro_io::write_deepmd_npy(&bare, &b).unwrap();
         let systems: Vec<(PathBuf, ferro_core::Trajectory)> =
             [&a, &b].iter().map(|p| ((*p).clone(), read_deepmd_npy(p).unwrap().0)).collect();
-        let err = refuse_mixed_labels(&systems).unwrap_err().to_string();
+        let err = refuse_mixed_labels(&systems, OutType::Nep).unwrap_err().to_string();
         assert!(err.starts_with("1 of the 2 systems of this composition lack energy"), "{err}");
         assert!(err.contains(&format!("\n  {}\n", b.display())) && !err.contains(&a.display().to_string()), "{err}");
-        refuse_mixed_labels(&systems[..1]).unwrap();
+        refuse_mixed_labels(&systems[..1], OutType::Deepmd).unwrap();
+        refuse_mixed_labels(&systems, OutType::Extxyz).unwrap();
+
+        // Through the command: the group fails before anything is written, extxyz is written
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: MergeCmd,
+        }
+        use clap::Parser;
+        let merge = |out: &str, extra: &[&str]| {
+            let out = root.join(out);
+            let mut argv = vec!["merge", "-i", a.to_str().unwrap(), b.to_str().unwrap(),
+                                "-o", out.to_str().unwrap(), "--mkdir"];
+            argv.extend(extra);
+            (run_merge(&Wrap::try_parse_from(argv).unwrap().cmd).unwrap(), out)
+        };
+        let (failed, out) = merge("deepmd", &[]);
+        assert_eq!(failed, 2);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "a refused group writes nothing");
+        let (failed, out) = merge("extxyz", &["--type", "extxyz"]);
+        assert_eq!(failed, 0);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+
+        // A nopbc system with a box merged with one without: kept, the box dropped
+        let mut boxed = id_system(&[5], &[0, 1, 2]);
+        let mut boxless = id_system(&[6], &[0, 1, 2]);
+        boxed.frames[0].pbc = [false; 3];
+        boxless.frames[0].pbc = [false; 3];
+        boxless.frames[0].cell = None;
+        boxless.frames[0].stress = None;
+        boxed.frames[0].stress = None;
+        let pair = [(a.clone(), boxed), (b.clone(), boxless)];
+        refuse_mixed_labels(&pair, OutType::Deepmd).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 

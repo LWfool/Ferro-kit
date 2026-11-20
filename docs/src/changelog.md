@@ -184,9 +184,11 @@ command line alike; regenerate it rather than migrating it.
   meant "never bonds" and only gave a run with every former $Q^0$. Leave the pair out instead.
   `--P-O 2.4` (no `=`) names `--P-O=2.4` instead of clap's "unexpected argument", and the
   label legend gives this run's bridges (`Si-O-Si`) instead of a fixed `P-O-P`.
-- `ferro dataset merge` (DeePMD output): a composition whose systems differ in energy, forces,
-  virial or a periodic box is refused naming the systems that lack it; the error used to give
-  only a frame count.
+- `ferro dataset merge`: a composition whose systems differ in energy, forces, virial or a
+  periodic box (DeePMD output), or in energy or forces (`--type nep`), is refused naming the
+  systems that lack it; the DeePMD error used to name no system, and NEP output was written
+  with `energy=` missing on some frames. Non-periodic systems of which only some have a box are
+  merged without box.npy, with a note on each system whose box is dropped.
 - Every command notes the existing files it overwrote, once per run (`overwrote N existing
   file(s), <first> first`); only `ferro convert` used to, the others replaced them silently.
   `ferro dataset filter --overwrite` stays silent about its reports.
