@@ -80,7 +80,7 @@ pub struct CubeDensityParams {
 
 | Flag | Default | Description |
 |---|---|---|
-| `--nx/ny/nz` | 50 | grid dimensions |
+| `--nx/ny/nz` | 50 | grid dimensions; at most $10^8$ voxels in all |
 | `--elements` | (all) | element filter |
 
 `ferro map velocity` and `ferro map force` take the same flags.  `velocity` needs a trajectory carrying

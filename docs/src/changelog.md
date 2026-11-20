@@ -150,6 +150,9 @@ command line alike; regenerate it rather than migrating it.
 - `ferro-py plot`: an input named like a number (`300`) or like a missing value (`NA`, `null`)
   keeps its name. `plot msd` used to drop its fit line and D silently, and a second run failed
   with a TypeError after appending duplicate rows to `labels.csv`.
+- `ferro map density|velocity|force|radius`: a grid of more than $10^8$ voxels
+  (`--nx × --ny × --nz`) is an error before any input is read; `--nx 100000` used to abort the
+  process on allocation.
 - `ferro net`: a cutoff of 0 is an error again (`P-O cutoff must be a finite number > 0`); it
   meant "never bonds" and only gave a run with every former $Q^0$. Leave the pair out instead.
   `--P-O 2.4` (no `=`) names `--P-O=2.4` instead of clap's "unexpected argument", and the

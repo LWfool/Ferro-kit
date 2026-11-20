@@ -45,6 +45,7 @@ impl CubeRadiusParams {
         check::at_least_one("nx", self.nx)?;
         check::at_least_one("ny", self.ny)?;
         check::at_least_one("nz", self.nz)?;
+        check::grid_size(self.nx, self.ny, self.nz)?;
         check::positive("radius", self.radius)
     }
 }

@@ -61,7 +61,8 @@ impl CubeDensityParams {
     pub fn validate(&self) -> ferro_core::Result<()> {
         check::at_least_one("nx", self.nx)?;
         check::at_least_one("ny", self.ny)?;
-        check::at_least_one("nz", self.nz)
+        check::at_least_one("nz", self.nz)?;
+        check::grid_size(self.nx, self.ny, self.nz)
     }
 }
 
@@ -220,6 +221,20 @@ mod tests {
         let mut traj = Trajectory::new();
         traj.frames.push(frame);
         traj
+    }
+
+    /// Review 2026-11-13 C5-8: `--nx 100000` aborted on allocation, and a product past `usize`
+    /// wrapped; both are refused by validate, before any frame is read
+    #[test]
+    fn a_grid_past_the_voxel_limit_is_refused() {
+        for (nx, ny, nz) in [(100_000, 50, 50), (1 << 32, 1 << 32, 2), (1000, 1000, 1000)] {
+            let p = CubeDensityParams { nx, ny, nz, ..Default::default() };
+            let err = p.validate().unwrap_err().to_string();
+            assert!(err.contains("voxels a map may hold"), "{nx} {ny} {nz}: {err}");
+        }
+        assert!(CubeDensityParams { nx: 1000, ny: 1000, nz: 100, ..Default::default() }.validate().is_ok());
+        let r = crate::CubeRadiusParams { nx: 1000, ny: 1000, nz: 1000, ..Default::default() };
+        assert!(r.validate().is_err(), "map radius has the same limit");
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub struct CubeRadiusParams {
 | Flag | Default | Description |
 |---|---|---|
 | `--radius` | 0.7 | hard-sphere radius [Å] |
-| `--nx/ny/nz` | 50 | grid dimensions |
+| `--nx/ny/nz` | 50 | grid dimensions; at most $10^8$ voxels in all |
 | `--elements` | (all) | element filter |
 
 ## Output
