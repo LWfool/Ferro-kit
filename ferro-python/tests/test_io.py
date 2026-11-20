@@ -201,6 +201,9 @@ def test_build_box_is_reproducible():
     assert box.positions(0) == ferro.build_box([("H2O", 30), ("ZnO", 5)], 1.2, seed=7).positions(0)
     with pytest.raises(ferro.FerroError, match="density"):
         ferro.build_box([("H2O", 30)], -1.0)
+    # Close pairs left are refused in this function's argument names (review 2026-11-13 C5-15)
+    with pytest.raises(ferro.FerroError, match="after relax_steps = 0; raise relax_steps"):
+        ferro.build_box([("H2O", 50)], 1.0, relax_steps=0)
 
 
 def test_gr_defaults_are_those_of_the_cli():

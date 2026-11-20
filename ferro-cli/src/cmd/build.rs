@@ -392,7 +392,12 @@ fn run_box(c: &BoxCmd) -> Result<()> {
         None => "vasp".to_string(),
     };
     // 先建盒再建目录：密度、最小间距、化学式的错误都由 build_box 报，不该先留下一个空目录
-    let frame = build_box(&c.component, rho, c.min_dist, c.relax_steps, c.seed)?;
+    let (frame, close) = build_box(&c.component, rho, c.min_dist, c.relax_steps, c.seed)?;
+    // Worded as ferro-py's build_box, in its own option names (review 2026-11-13 C5-15)
+    if close > 0 {
+        bail!("{close} atom pair(s) still closer than --min-dist {} Å after --relax-steps {}; \
+               raise --relax-steps, or lower --density or --min-dist", c.min_dist, c.relax_steps);
+    }
     c.out.out().prepare()?;
     let side = frame.cell.as_ref().expect("build_box makes a cubic cell").matrix[(0, 0)];
     let n = frame.n_atoms();

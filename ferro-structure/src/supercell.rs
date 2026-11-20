@@ -127,11 +127,13 @@ pub fn make_supercell(frame: &Frame, nx: usize, ny: usize, nz: usize) -> Result<
         return Err(too_many(&format!("a {nx}x{ny}x{nz} supercell")));
     }
     let cell = frame.cell.as_ref().ok_or_else(|| {
+        // No library name in the text: the CLI and ferro-py both show it (review 2026-11-13 C5-15)
         ChemError(
-            "make_supercell requires a periodic frame with a cell".into(),
+            "a supercell needs a cell, and this structure has none; read it from a format that \
+             stores one (POSCAR, CIF, extxyz with Lattice=, LAMMPS data)".into(),
         )
     })?;
-    cell.check("make_supercell: the cell")?;
+    cell.check("the cell")?;
     // Copies along an axis the frame is not periodic in would be stacked through its vacuum:
     // a slab made into several slabs (review 2026-10-30 A4-L11)
     for ((axis, n), periodic) in ["a", "b", "c"].iter().zip([nx, ny, nz]).zip(frame.pbc) {
@@ -422,7 +424,7 @@ mod tests {
             let mut frame = Frame::with_cell(cell, [true; 3]);
             frame.add_atom(Atom::new("Fe", Vector3::zeros()));
             let e = make_supercell(&frame, 2, 1, 1).unwrap_err().to_string();
-            assert!(e.contains("make_supercell: the cell is"), "{e}");
+            assert!(e.starts_with("the cell is"), "{e}");
         }
     }
 }

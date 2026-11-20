@@ -254,14 +254,17 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
         if frame.n_atoms() != first_frame.n_atoms() {
             return Err(ChemError(format!(
                 "atom count changes across the trajectory (frame 0 has {}, frame {} has {}); \
-                 g(r) normalisation assumes a fixed particle number",
+                 g(r) is normalised by a fixed particle number: analyse a stretch of frames \
+                 that keeps one",
                 first_frame.n_atoms(), fi, frame.n_atoms()
             )));
         }
         if count_types(frame) != first_counts {
             return Err(ChemError(format!(
                 "per-type atom counts change at frame {fi}; \
-                 g(r) normalisation assumes a fixed particle number per type"
+                 g(r) is normalised by a fixed particle number per type: site labels that \
+                 change between frames (Q^n labels) hold for one frame at a time; select by \
+                 element for several"
             )));
         }
     }

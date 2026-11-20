@@ -293,3 +293,26 @@ fn dims_of_zero_are_refused_by_clap() {
     assert_eq!(out.status.code(), Some(2), "{err}");
     assert!(err.contains("--dims"), "{err}");
 }
+
+/// Review 2026-11-13 C5-15: a box left with close pairs names the options as typed, not the
+/// library's `relax_steps` / `min_dist`; a structure without a cell names the formats that
+/// store one, not `make_supercell`.
+#[test]
+fn errors_name_the_options_and_a_way_out() {
+    let d = scratch("errors");
+    let out = ferro(&["build", "box", "-c", "water:50", "--density", "1.0", "--relax-steps", "0",
+                      "-o", d.join("o").to_str().unwrap(), "--mkdir"]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(err.contains("closer than --min-dist 1.5 Å after --relax-steps 0; raise --relax-steps")
+            && !err.contains("relax_steps"), "{err}");
+    assert!(!d.join("o").exists(), "a refused box leaves no directory");
+
+    let xyz = d.join("mol.xyz");
+    std::fs::write(&xyz, "1\n\nFe 0 0 0\n").unwrap();
+    let out = ferro(&["build", "supercell", "-i", xyz.to_str().unwrap(), "--dims", "2", "1", "1",
+                      "-o", d.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("a supercell needs a cell, and this structure has none; read it from a format")
+            && !err.contains("make_supercell"), "{err}");
+}

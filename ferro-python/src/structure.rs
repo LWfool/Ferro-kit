@@ -76,7 +76,14 @@ fn build_box(
 ) -> PyResult<PyTrajectory> {
     let comps: Vec<Component> =
         components.into_iter().map(|(compound, n_molecules)| Component { compound, n_molecules }).collect();
-    let frame = build_mixed_box(&comps, density, min_dist, relax_steps, seed).map_err(pyerr)?;
+    let (frame, close) = build_mixed_box(&comps, density, min_dist, relax_steps, seed).map_err(pyerr)?;
+    // Worded as `ferro build box`, in this function's argument names (review 2026-11-13 C5-15)
+    if close > 0 {
+        return Err(pyerr(format!(
+            "{close} atom pair(s) still closer than min_dist = {min_dist} Å after relax_steps = \
+             {relax_steps}; raise relax_steps, or lower density or min_dist"
+        )));
+    }
     Ok(PyTrajectory::new(Trajectory::from_frame(frame)))
 }
 

@@ -46,11 +46,15 @@ pub fn add_vacuum(frame: &Frame, axis: &str, thickness: f64) -> Result<Frame> {
     }
 
     let cell = frame.cell.as_ref().ok_or_else(|| {
-        ChemError("add_vacuum requires a periodic frame with a cell".into())
+        // No library name in the text, as make_supercell (review 2026-11-13 C5-15)
+        ChemError(
+            "vacuum is added to a cell, and this structure has none; read it from a format that \
+             stores one (POSCAR, CIF, extxyz with Lattice=, LAMMPS data)".into(),
+        )
     })?;
     // A singular cell (ASE's c = 0 for a 2D material) has spacing 0/0; filling c in
     // from the atoms' extent is a feature of its own
-    cell.check("add_vacuum: the cell (a 2D material needs a full 3D cell first)")?;
+    cell.check("the cell (a 2D material needs a full 3D cell first)")?;
 
     // 沿该晶格矢量拉长，使它对面的面间距（两个相邻晶面的垂直距离）增加 thickness。
     // 以前是让矢量长度增加 thickness，c 轴倾斜时实际真空间隙只有 thickness·cosθ。
