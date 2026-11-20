@@ -183,10 +183,17 @@ fn print_label_scheme(params: &TypeParams) {
         .filter(|e| !params.is_qn_former(e)).collect();
 
     println!("Labels:");
-    println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections (P-O-P), the n",
-             join(qn.clone()));
-    if !qn.is_empty() {
-        println!("  {:<10}               of Q^n_m; P-O-Al etc. are the m_ columns", "");
+    // The example bridges are this run's: a fixed P-O-P misread on a silicate (review 2026-11-13 C5-16)
+    if let Some(q) = qn.first() {
+        let ligand = params.cutoffs.keys().find(|(f, _)| f == q).map(|(_, l)| l.as_str()).unwrap_or("O");
+        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections ({q}-{ligand}-{q}), the n",
+                 join(qn.clone()));
+        match params.formers().into_iter().find(|f| f != q) {
+            Some(other) => println!("  {:<10}               of Q^n_m; {q}-{ligand}-{other} etc. are the m_ columns", ""),
+            None => println!("  {:<10}               of Q^n_m", ""),
+        }
+    } else {
+        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections, the n of Q^n_m", "-");
     }
     if !cn_formers.is_empty() {
         println!("  {:<10} <elem>_<CN>   digit = COORDINATION number, not Qn",
@@ -306,12 +313,20 @@ pub fn split_pair_args(all: &[String]) -> (Vec<String>, Vec<String>) {
     }
     let mut pairs = Vec::new();
     let mut clap  = Vec::new();
-    for arg in all {
+    let mut args = all.iter().peekable();
+    while let Some(arg) = args.next() {
         // `--P-O=2.3`: an element symbol starts upper-case, no clap option does
-        let pair = arg
-            .strip_prefix("--")
-            .is_some_and(|inner| inner.starts_with(|c: char| c.is_ascii_uppercase()) && inner.contains('='));
-        if pair { pairs.push(arg.clone()); } else { clap.push(arg.clone()); }
+        let pair = arg.strip_prefix("--").is_some_and(|inner| inner.starts_with(|c: char| c.is_ascii_uppercase()));
+        if !pair {
+            clap.push(arg.clone());
+        } else if arg.contains('=') {
+            pairs.push(arg.clone());
+        } else {
+            // `--P-O 2.4` used to be clap's bare "unexpected argument '--P-O'": kept, with the
+            // value it was meant to take, for parse_pairs to name the `=` (review 2026-11-13 C5-16)
+            let value = args.next_if(|v| !v.starts_with('-') || v.parse::<f64>().is_ok());
+            pairs.push(value.map_or(arg.clone(), |v| format!("{arg} {v}")));
+        }
     }
     (pairs, clap)
 }
@@ -378,12 +393,12 @@ fn build_params(
         params = params.with_qn_elements(elems);
     }
     // The ranges and roles are TypeParams::validate's alone (review C-2); checked here, with
-    // the auto placeholders set to a valid 0 so their pairs still count for the roles, a bad
+    // the auto placeholders set to a valid 1.0 so their pairs still count for the roles, a bad
     // cutoff fails before any input is read
     let mut given = params.clone();
     for k in &auto {
-        given.cutoffs.entry(k.clone()).and_modify(|c| *c = 0.0);
-        given.modifier_cutoffs.entry(k.clone()).and_modify(|c| *c = 0.0);
+        given.cutoffs.entry(k.clone()).and_modify(|c| *c = 1.0);
+        given.modifier_cutoffs.entry(k.clone()).and_modify(|c| *c = 1.0);
     }
     given.validate()?;
     Ok((params, auto))
@@ -413,12 +428,13 @@ fn resolve_auto(
         let slot = params.cutoffs.get_mut(&key)
             .or_else(|| params.modifier_cutoffs.get_mut(&key))
             .expect("auto 对来自 build_params，必在两张表之一");
-        // 这一对元素在本输入里不存在（按成分扫描时常见，如不含 Al 的样品）：与给了
-        // 定值截断时一样照常分析。没有这对原子，截断取什么都不影响结果；取 0 而不
-        // 留 NaN，是为了不让它进 calc_network 的最小镜像上界检查
+        // The pair is absent from this input (common in a composition scan, e.g. a sample
+        // without Al): analysed as with a numeric cutoff. With no such atoms the value changes
+        // nothing; it is the smallest positive number rather than NaN so that it passes
+        // validate (cutoffs > 0) and stays clear of calc_network's minimum-image bound
         if !present.contains(a) || !present.contains(b) {
             println!("        {a}-{b} cutoff -     (no {a}-{b} pair in this input)");
-            *slot = 0.0;
+            *slot = f64::MIN_POSITIVE;
             shells.push(None);
             continue;
         }
@@ -449,8 +465,10 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
     let mut map = BTreeMap::new();
     for arg in pair_args {
         let inner = arg.trim_start_matches('-');
-        // split_pair_args only passes arguments holding '='
-        let (pair, cutoff_str) = inner.split_once('=').expect("a pair argument holds '='");
+        let Some((pair, cutoff_str)) = inner.split_once('=') else {
+            let (name, value) = inner.split_once(' ').unwrap_or((inner, "<cutoff|auto>"));
+            bail!("--{name} takes its cutoff after '=': --{name}={value}");
+        };
         let (former, ligand) = pair.split_once('-')
             .ok_or_else(|| anyhow!("invalid pair argument (missing '-'): {arg}"))?;
         // `--P-O-Al=2.4` used to be the pair P / "O-Al", which no atom matches, so every P
@@ -500,8 +518,28 @@ mod tests {
         let (pairs, rest) = split_pair_args(&args(&[
             "ferro", "net", "-i", "a.dump", "--P-O=2.4", "--modifier", "Zn", "--Zn-O=2.6", "--qn=P", "--Si-O",
         ]));
-        assert_eq!(pairs, args(&["--P-O=2.4", "--Zn-O=2.6"]));
-        assert_eq!(rest, args(&["ferro", "net", "-i", "a.dump", "--modifier", "Zn", "--qn=P", "--Si-O"]));
+        // A pair missing its `=` is a pair too, for parse_pairs to name the `=`
+        assert_eq!(pairs, args(&["--P-O=2.4", "--Zn-O=2.6", "--Si-O"]));
+        assert_eq!(rest, args(&["ferro", "net", "-i", "a.dump", "--modifier", "Zn", "--qn=P"]));
+    }
+
+    /// `--P-O 2.4` was clap's bare "unexpected argument '--P-O'"; it now names the `=`, with
+    /// the value it was meant to take (review 2026-11-13 C5-16)
+    #[test]
+    fn a_pair_without_its_equals_sign_names_it() {
+        for (given, want) in [
+            (&["--P-O", "2.4"][..], "--P-O=2.4"),
+            (&["--P-O", "-1"][..], "--P-O=-1"),
+            (&["--P-O", "auto"][..], "--P-O=auto"),
+            (&["--P-O", "--qn", "P"][..], "--P-O=<cutoff|auto>"),
+        ] {
+            let mut argv = args(&["ferro", "net", "-i", "a.dump"]);
+            argv.extend(args(given));
+            let (pairs, rest) = split_pair_args(&argv);
+            assert!(!rest.iter().any(|a| a == "--P-O" || a == "2.4"), "{given:?}: {rest:?}");
+            let err = parse_pairs(&pairs).unwrap_err().to_string();
+            assert!(err.contains(&format!("after '=': {want}")), "{given:?}: {err}");
+        }
     }
 
     #[test]
@@ -519,12 +557,14 @@ mod tests {
         // The check is now TypeParams::validate's, run by build_params before any input is read
         for arg in ["--P-O=nan", "--P-O=inf", "--P-O=-inf", "--P-O=-1"] {
             let err = build_params(&args(&[arg]), None, None).expect_err(arg).to_string();
-            assert!(err.contains("P-O cutoff must be a finite number >= 0"), "{arg}: {err}");
+            assert!(err.contains("P-O cutoff must be a finite number > 0"), "{arg}: {err}");
         }
         let err = build_params(&args(&["--P-O=2.3", "--Zn-O=-2"]), Some("Zn"), None).unwrap_err().to_string();
         assert!(err.contains("Zn-O cutoff"), "modifier cutoff: {err}");
-        // 0 is "this pair never bonds" (user decision 2026-10-22); auto placeholders are not checked
-        assert!(build_params(&args(&["--P-O=0"]), None, None).is_ok());
+        // 0 is an error: a pair named is a pair that bonds (user decision 2026-11-20, reversing
+        // 2026-10-22's "never bonds", which only gave an all-Q0 run); auto placeholders pass
+        let err = build_params(&args(&["--P-O=0"]), None, None).unwrap_err().to_string();
+        assert!(err.contains("P-O cutoff must be a finite number > 0"), "{err}");
         assert!(build_params(&args(&["--P-O=2.3", "--Al-O=auto"]), None, None).is_ok());
     }
 
@@ -663,7 +703,7 @@ mod tests {
         let (p, auto) = build_params(&args(&["--P-O=auto", "--Al-O=auto"]), None, None).unwrap();
         let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
         assert!(shells[0].is_none(), "Al-O 不存在，应记为 None");
-        assert_eq!(p.cutoffs[&("Al".to_string(), "O".to_string())], 0.0);
+        assert_eq!(p.cutoffs[&("Al".to_string(), "O".to_string())], f64::MIN_POSITIVE);
         assert!(p.cutoffs.values().all(|c| c.is_finite()), "NaN 不能留到 calc_network");
         calc_network(&phosphate_box(), &p).expect("缺 Al 的输入应能照常分析");
     }

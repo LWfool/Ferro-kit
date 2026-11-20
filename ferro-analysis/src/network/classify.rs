@@ -82,7 +82,8 @@ impl TypeParams {
         self
     }
 
-    /// Every cutoff finite and >= 0; 0 means the pair never bonds. `network` and the
+    /// Every cutoff finite and > 0: a pair named is a pair that bonds (user decision 2026-11-20;
+    /// 0 meant "never bonds" from 2026-10-22, and only gave an all-Q0 run). `network` and the
     /// dataset Al6 criterion run it once before classifying, `ferro net` before reading any input (review C-2: a NaN cutoff used to
     /// bond nothing, a negative one bonded at its absolute value).
     ///
@@ -91,7 +92,7 @@ impl TypeParams {
     /// (review 2026-11-13 C5-2).
     pub fn validate(&self) -> Result<()> {
         for ((a, b), &c) in self.cutoffs.iter().chain(&self.modifier_cutoffs) {
-            crate::check::non_negative(&format!("{a}-{b} cutoff"), c)?;
+            crate::check::positive(&format!("{a}-{b} cutoff"), c)?;
         }
         let pairs = || self.cutoffs.keys().chain(self.modifier_cutoffs.keys());
         if let Some((e, _)) = pairs().find(|(l, _)| pairs().any(|(_, r)| r == l)) {
@@ -601,10 +602,10 @@ mod tests {
             let err = p.validate().err().map(|e| e.to_string()).unwrap_or_default();
             assert!(err.contains(&format!("{pair} cutoff")), "{table} {v}: got {err:?}");
         }
-        // 0 is "this pair never bonds", as an absent pair is given by `ferro net --X-O=auto`
+        // 0 is refused: a pair named is a pair that bonds (user decision 2026-11-20)
         let mut p = params_po_alo();
         p.cutoffs.insert(("P".into(), "O".into()), 0.0);
-        assert!(p.validate().is_ok());
+        assert!(p.validate().is_err());
     }
 
     /// Review 2026-11-13 C5-2: an element on both sides of the pairs used to be classified
