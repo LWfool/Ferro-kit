@@ -51,7 +51,9 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
                 cell = Some(parse_cryst1(&line).with_context(|| format!("line {}: {line:?}", ln + 1))?);
                 // PDB format: a structure not determined crystallographically carries the placeholder
                 // CRYST1 1 1 1 90 90 90 (MDAnalysis reads it as no cell too)
-                if cell.as_ref().is_some_and(is_placeholder_cell) {
+                let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+                if cell.as_ref().is_some_and(|c| c.lengths().iter().all(|&l| near(l, 1.0))
+                                              && c.angles().iter().all(|&g| near(g, 90.0))) {
                     if !std::mem::replace(&mut placeholder_noted, true) {
                         warnings.push(Notice::warning(Some(ln + 1),
                             "CRYST1 1 1 1 90 90 90 is the PDB placeholder for \
@@ -127,11 +129,6 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
     }
 
     Ok((traj, warnings))
-}
-
-fn is_placeholder_cell(c: &Cell) -> bool {
-    let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
-    c.lengths().iter().all(|&l| near(l, 1.0)) && c.angles().iter().all(|&g| near(g, 90.0))
 }
 
 /// 第 a..b 字节列（0 起、左闭右开），行短或落在多字节字符中间时为空串。PDB 是按列的
