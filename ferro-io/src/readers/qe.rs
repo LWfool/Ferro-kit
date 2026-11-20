@@ -76,7 +76,9 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
         match sys.get(key) {
             None => Ok(None),
             Some(v) => {
-                let x = ffloat(v).with_context(|| format!("invalid {key} = {v}"))?;
+                // an array value (`celldm = 10.26, 1.0, 1.633`) starts with element 1 (C1-16)
+                let first = v.split(',').next().expect("split yields a first piece").trim();
+                let x = ffloat(first).with_context(|| format!("invalid {key} = {v}"))?;
                 Ok((x != 0.0).then_some(x))
             }
         }
@@ -329,7 +331,20 @@ fn namelist_items(line: &str) -> Vec<String> {
             _ => items.push(w),
         }
     }
-    items
+    // An array's further values (`celldm = 10.26, 1.0, 1.633`) are the items left with no `=`
+    // of their own: they join the item before them, which writes back as the same Fortran
+    // (review 2026-11-13 C1-16). A leading one has no key and is dropped by the caller
+    let mut out: Vec<String> = Vec::new();
+    for it in items {
+        match out.last_mut() {
+            Some(last) if first_unquoted(&it, &['='], &mut None).is_none() => {
+                last.push_str(", ");
+                last.push_str(&it);
+            }
+            _ => out.push(it),
+        }
+    }
+    out
 }
 
 /// A line's first word, upper-cased, ended by a blank or an option bracket: pw.x accepts
@@ -583,6 +598,22 @@ CELL_PARAMETERS {angstrom}
         // every reader of the namelist sees the one spelling, ferro.jobs included
         let parts = parse_qe_input_parts("&SYSTEM\n celldm = 10.26 /\n").unwrap();
         assert_eq!(parts.namelists[0].entries, [("celldm(1)".to_string(), "10.26".to_string())]);
+    }
+
+    /// An array's further values (`celldm = 10.26, 1.0, 1.633` sets celldm(1..3)) stay with their
+    /// key: they used to be dropped, also from the `parse_qe_input_parts` round trip (review
+    /// 2026-11-13 C1-16).
+    #[test]
+    fn an_array_value_keeps_every_element() {
+        let parts = parse_qe_input_parts("&SYSTEM\n celldm = 10.26, 1.0, 1.633\n nat = 2 /\n").unwrap();
+        assert_eq!(parts.namelists[0].entries, [
+            ("celldm(1)".to_string(), "10.26, 1.0, 1.633".to_string()),
+            ("nat".to_string(), "2".to_string()),
+        ]);
+        let t = parse_qe(&si(", celldm = 10.26, 1.0, 1.633", "CELL_PARAMETERS", FCC_UNIT,
+                             "ATOMIC_POSITIONS crystal", P)).unwrap();
+        let b = 2.714679078854; // 0.5 × 10.26 Bohr, as in celldm_without_a_subscript_is_celldm_1
+        assert!((t.first().unwrap().cell.as_ref().unwrap().matrix[(0, 1)] - b).abs() < 1e-6);
     }
 
     /// `!` and `#` inside a quoted value are text, not a comment: the value used to be cut at
