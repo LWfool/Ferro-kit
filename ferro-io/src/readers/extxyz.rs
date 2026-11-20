@@ -650,7 +650,7 @@ Si 0.0 0.0 0.0
 
         // 写侧不带它出去
         let out = crate::testutil::tmp_path("temp_out.extxyz");
-        crate::writers::extxyz::write_extxyz(&traj, &out).unwrap();
+        crate::writers::extxyz::write_extxyz_with(&traj, &out, crate::StressKey::Stress, false).unwrap();
         let text = std::fs::read_to_string(&out).unwrap();
         assert!(
             !text.to_lowercase().contains("temperature="),

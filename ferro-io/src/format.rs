@@ -549,7 +549,7 @@ mod tests {
         let p = dir.join("self.xyz");
         let mut src = one_atom_traj();
         src.frames[0].set_forces(Some(vec![Vector3::new(0.1, -0.2, 0.3)])).unwrap();
-        crate::writers::write_extxyz(&src, &p).unwrap();
+        crate::writers::write_extxyz_with(&src, &p, StressKey::Stress, false).unwrap();
         let back = read_plain(&p).unwrap();
         assert!(back.frames[0].cell.is_some() && back.frames[0].forces().is_some(), "own extxyz must read back");
 

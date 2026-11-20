@@ -34,7 +34,7 @@ pub use readers::{
 pub use writers::{
     set_bounds, write_deepmd_npy, write_deepmd_npy_bounds, write_deepmd_npy_sets,
     poscar_string,
-    write_extxyz, write_extxyz_with, StressKey,
+    write_extxyz_with, StressKey,
     write_lammps_data, write_lammps_dump, dump_name,
     qe_structure_cards, cp2k_structure_sections,
     write_cube,

@@ -17,7 +17,7 @@ pub use xyz::write_xyz;
 pub use pdb::write_pdb;
 pub use cif::write_cif;
 pub use vasp::{write_poscar, poscar_string};
-pub use extxyz::{write_extxyz, write_extxyz_with, StressKey};
+pub use extxyz::{write_extxyz_with, StressKey};
 pub use lammps_data::write_lammps_data;
 pub use lammps_dump::{dump_name, write_lammps_dump};
 pub use qe::qe_structure_cards;

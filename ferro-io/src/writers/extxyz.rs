@@ -22,12 +22,8 @@ pub enum StressKey {
     Virial,
 }
 
-/// 写 extxyz 格式，多帧轨迹写为连续 block。
-pub fn write_extxyz(trajectory: &Trajectory, path: &Path) -> Result<()> {
-    write_extxyz_with(trajectory, path, StressKey::Stress, false)
-}
-
-/// [`write_extxyz`] with a choice of stress key (see [`StressKey`]), and whether a
+/// Writes extxyz, a multi-frame trajectory as consecutive blocks, with a choice of
+/// stress key (see [`StressKey`]), and whether a
 /// charge / magnetic-moment column only some atoms carry is left out rather than
 /// refused (see `partial_column`).
 pub fn write_extxyz_with(
@@ -208,7 +204,7 @@ mod tests {
 
         let path = crate::testutil::tmp_path("label_col.extxyz");
         let p = &path;
-        write_extxyz(&traj, p).unwrap();
+        write_extxyz_with(&traj, p, StressKey::Stress, false).unwrap();
 
         let text = std::fs::read_to_string(p).unwrap();
         assert!(text.contains("label:S:1"), "Properties 必须声明 label 列:\n{text}");
@@ -236,7 +232,7 @@ mod tests {
         let v = vec![Vector3::new(0.01, -0.02, 0.03), Vector3::new(0.1, 0.2, -0.3)];
         frame.set_velocities(Some(v.clone())).unwrap();
         let path = crate::testutil::tmp_path("ferro_momenta.extxyz");
-        write_extxyz(&Trajectory::from_frame(frame), &path).unwrap();
+        write_extxyz_with(&Trajectory::from_frame(frame), &path, StressKey::Stress, false).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains(":masses:R:1:momenta:R:3"), "应写 masses 与 momenta 列：\n{text}");
@@ -261,7 +257,7 @@ mod tests {
         let path = crate::testutil::tmp_path("bcc_rt.extxyz");
         let p = &path;
         let orig = bcc_traj();
-        write_extxyz(&orig, p).unwrap();
+        write_extxyz_with(&orig, p, StressKey::Stress, false).unwrap();
 
         let loaded = read_extxyz(p).unwrap().0;
         let f = loaded.first().unwrap();
@@ -284,7 +280,7 @@ mod tests {
             0.002, 0.02, 0.004,
             0.003, 0.004, 0.03));
         let path = crate::testutil::tmp_path("stress_sign.extxyz");
-        write_extxyz(&traj, &path).unwrap();
+        write_extxyz_with(&traj, &path, StressKey::Stress, false).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         let line = text.lines().nth(1).unwrap();
         assert!(
@@ -353,10 +349,10 @@ mod tests {
         let path = crate::testutil::tmp_path("ferro_extxyz_nomass.extxyz");
         let _ = std::fs::remove_file(&path);
         // No velocities and no explicit mass: no masses column, nothing to look up
-        write_extxyz(&Trajectory::from_frame(frame.clone()), &path).unwrap();
+        write_extxyz_with(&Trajectory::from_frame(frame.clone()), &path, StressKey::Stress, false).unwrap();
         std::fs::remove_file(&path).unwrap();
         frame.set_velocities(Some(vec![Vector3::zeros(); 2])).unwrap();
-        let e = write_extxyz(&Trajectory::from_frame(frame), &path).unwrap_err();
+        let e = write_extxyz_with(&Trajectory::from_frame(frame), &path, StressKey::Stress, false).unwrap_err();
         assert!(format!("{e:#}").contains("frame 0") && format!("{e:#}").contains("'Xx'"), "{e:#}");
         assert!(!path.exists(), "a refused write must not leave a file");
     }
@@ -371,7 +367,7 @@ mod tests {
         frame.add_atom(d);
         frame.add_atom(Atom::new("O", Vector3::new(0.96, 0.0, 0.0)));
         let path = crate::testutil::tmp_path("ferro_extxyz_mass.extxyz");
-        write_extxyz(&Trajectory::from_frame(frame), &path).unwrap();
+        write_extxyz_with(&Trajectory::from_frame(frame), &path, StressKey::Stress, false).unwrap();
         let back = read_extxyz(&path).unwrap().0.frames.remove(0);
         assert_eq!(back.atom(0).mass, Some(2.014));
         // An atom without one gets the element's mass
@@ -379,7 +375,7 @@ mod tests {
         // No explicit mass and no velocities: no column
         let mut plain = Frame::new();
         plain.add_atom(Atom::new("O", Vector3::zeros()));
-        write_extxyz(&Trajectory::from_frame(plain), &path).unwrap();
+        write_extxyz_with(&Trajectory::from_frame(plain), &path, StressKey::Stress, false).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("masses"));
     }
 
@@ -393,7 +389,7 @@ mod tests {
         frame.add_atom(a);
         let path = crate::testutil::tmp_path("ferro_extxyz_blank_label.xyz");
         let _ = std::fs::remove_file(&path);
-        let e = write_extxyz(&Trajectory::from_frame(frame), &path).unwrap_err();
+        let e = write_extxyz_with(&Trajectory::from_frame(frame), &path, StressKey::Stress, false).unwrap_err();
         assert!(format!("{e:#}").contains("'O a'"), "{e:#}");
         assert!(!path.exists(), "a refused write must not leave a file");
     }
