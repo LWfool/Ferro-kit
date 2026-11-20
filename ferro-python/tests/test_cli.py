@@ -354,6 +354,31 @@ def test_plot_net_names_the_wrong_table(tmp_path, capsys):
     assert "'qn' needs column(s) count, former, qn" in capsys.readouterr().err
 
 
+QN_CSV = """\
+# ferro v0.4.0
+# [inputs]
+# file  frames  atoms  status
+# a     5       2004   ok
+# ------------------------------------------------------------
+file,label,former,qn,count,fraction,sd
+a,P-Q0,P,0,465,0.25,0.0
+a,P-Q1,P,1,1035,0.75,0.0
+"""
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_plot_net_refuses_two_csv_of_one_name(tmp_path, capsys):
+    """Review 2026-11-13 C6-10: a/network_qn.csv and b/network_qn.csv were two groups both
+    named network_qn; the error names the files and -s."""
+    for d in ("a", "b"):
+        (tmp_path / d).mkdir()
+        (tmp_path / d / "network_qn.csv").write_text(QN_CSV)
+    paths = [str(tmp_path / d / "network_qn.csv") for d in ("a", "b")]
+    assert cli.main(["plot", "net", "qn", "-i", *paths, "-o", str(tmp_path / "out"), "--mkdir"]) == 1
+    err = capsys.readouterr().err
+    assert "would all be group 'network_qn'" in err and "-s" in err, err
+
+
 def test_expand_inputs_takes_an_existing_name_literally_and_drops_duplicates(tmp_path, capsys):
     """Review 2026-11-06 A8-1, as ferro-cli batch.rs expand_with: `a[1].xyz` that exists is
     that file, not the class `a1.xyz`; the same file given twice is read once, with a note."""

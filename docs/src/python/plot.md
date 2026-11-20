@@ -53,7 +53,9 @@ key,label,show
 - `show=0` hides that input
 - **row order is display order**: x axis, legend and colour assignment
 - `key` is an input name (`file` column) or, when several csv are plotted side by
-  side, a group name (the `-s` suffix of `ferro net`: `CMD`, `MLMD`)
+  side, a group name (the `-s` suffix of `ferro net`: `CMD`, `MLMD`); two csv of one
+  name without `-s` (`a/network_qn.csv`, `b/network_qn.csv`) are an error, since they
+  would be two groups of the same name
 
 Later runs never touch existing rows. Keys seen for the first time are appended at
 the end and reported as a `FerroNote` — a misspelt key shows up there. Rows for inputs

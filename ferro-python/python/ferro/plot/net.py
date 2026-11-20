@@ -589,6 +589,14 @@ def plot(inputs, table, outdir=None, suffix=None, elements=None):
         # Group names show only with several csv side by side; with one csv the name falls back
         # to the whole stem and registering it would only clutter labels.csv
         groups = [suffix_of(p) for p, _ in frames] if len(frames) > 1 else []
+        # Two csv of one name (a/network_qn.csv, b/network_qn.csv) were two groups of the same
+        # label, indistinguishable in the figure and in labels.csv (review 2026-11-13 C6-10)
+        for g in dict.fromkeys(groups):
+            same = [str(p) for p, _ in frames if suffix_of(p) == g]
+            if len(same) > 1:
+                raise ferro.FerroError(
+                    f"{', '.join(same)} would all be group '{g}' in the figure; run ferro net with "
+                    "-s to give each batch its own name (network_qn_<name>.csv)")
         ctx = common.context(frames, outdir, groups=groups)
         # A group with show=0 in labels.csv is left out whole
         frames = [(p, df) for p, df in frames if not groups or suffix_of(p) in ctx.groups_shown]
