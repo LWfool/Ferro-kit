@@ -439,6 +439,17 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
             crate::report::note(path.display(), note);
         }
     }
+    // A restart overlaps by a few steps; two files of exactly one span are one run
+    // collected twice (a copied or renamed log), and their frames are not de-duplicated
+    // either (review 2026-11-13, doubtful item turned fix)
+    for (k, (path, _, st)) in parts.iter().enumerate() {
+        let Some((a, b)) = st.steps else { continue };
+        if let Some((first, _, _)) = parts[..k].iter().find(|(_, _, s)| s.steps == st.steps) {
+            crate::report::warn(path.display(), format!(
+                "steps {a}-{b} are exactly those of {}: likely one run collected twice; \
+                 its frames are kept twice, leave one file out", first.display()));
+        }
+    }
 }
 
 /// Prints the kind names CP2K carried in, once per system.

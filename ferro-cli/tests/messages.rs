@@ -269,3 +269,26 @@ fn an_overwritten_product_is_noted_by_every_command() {
     let err = text(&ferro(&filter[..6]).stderr);
     assert!(err.contains("overwrote 3 existing file(s)") && err.contains("; give another -o to keep both"), "{err}");
 }
+
+/// Two logs of exactly one step span are one run collected twice: collect still keeps both
+/// (no de-duplication), and warns naming the first. One log alone says nothing.
+#[test]
+fn collect_warns_on_two_files_of_one_step_span() {
+    let d = scratch("same_span");
+    let md = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_md_3frames.out");
+    std::fs::create_dir_all(d.join("run")).unwrap();
+    std::fs::copy(md, d.join("run/a.out")).unwrap();
+    let db = d.join("db");
+    let one = ferro(&["dataset", "collect", "-i", d.join("run/a.out").to_str().unwrap(),
+                      "-o", db.to_str().unwrap(), "--mkdir"]);
+    assert!(one.status.success(), "{}", text(&one.stderr));
+    assert!(!text(&one.stderr).contains("exactly those of"), "{}", text(&one.stderr));
+    std::fs::copy(md, d.join("run/b.out")).unwrap();
+    let two = ferro(&["dataset", "collect", "-i", d.join("run/a.out").to_str().unwrap(),
+                      "-i", d.join("run/b.out").to_str().unwrap(), "-o", d.join("db2").to_str().unwrap(),
+                      "--mkdir"]);
+    assert!(two.status.success(), "{}", text(&two.stderr));
+    let err = text(&two.stderr);
+    assert!(err.contains("b.out: FerroWarning: steps") && err.contains(&format!(
+        "are exactly those of {}", d.join("run/a.out").display())), "{err}");
+}
