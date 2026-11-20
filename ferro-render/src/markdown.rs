@@ -367,10 +367,12 @@ fn inline(text: &str) -> Vec<Span> {
                     for s in inline(&label) {
                         out.push(Span { text: s.text, look: base.or(s.look) });
                     }
-                    // A relative link (another manual page, `#anchor`) means nothing in a
+                    // A link to another manual page or an `#anchor` means nothing in a
                     // terminal and widened tables past the screen: its text alone is printed
-                    // (review 2026-11-13 C5-10)
-                    if url.contains("://") {
+                    // (review 2026-11-13 C5-10). Any other target (https, mailto) is kept.
+                    // Same rule as `ferro-cli/src/doc.rs::drop_relative_urls`
+                    let relative = url.starts_with('#') || url.ends_with(".md") || url.contains(".md#");
+                    if !relative {
                         out.push(Span { text: format!(" ({url})"), look: Look { dim: true, ..Look::default() } });
                     }
                     i = end;
@@ -926,6 +928,10 @@ mod tests {
             let text: String = s.iter().map(|s| s.text.as_str()).collect();
             assert_eq!(text, "a b", "{url}");
         }
+        // Other targets keep their url, mailto included
+        let s = inline("[a](mailto:x@y.org) b");
+        let text: String = s.iter().map(|s| s.text.as_str()).collect();
+        assert_eq!(text, "a (mailto:x@y.org) b");
     }
 
     #[test]

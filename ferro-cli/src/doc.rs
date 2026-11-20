@@ -496,7 +496,8 @@ mod tests {
 
     /// `[text](url)` becomes `[text]` for a relative url: the renderer prints only the text
     /// of a link to another manual page (review 2026-11-13 C5-10). The manual's relative
-    /// links all name a `.md` page or a `#anchor`; `\mathrm{AC}[x](m)` in a formula is no link
+    /// links all name a `.md` page or a `#anchor`; `\mathrm{AC}[x](m)` in a formula is no link.
+    /// Same rule as the renderer, `ferro-render/src/markdown.rs::inline`
     fn drop_relative_urls(s: &str) -> String {
         let mut out = String::new();
         let mut rest = s;

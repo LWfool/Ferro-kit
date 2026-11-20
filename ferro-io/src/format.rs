@@ -334,14 +334,10 @@ pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Traje
     if traj.n_frames() == 0 {
         bail!("no frame found in {}", path.display());
     }
-    // A nan / inf coordinate parses as a number in every text format; the cell is refused for
-    // it, so the positions are too, checked once here (review 2026-11-13 C1-12)
-    for (k, f) in traj.frames.iter().enumerate() {
-        if let Some(i) = f.positions().iter().position(|p| !p.iter().all(|x| x.is_finite())) {
-            bail!("frame {k}, atom {}: position {:?} is not finite in {}",
-                i + 1, f.positions()[i].iter().collect::<Vec<_>>(), path.display());
-        }
-    }
+    // Once here for the text formats; DeePMD and the charge grids check in their own
+    // readers, which `collect`, `merge` and `bader` call directly; program outputs have
+    // already dropped such frames (review 2026-11-13 C1-12)
+    crate::readers::util::check_finite(&traj.frames, path)?;
     // Every reader then stores one site table for a run of identical frames (review B15)
     traj.share_sites();
     Ok((traj, report))
@@ -519,7 +515,7 @@ mod tests {
             for bad in ["nan", "inf"] {
                 std::fs::write(&p, text.replace('@', bad)).unwrap();
                 let err = format!("{:#}", read(&p, &opts).unwrap_err());
-                assert!(err.contains("frame 0, atom 1") && err.contains("not finite"), "{name}: {err}");
+                assert!(err.contains("frame 0, atom 0 (both 0-based)") && err.contains("not finite"), "{name}: {err}");
             }
         }
     }

@@ -171,7 +171,8 @@ fn read_output(
     put("format", s.format.name().into_py_any(py)?);
     for (k, v) in [("steps", s.n_steps), ("kept", s.n_kept), ("scf_failed", s.n_scf_failed),
                    ("incomplete", s.n_incomplete), ("bad_composition", s.n_bad_composition),
-                   ("no_cell", s.n_no_cell), ("layout_drift", s.n_layout_drift),
+                   ("no_cell", s.n_no_cell), ("not_finite", s.n_not_finite),
+                   ("layout_drift", s.n_layout_drift),
                    ("restarts", s.n_restarts)] {
         put(k, v.into_py_any(py)?);
     }

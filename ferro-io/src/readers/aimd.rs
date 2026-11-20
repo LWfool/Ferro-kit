@@ -68,6 +68,10 @@ pub struct AimdStats {
     /// `&MOTION/&PRINT/&CELL` to `__STD_OUT__`. Kept apart from `n_incomplete` so the
     /// report can name the cause instead of calling every frame broken.
     pub n_no_cell: usize,
+    /// Frames with a `nan` / `inf` coordinate, e.g. the last step of a run that blew up.
+    /// Dropped here as the other bad frames are; every other reader refuses the file
+    /// (review 2026-11-13 C1-12)
+    pub n_not_finite: usize,
     /// Frames whose block offsets differ from the first frame's.
     ///
     /// CP2K only — the VASP readers anchor every block by token and never
@@ -105,6 +109,7 @@ impl AimdStats {
             n_incomplete: 0,
             n_bad_composition: 0,
             n_no_cell: 0,
+            n_not_finite: 0,
             n_layout_drift: 0,
             n_restarts: 0,
             steps: None,
@@ -115,15 +120,17 @@ impl AimdStats {
 
     pub fn n_dropped(&self) -> usize {
         self.n_scf_failed + self.n_incomplete + self.n_bad_composition + self.n_no_cell
+            + self.n_not_finite
     }
 
     /// The parts of [`n_dropped`](Self::n_dropped), one wording for every message that
     /// reports them, so they always add up (review 2026-10-30 A1-M3)
     pub fn breakdown(&self) -> String {
         format!(
-            "{} SCF not converged ({}), {} incomplete, {} composition, {} no cell line",
+            "{} SCF not converged ({}), {} incomplete, {} composition, {} no cell line, \
+             {} not finite",
             self.n_scf_failed, self.format.convergence_rule(), self.n_incomplete,
-            self.n_bad_composition, self.n_no_cell
+            self.n_bad_composition, self.n_no_cell, self.n_not_finite
         )
     }
 }
@@ -218,13 +225,17 @@ pub fn sniff(path: &Path) -> Result<AimdFormat> {
 /// The format is a parameter rather than something decided here, so a caller
 /// holding a better answer than the banner — the user, typically — can say so.
 pub fn read_aimd_as(path: &Path, fmt: AimdFormat) -> Result<(Trajectory, AimdStats)> {
-    let (mut traj, stats) = match fmt {
+    let (mut traj, mut stats) = match fmt {
         AimdFormat::Cp2kMd => super::cp2k_md::read_cp2k_md(path),
         AimdFormat::Cp2kSp => super::cp2k_sp::read_cp2k_sp(path),
         AimdFormat::VaspOutcar => super::vasp_outcar::read_vasp_outcar(path),
         AimdFormat::VaspXml => super::vasprun::read_vasprun(path),
         AimdFormat::QeOut => super::qe_out::read_qe_out(path),
     }?;
+    let before = traj.frames.len();
+    traj.frames.retain(|f| super::util::first_non_finite(f).is_none());
+    stats.n_not_finite = before - traj.frames.len();
+    stats.n_kept -= stats.n_not_finite;
     // At least one frame, for every format. CP2K and QE already refuse with a more
     // specific hint; the VASP readers returned an empty trajectory, which `collect`
     // then joined to the run's other files (see the test below).
@@ -265,6 +276,26 @@ mod tests {
         std::fs::write(&f, head).unwrap();
         let err = read_aimd_as(&f, AimdFormat::VaspOutcar).unwrap_err().to_string();
         assert!(err.contains("no usable frame"), "{err}");
+        let _ = std::fs::remove_file(&f);
+    }
+
+    /// A frame with a nan coordinate (a run that blew up) is dropped and counted, as an
+    /// unconverged one is, instead of failing the file (review 2026-11-13 C1-12)
+    #[test]
+    fn a_frame_with_a_nan_coordinate_is_dropped_and_counted() {
+        let (good, _) = read_aimd(&p("qe75_md.out")).unwrap();
+        let text = std::fs::read_to_string(p("qe75_md.out")).unwrap();
+        // The first ATOMIC_POSITIONS block is frame 1 (frame 0 is the input geometry; the
+        // last block has no energy after it and is no frame)
+        let at = text.find("ATOMIC_POSITIONS").unwrap();
+        let x = at + text[at..].find("0.8433996476").unwrap();
+        let bad = format!("{}NaN{}", &text[..x], &text[x + "0.8433996476".len()..]);
+        let f = crate::testutil::tmp_path(&format!("ferro_qe_nan_{}", std::process::id()));
+        std::fs::write(&f, bad).unwrap();
+        let (traj, st) = read_aimd_as(&f, AimdFormat::QeOut).unwrap();
+        assert_eq!(traj.n_frames(), good.n_frames() - 1);
+        assert_eq!((st.n_not_finite, st.n_kept), (1, traj.n_frames()));
+        assert!(st.breakdown().contains("1 not finite"), "{}", st.breakdown());
         let _ = std::fs::remove_file(&f);
     }
 

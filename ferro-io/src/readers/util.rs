@@ -5,6 +5,29 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, ensure, Context, Result};
 
+/// The first atom of `frame` whose position is not finite. A `nan` / `inf` coordinate
+/// parses as a number in every text format; the cell is refused for it, so the positions
+/// are too (review 2026-11-13 C1-12)
+pub(crate) fn first_non_finite(frame: &ferro_core::Frame) -> Option<usize> {
+    frame.positions().iter().position(|p| !p.iter().all(|x| x.is_finite()))
+}
+
+/// Refuses the first frame holding a `nan` / `inf` coordinate, naming the frame and atom
+/// (both 0-based). Program outputs drop such a frame instead (`read_aimd_as`).
+pub(crate) fn check_finite<'a>(
+    frames: impl IntoIterator<Item = &'a ferro_core::Frame>,
+    path: &Path,
+) -> Result<()> {
+    for (k, f) in frames.into_iter().enumerate() {
+        if let Some(i) = first_non_finite(f) {
+            let p = f.positions()[i];
+            anyhow::bail!("{}: frame {k}, atom {i} (both 0-based): position ({}, {}, {}) is not finite",
+                path.display(), p.x, p.y, p.z);
+        }
+    }
+    Ok(())
+}
+
 /// The leading floats of `line`, stopping at the first token that is not a number.
 ///
 /// **Stopping** is the point: header lines carry a trailing comment or label that must not

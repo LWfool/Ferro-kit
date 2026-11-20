@@ -23,8 +23,10 @@ command line alike; regenerate it rather than migrating it.
 - Integer columns are written as integers: `frame` / `step` of `ferro dataset inspect`'s
   `_info.csv`, `count` of `ferro traj angle`, `n_bonds` / `formed` / `broken` of the `bondlife`
   events table (`465` where they wrote `4.6500000000e2`); an empty field still means missing.
-- Every reader refuses a `nan` / `inf` coordinate, naming the frame and atom, as it refuses such
-  a cell; LAMMPS and QE inputs used to read it.
+- A `nan` / `inf` coordinate is refused, naming the frame and atom (both 0-based), as such a
+  cell is; LAMMPS and QE inputs used to read it. A program output (OUTCAR, vasprun.xml, CP2K,
+  pw.x) instead drops that frame and counts it as **not finite**, beside the unconverged ones,
+  in `ferro dataset collect`'s report and the `not_finite` key of ferro-py's `read_output` stats.
 - LAMMPS data / dump output keeps a tilt of exactly half the edge: a hexagonal cell stays
   $\gamma = 120^\circ$ where it was written as the same lattice with $\gamma = 60^\circ$.
 - `ferro doc`: a link to another manual page prints its text only, without the `.md` path.

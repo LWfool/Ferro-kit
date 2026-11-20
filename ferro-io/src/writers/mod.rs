@@ -248,21 +248,26 @@ mod tests {
     #[test]
     fn a_tilt_of_exactly_half_the_edge_is_kept() {
         use crate::{read, write, ReadOptions, WriteOptions};
-        // xy exactly -lx/2, as a data file writes it (from_lengths_angles lands a hair inside)
+        // xy exactly -lx/2, as a data file writes it (from_lengths_angles lands a hair inside),
+        // and a hair past it, which LAMMPS (|t/l| > 0.5 strictly) would refuse if written as is
         let h = 3.0 * 3f64.sqrt() / 2.0;
-        let cell = Cell::from_matrix(nalgebra::Matrix3::new(3.0, 0.0, 0.0, -1.5, h, 0.0, 0.0, 0.0, 5.0));
-        let mut frame = Frame::with_cell(cell, [true; 3]);
-        frame.add_atom(Atom::new("Si", Vector3::new(0.5, 0.5, 0.5)));
-        let traj = Trajectory::from_frame(frame);
-        let dir = crate::testutil::tmp_path(&format!("ferro_hex_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for name in ["x.data", "x.lammpstrj"] {
-            let path = dir.join(name);
-            write(&traj, &path, &WriteOptions::default()).unwrap();
-            let opts = ReadOptions { atom_style: Some(crate::AtomStyle::Full), ..Default::default() };
-            let back = read(&path, &opts).unwrap().0.frames.remove(0);
-            let gamma = back.cell.as_ref().unwrap().angles()[2];
-            assert!((gamma - 120.0).abs() < 1e-6, "{name}: gamma {gamma}");
+        for xy in [-1.5, -1.5 * (1.0 + 5e-10)] {
+            let cell = Cell::from_matrix(nalgebra::Matrix3::new(3.0, 0.0, 0.0, xy, h, 0.0, 0.0, 0.0, 5.0));
+            let mut frame = Frame::with_cell(cell, [true; 3]);
+            frame.add_atom(Atom::new("Si", Vector3::new(0.5, 0.5, 0.5)));
+            let traj = Trajectory::from_frame(frame);
+            let dir = crate::testutil::tmp_path(&format!("ferro_hex_{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            for name in ["x.data", "x.lammpstrj"] {
+                let path = dir.join(name);
+                write(&traj, &path, &WriteOptions::default()).unwrap();
+                let opts = ReadOptions { atom_style: Some(crate::AtomStyle::Full), ..Default::default() };
+                let back = read(&path, &opts).unwrap().0.frames.remove(0);
+                let c = back.cell.as_ref().unwrap();
+                let gamma = c.angles()[2];
+                assert!((gamma - 120.0).abs() < 1e-6, "{name} xy {xy}: gamma {gamma}");
+                assert!(c.matrix[(1, 0)].abs() <= c.matrix[(0, 0)] / 2.0, "{name} xy {xy}: {}", c.matrix[(1, 0)]);
+            }
         }
     }
 }

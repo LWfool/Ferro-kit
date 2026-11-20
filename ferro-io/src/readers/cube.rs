@@ -194,7 +194,10 @@ fn parse_cube(content: &str) -> Result<CubeData> {
 pub fn read_cube_as_chg(path: &Path) -> Result<(Frame, ChargeGrid)> {
     let path_ = path.display();
     let content = super::util::read_text(path)?;
-    parse_cube_as_chg(&content).with_context(|| format!("parsing {path_}"))
+    let (frame, grid) = parse_cube_as_chg(&content).with_context(|| format!("parsing {path_}"))?;
+    // `bader` / `map chg-sdf` read this directly, past `read_as`'s check (review 2026-11-13 C1-12)
+    super::util::check_finite([&frame], path)?;
+    Ok((frame, grid))
 }
 
 fn parse_cube_as_chg(content: &str) -> Result<(Frame, ChargeGrid)> {

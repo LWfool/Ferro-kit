@@ -168,6 +168,8 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     if frames.is_empty() {
         bail!("{}: no frames found under set.*", dir.display());
     }
+    // `merge` / `filter` call this reader directly, past `read_as`'s check
+    super::util::check_finite(&frames, dir)?;
     let mut traj = Trajectory { frames, metadata: Default::default() };
     // `format::read_as` shares the sites again on its way out; this one is for the dataset
     // commands, which call this reader directly (review 2026-10-30 A1-L13)
@@ -370,6 +372,18 @@ mod tests {
         let (_, warn) = read_deepmd_npy(&d).unwrap();
         assert_eq!(warn.len(), 1);
         assert!(warn[0].message.contains("atom_ener"), "{warn:?}");
+    }
+
+    /// `merge` / `filter` call this reader directly, so it refuses a nan coordinate itself
+    /// (review 2026-11-13 C1-12)
+    #[test]
+    fn a_nan_coordinate_is_an_error() {
+        let d = scratch("ferro_dp_nan");
+        let mut t = demo();
+        t.frames[1].positions_mut()[1].x = f64::NAN;
+        write_deepmd_npy(&t, &d).unwrap();
+        let err = read_deepmd_npy(&d).unwrap_err().to_string();
+        assert!(err.contains("frame 1, atom 1") && err.contains("not finite"), "{err}");
     }
 
     #[test]

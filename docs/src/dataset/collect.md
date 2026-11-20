@@ -559,13 +559,14 @@ Two things to know:
 
 ## Dropped frames
 
-Three kinds of frame are discarded, and the counts are always reported:
+Four kinds of frame are discarded, and the counts are always reported:
 
 | Reason | Why |
 |---|---|
 | SCF not converged | the forces are garbage; a gap is better than bad labels |
 | incomplete block | a job killed mid-step leaves a truncated frame |
 | composition changed | guards against block misalignment, see below |
+| not finite | a `nan` / `inf` coordinate, e.g. the last step of a run that blew up |
 
 For VASP a frame is also dropped when it has **no cell block of its own**. The
 cell is never inherited from the previous frame: in a fixed-cell run the two are

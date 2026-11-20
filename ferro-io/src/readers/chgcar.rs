@@ -13,7 +13,10 @@ use super::util::parse_fortran_float;
 pub fn read_chgcar(path: &Path) -> Result<(Frame, ChargeGrid)> {
     let path_ = path.display();
     let content = super::util::read_text(path)?;
-    parse_chgcar(&content).with_context(|| format!("parsing {path_}"))
+    let (frame, grid) = parse_chgcar(&content).with_context(|| format!("parsing {path_}"))?;
+    // `bader` reads this directly, past `read_as`'s check (review 2026-11-13 C1-12)
+    super::util::check_finite([&frame], path)?;
+    Ok((frame, grid))
 }
 
 fn parse_chgcar(content: &str) -> Result<(Frame, ChargeGrid)> {

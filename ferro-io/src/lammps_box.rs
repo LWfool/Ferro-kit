@@ -76,11 +76,13 @@ pub(crate) fn reduce_tilts(lx: f64, ly: f64, xy: f64, xz: f64, yz: f64) -> (f64,
     // that stood here could not be reached, review 2026-11-06 A3-8)
     // A tilt already within half the edge is left alone: `round` would flip exactly -l/2 to
     // +l/2 and turn a hexagonal gamma = 120 deg into 60 deg (review 2026-11-13 C2-3). The
-    // 1e-9 lets the rounding of cos(120 deg) through as exactly half
+    // 1e-9 lets float noise past half through as exactly half: `snap` writes it as l/2,
+    // because LAMMPS tests |t/l| > 0.5 strictly and the excess would be refused
     let k = |t: f64, l: f64| if (t / l).abs() > 0.5 + 1e-9 { (t / l).round() } else { 0.0 };
+    let snap = |t: f64, l: f64| if (t / l).abs() > 0.5 { (l / 2.0).copysign(t) } else { t };
     let ky = k(yz, ly);
-    let (xz, yz) = (xz - ky * xy, yz - ky * ly);
-    let xz = xz - k(xz, lx) * lx;
-    let xy = xy - k(xy, lx) * lx;
+    let (xz, yz) = (xz - ky * xy, snap(yz - ky * ly, ly));
+    let xz = snap(xz - k(xz, lx) * lx, lx);
+    let xy = snap(xy - k(xy, lx) * lx, lx);
     (xy, xz, yz)
 }
