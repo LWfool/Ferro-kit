@@ -92,8 +92,17 @@ def test_data_entries(tmp_path):
 
 def test_a_basis_name_may_start_with_a_digit(tmp_path):
     # A Pople name such as 6-31G* used to be taken for a data line and dropped
-    (tmp_path / "B").write_text("O 6-31G*\n 1\n 1 0 0 1 1\n 0.27 1.0\n")
+    # A line led by an element whose second word is a number is data, not an entry
+    (tmp_path / "B").write_text("O 6-31G*\n 1\n 1 0 0 1 1\n 0.27 1.0\nO 1.0D+00 2\nO .5 1\n")
     assert data_entries(tmp_path / "B") == {"O": [(["6-31G*"], [1])]}
+
+
+def test_a_family_without_q_under_gpw_says_to_name_the_kinds(cfg, nvt, tmp_path):
+    data = tmp_path / "data"
+    (data / "BASIS_MOLOPT").write_text(BASIS_MOLOPT + "O 6-31G*\n 1\n")
+    (tmp_path / "c.toml").write_text(f'[cp2k]\ndata_dir = "{data}"\nbasis_family = "6-31G*"\n')
+    with pytest.raises(JobError, match=r"O: 6-31G\* has no -qN entry.*\[cp2k.kinds\]"):
+        Cp2kGenerator(config.load(tmp_path / "c.toml")).generate(nvt, 0, JobOptions("sp"))
 
 
 @pytest.mark.parametrize("task", ["sp", "opt", "aimd"])

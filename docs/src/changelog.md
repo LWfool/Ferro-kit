@@ -204,6 +204,8 @@ command line alike; regenerate it rather than migrating it.
   weighted columns written; it described `_xrd` and `_neutron` whatever the weighting.
 - ferro-py CP2K jobs: a basis or potential whose name starts with a digit (`6-31G*`) is read
   from the data file; it used to be skipped, and the job failed as if the element had no entry.
+  Under GPW such a name has no `-qN` to pair a potential by: give it in `[cp2k.kinds]` with
+  its potential, as `basis_family` it is refused saying so.
 
 ### Code review fixes (2026-11-10)
 

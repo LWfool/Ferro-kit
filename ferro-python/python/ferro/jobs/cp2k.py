@@ -242,6 +242,10 @@ class Cp2kGenerator(Generator):
                                            f"{len(paired)} pair with a {potential_family}-qN potential; "
                                            f"name basis and potential in [cp2k.kinds]")
                         candidates = paired
+                    if not candidates and family in names:
+                        # A Pople name such as 6-31G* has no -qN to pair a potential by
+                        raise JobError(f"{e}: {family} has no -qN entry, which GPW pairs with a "
+                                       f"potential by; name basis and potential in [cp2k.kinds]")
                     basis = candidates[0] if candidates else None
                 if basis is None:
                     raise JobError(f"no {family} basis for {e} in {', '.join(basis_files)}; "
