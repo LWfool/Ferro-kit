@@ -14,7 +14,8 @@ fn sort_atoms(traj: &PyTrajectory) -> PyTrajectory {
     PyTrajectory::new(traj.inner.canonically_sorted())
 }
 
-/// The POSCAR text of frame `frame`, with `comment` as its first line.
+/// The POSCAR text of frame `frame`, with `comment` as its first line; positions are relative
+/// to the cell origin.
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0, comment = "ferro"))]
 fn poscar_string(traj: &PyTrajectory, frame: i64, comment: &str) -> PyResult<String> {
@@ -22,7 +23,8 @@ fn poscar_string(traj: &PyTrajectory, frame: i64, comment: &str) -> PyResult<Str
 }
 
 /// The three QE structure cards of frame `frame` as `[(card name, text)]`; `pseudos` maps
-/// element → pseudopotential file name and must cover every element.
+/// element → pseudopotential file name and must cover every element. Positions are relative to
+/// the cell origin.
 #[pyfunction]
 #[pyo3(signature = (traj, pseudos, frame = 0))]
 fn qe_structure_cards(
@@ -34,7 +36,8 @@ fn qe_structure_cards(
     ferro_io::qe_structure_cards(traj.frame_ref(frame)?, &pseudos).map_err(pyerr)
 }
 
-/// The CP2K `&CELL` and `&COORD` sections of frame `frame`.
+/// The CP2K `&CELL` and `&COORD` sections of frame `frame`; coordinates are relative to the
+/// cell origin (CP2K's cell starts at 0).
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0))]
 fn cp2k_structure_sections(traj: &PyTrajectory, frame: i64) -> PyResult<String> {

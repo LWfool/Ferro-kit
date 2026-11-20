@@ -125,8 +125,10 @@ pub struct Cell {
 `origin` is the corner of the box — LAMMPS's `xlo ylo zlo`, which need not be 0. The LAMMPS dump
 and data readers fill it and their writers write it back, so a `convert` round trip keeps the
 box where the atoms are. It is metadata only, like ASE's `celldisp`: fractional coordinates,
-wrapping, the minimum image and every analysis ignore it, and the other formats neither read
-nor write it. `make_supercell` and `add_vacuum` keep it; every other constructor sets it to 0.
+wrapping, the minimum image and every analysis ignore it. POSCAR, QE and CP2K input have no
+place for it and start the cell at 0, so their writers give positions relative to it (the atoms
+keep their place in the cell, the origin reads back as 0); the other formats neither read nor
+write it. `make_supercell` and `add_vacuum` keep it; every other constructor sets it to 0.
 
 | Method | Description |
 |---|---|

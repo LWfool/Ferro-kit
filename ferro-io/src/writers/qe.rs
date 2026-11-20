@@ -35,10 +35,11 @@ pub fn qe_structure_cards(frame: &Frame, pseudos: &[(String, String)]) -> Result
     let cell_parameters = std::mem::take(&mut w);
 
     writeln!(w, "ATOMIC_POSITIONS {{angstrom}}")?;
+    // Relative to the cell origin (a LAMMPS lo), which pw.x has no place for; the same rule as
+    // the VASP and CP2K writers (review 2026-11-13, user decision)
     for atom in frame.atoms() {
-        writeln!(w, "  {}  {:.10}  {:.10}  {:.10}",
-            atom.element,
-            atom.position.x, atom.position.y, atom.position.z)?;
+        let p = atom.position - cell.origin;
+        writeln!(w, "  {}  {:.10}  {:.10}  {:.10}", atom.element, p.x, p.y, p.z)?;
     }
     Ok(vec![
         ("ATOMIC_SPECIES".into(), species),
@@ -75,6 +76,18 @@ mod tests {
         assert!((a - 2.87).abs() < 1e-9);
         // 卡片部分不含 namelist，拆分后原样落在 cards 里
         assert_eq!(parse_qe_input_parts(&text).unwrap().cards.trim_end(), cards.trim_end());
+    }
+
+    /// A box origin (a LAMMPS lo) is taken off: pw.x has no place for it
+    #[test]
+    fn positions_are_written_relative_to_the_cell_origin() {
+        let mut cell = ferro_core::Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
+        cell.origin = Vector3::new(-5.0, -5.0, -5.0);
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("O", Vector3::new(-4.0, 0.0, 4.5)));
+        let cards = qe_structure_cards(&frame, &[("O".to_string(), "O.UPF".to_string())]).unwrap();
+        let pos = &cards.iter().find(|(n, _)| n == "ATOMIC_POSITIONS").unwrap().1;
+        assert!(pos.contains("O  1.0000000000  5.0000000000  9.5000000000"), "{pos}");
     }
 
     /// ATOMIC_SPECIES fell back to 1 amu for an unknown element and ignored explicit

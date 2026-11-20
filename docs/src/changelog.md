@@ -35,9 +35,11 @@ command line alike; regenerate it rather than migrating it.
   in `ferro dataset collect`'s report and the `not_finite` key of ferro-py's `read_output` stats.
 - LAMMPS data / dump output keeps a tilt of exactly half the edge: a hexagonal cell stays
   $\gamma = 120^\circ$ where it was written as the same lattice with $\gamma = 60^\circ$.
-- CP2K `&COORD` written by ferro (`ferro-py job`, `cp2k_structure_sections`) is relative to the cell
-  origin: a structure read from a LAMMPS dump / data with a nonzero `lo` lands inside CP2K's cell,
-  which starts at 0. Coordinates of a structure whose origin is 0 are unchanged.
+- POSCAR, QE input and CP2K `&COORD` written by ferro (`ferro convert`, `ferro-py job`,
+  `poscar_string`, `qe_structure_cards`, `cp2k_structure_sections`) give positions relative to the
+  cell origin: a structure read from a LAMMPS dump / data with a nonzero `lo` lands inside the cell,
+  which these programs start at 0, and the three agree. Coordinates of a structure whose origin is
+  0 are unchanged.
 - LAMMPS dump output has a `mass` column when any atom carries an explicit mass (an isotope),
   so `.dump` to `.dump` keeps it; it was dropped.  Reading a dump, a `mass` value equal to the
   element's own mass is no explicit mass (as for QE input), so such a column no longer adds a

@@ -2,12 +2,14 @@ use std::fmt::Write as _;
 use ferro_core::Frame;
 use anyhow::{Context, Result};
 
-/// 单帧的 CP2K `&CELL` 与 `&COORD` 两段（Å，kind 名取元素符号），供 `ferro.jobs`
-/// 嵌进 `&FORCE_EVAL/&SUBSYS`；`&KIND`（基组、赝势）由调用方按元素另写。
-/// 与 [`crate::readers::read_cp2k_inp`] 往返
+/// The CP2K `&CELL` and `&COORD` sections of one frame (Å, kind names = element symbols), for
+/// `ferro.jobs` to put inside `&FORCE_EVAL/&SUBSYS`; the caller writes `&KIND` (basis set,
+/// pseudopotential) per element. Coordinates are relative to the cell origin, as CP2K's cell
+/// starts at 0; [`crate::readers::read_cp2k_inp`] reads back the cell and those coordinates,
+/// with origin 0
 pub fn cp2k_structure_sections(frame: &Frame) -> Result<String> {
     let cell = frame.cell.as_ref().context("CP2K input needs a cell (&CELL)")?;
-    // PERIODIC 取值见 input_cp2k_subsys.F：X Y Z XY XZ YZ XYZ NONE
+    // PERIODIC values from input_cp2k_subsys.F: X Y Z XY XZ YZ XYZ NONE
     let axes: String = ['X', 'Y', 'Z'].iter().zip(frame.pbc).filter(|(_, p)| *p).map(|(c, _)| *c).collect();
     let periodic = if axes.is_empty() { "NONE".to_string() } else { axes };
 

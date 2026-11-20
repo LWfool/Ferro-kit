@@ -114,9 +114,13 @@ def test_qe_cards_and_namelists_round_trip(tmp_path, nvt):
     path.write_text(ferro.write_namelists(namelists) + cards)
     back = ferro.read(str(path))
     assert back.symbols(0) == one.symbols(0)
-    assert max(abs(a - b) for p, q in zip(back.positions(0), one.positions(0)) for a, b in zip(p, q)) < 1e-9
+    # Positions are written relative to the cell origin (the fixture's LAMMPS lo), so they read
+    # back shifted by one vector, the same for every atom
+    shift = [[a - b for a, b in zip(p, q)] for p, q in zip(back.positions(0), one.positions(0))]
+    assert max(abs(s[k] - shift[0][k]) for s in shift for k in range(3)) < 1e-9
+    assert max(abs(x) for x in shift[0]) > 1, "the fixture's origin is not 0, so the shift shows"
     parsed, rest = ferro.parse_qe_input_parts(path.read_text())
-    assert parsed == namelists, "写回再拆应得到同一份 namelist"
+    assert parsed == namelists, "writing back and splitting again gives the same namelists"
     assert rest.strip() == cards.strip()
 
 

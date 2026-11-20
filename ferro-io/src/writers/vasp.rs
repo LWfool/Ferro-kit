@@ -44,15 +44,19 @@ pub fn poscar_string(frame: &Frame, comment: &str) -> Result<String> {
     writeln!(w, "  {}", elem_order.join("   "))?;
     writeln!(w, "  {}", counts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join("   "))?;
 
-    // 原子按元素分组写出（与计数行对应）。分组后的下标序只算一次，坐标与速度都按它
-    // 遍历 —— 速度块必须与坐标块逐行对应（VASP 文档：velocities of each ion defined
-    // in the "Ion positions" section），此前速度按原序写，元素交错时对错了原子
+    // Atoms are written grouped by element (matching the count line). The grouped order is
+    // computed once and both positions and velocities follow it: the velocity block must match
+    // the position block line by line (VASP docs: velocities of each ion defined in the "Ion
+    // positions" section); velocities used to follow the original order, wrong atoms when
+    // elements interleave
     let order: Vec<usize> = groups.concat();
 
     writeln!(w, "Direct")?;
     let to_frac = cell.to_fractional_matrix()?;
+    // Relative to the cell origin (a LAMMPS lo), which POSCAR has no place for; the same rule as
+    // the QE and CP2K writers (review 2026-11-13, user decision)
     for &i in &order {
-        let f = to_frac * frame.positions()[i];
+        let f = to_frac * (frame.positions()[i] - cell.origin);
         writeln!(w, "  {:>18.16}  {:>18.16}  {:>18.16}", f.x, f.y, f.z)?;
     }
 
@@ -101,6 +105,19 @@ mod tests {
     ///
     /// 断言写出的文本而非读回：用速度的 x 分量给每个原子编号（等于它的 x 坐标 / 10），
     /// 坐标块第 k 行与速度块第 k 行必须是同一个原子
+    /// A box origin (a LAMMPS lo) is taken off: POSCAR has no place for it
+    #[test]
+    fn positions_are_written_relative_to_the_cell_origin() {
+        let mut cell = Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
+        cell.origin = Vector3::new(-5.0, -5.0, -5.0);
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("O", Vector3::new(-4.0, 0.0, 4.5)));
+        let text = poscar_string(&frame, "t").unwrap();
+        let line = text.lines().skip_while(|l| *l != "Direct").nth(1).unwrap();
+        let f: Vec<f64> = line.split_whitespace().map(|s| s.parse().unwrap()).collect();
+        assert!((f[0] - 0.1).abs() < 1e-12 && (f[1] - 0.5).abs() < 1e-12 && (f[2] - 0.95).abs() < 1e-12, "{line}");
+    }
+
     #[test]
     fn test_interleaved_elements_keep_velocity_with_its_atom() {
         let cell = Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
