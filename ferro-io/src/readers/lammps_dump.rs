@@ -423,6 +423,10 @@ fn parse_frame(
         // no explicit mass (as the QE reader), so a column ferro wrote for one isotope does not
         // turn every other atom explicit on read-back (review 2026-11-13 C2-4)
         if let Some(m) = get_col("mass").map(num).transpose()? {
+            // A NaN mass would pass the comparison and read as the table's mass
+            if !m.is_finite() {
+                return Err(fail(format!("atom line {} of {n}: mass = '{m}' is not a finite number", k + 1)));
+            }
             if atom.effective_mass().map_or(true, |t| (t - m).abs() > crate::SAME_MASS_TOL) {
                 atom.mass = Some(m);
             }
@@ -912,6 +916,9 @@ ITEM: ATOMS id type element x y z
         assert_eq!(f.atom(0).mass, Some(2.014));
         // O's table mass is no explicit mass
         assert_eq!(f.atom(1).mass, None);
+        // A NaN mass is refused, not read as the table's mass (review of C7-4)
+        let e = parse_traj(&tri_dump("x y z mass", ["1 2 3 nan", "1 2 3 15.999"]), Some(LammpsUnits::Real)).unwrap_err();
+        assert!(format!("{e:#}").contains("mass = 'NaN' is not a finite number"), "{e:#}");
         // No mass column is None, never zero
         let plain = parse_traj(&tri_dump("x y z", ["1 2 3", "1 2 3"]), Some(LammpsUnits::Real)).unwrap();
         assert_eq!(plain.first().unwrap().atom(0).mass, None);

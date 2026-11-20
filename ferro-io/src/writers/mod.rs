@@ -72,6 +72,22 @@ pub(crate) fn partial_column(
     )
 }
 
+/// The one mass the atoms of `elem` share, for a format with one mass per element (QE
+/// species, LAMMPS data type); `why` ends the error. Masses spread over more than
+/// `SAME_MASS_TOL` are refused: the spread over all atoms, not each against the first, which
+/// lets three masses be twice the tolerance apart. A non-finite mass is refused too, as it
+/// passes every comparison. Shared by the QE and LAMMPS data writers (review 2026-11-13 C7-4).
+pub(crate) fn one_mass(elem: &str, masses: &[f64], why: &str) -> anyhow::Result<f64> {
+    if let Some(m) = masses.iter().find(|m| !m.is_finite()) {
+        anyhow::bail!("element {elem}: mass {m} is not a finite number");
+    }
+    let (lo, hi) = masses.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &m| (lo.min(m), hi.max(m)));
+    if hi - lo > crate::SAME_MASS_TOL {
+        anyhow::bail!("atoms of element {elem} carry different masses ({lo} and {hi}); {why}");
+    }
+    Ok(masses[0])
+}
+
 /// Zero-padded width for frame indices, at least 4 so `ls` sorts the products in
 /// frame order.
 pub(crate) fn index_width(max_index: usize) -> usize {

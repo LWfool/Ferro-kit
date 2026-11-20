@@ -39,6 +39,9 @@ command line alike; regenerate it rather than migrating it.
   so `.dump` to `.dump` keeps it; it was dropped.  Reading a dump, a `mass` value equal to the
   element's own mass is no explicit mass (as for QE input), so such a column no longer adds a
   `masses` column to `.extxyz` output.
+- A QE `ATOMIC_SPECIES` mass or a LAMMPS dump `mass` value that is `NaN` / `inf` is an error; it was
+  read as the element's table mass. The QE and LAMMPS data writers refuse such a mass, and one
+  element's masses spread over more than $10^{-6}$ amu even when each is that close to the first.
 - `ferro doc`: a link to another manual page prints its text only, without the `.md` path.
 - `ferro dataset filter`: the report header also names `range`, `stride` (or `number`), `ratio`
   with its seed, and the output `type`, so a filtering can be repeated from its report.

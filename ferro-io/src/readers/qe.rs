@@ -63,8 +63,9 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
             let label = parts[0].to_string();
             // Try to extract element: first alphabetic chars of label
             let elem = element_from_label(&label);
-            let mass = ffloat(parts[1])
-                .with_context(|| format!("ATOMIC_SPECIES {label}: mass {:?} is not a number", parts[1]))?;
+            // A NaN mass would pass the table comparison below and read as the table's mass
+            let mass = ffloat(parts[1]).filter(|m| m.is_finite())
+                .with_context(|| format!("ATOMIC_SPECIES {label}: mass {:?} is not a finite number", parts[1]))?;
             species.insert(label, (elem, mass));
         }
     }
@@ -497,6 +498,10 @@ CELL_PARAMETERS {angstrom}
         let text = WATER_QE.replace("H  1.008   H.pbesol.UPF", "H");
         let err = format!("{:#}", read_qe_input(&tmp("short_sp.qe", &text)).unwrap_err());
         assert!(err.contains("ATOMIC_SPECIES line \"H\""), "{err}");
+        // A NaN mass is refused, not read as the table's mass (review of C7-4)
+        let text = WATER_QE.replace("H  1.008   H.pbesol.UPF", "H  NaN   H.pbesol.UPF");
+        let err = format!("{:#}", read_qe_input(&tmp("nan_sp.qe", &text)).unwrap_err());
+        assert!(err.contains("ATOMIC_SPECIES H: mass \"NaN\" is not a finite number"), "{err}");
     }
 
     #[test]

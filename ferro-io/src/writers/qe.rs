@@ -18,14 +18,8 @@ pub fn qe_structure_cards(frame: &Frame, pseudos: &[(String, String)]) -> Result
         // cannot be written
         let masses = frame.atoms().filter(|a| a.element == elem)
             .map(|a| a.effective_mass()).collect::<ferro_core::Result<Vec<f64>>>()?;
-        let mass = masses[0]; // unique_elements lists the frame's own elements
-        // Same check as writers/lammps_data.rs (shortest exact form); the tolerance is shared, the
-        // check loops are not: three lines each, one per format's error text (R6)
-        // (review 2026-10-30 A1-M6, 2026-11-06 A3-17, 2026-11-13 C7-4)
-        if let Some(other) = masses.iter().copied().find(|m| (m - mass).abs() > crate::SAME_MASS_TOL) {
-            anyhow::bail!("atoms of element {elem} carry different masses ({mass} and {other}); \
-                           QE writes one species (one mass) per element");
-        }
+        // unique_elements lists the frame's own elements, so `masses` is not empty
+        let mass = super::one_mass(&elem, &masses, "QE writes one species (one mass) per element")?;
         let pseudo = pseudos.iter().find(|(e, _)| *e == elem)
             .map(|(_, p)| p)
             .with_context(|| format!("no pseudopotential given for {elem}"))?;
@@ -101,7 +95,7 @@ mod tests {
         // An explicit mass (an isotope) is written, not the table's
         let s = species(&with_masses([Some(57.9353), Some(57.9353)], "Fe"), "Fe").unwrap();
         assert!(s.contains("  Fe  57.9353  X.UPF"), "{s}");
-        // Written in full, not cut to 4 decimals; a difference within 1e-6 is one mass
+        // Written in full, not cut to 4 decimals; a difference within SAME_MASS_TOL is one mass
         let s = species(&with_masses([Some(57.93527425), Some(57.9352743)], "Fe"), "Fe").unwrap();
         assert!(s.contains("  Fe  57.93527425  X.UPF"), "{s}");
         // No mass anywhere is an error, never 1 amu
@@ -111,6 +105,18 @@ mod tests {
         let e = species(&with_masses([Some(55.845), Some(57.9353)], "Fe"), "Fe").unwrap_err();
         // Worded as writers/lammps_data.rs words it, naming both masses (review 2026-11-06 A3-17)
         assert!(format!("{e:#}").contains("atoms of element Fe carry different masses (55.845 and 57.9353)"), "{e:#}");
+        // The spread over all atoms counts: three masses each within the tolerance of the
+        // first are twice it apart (review of C7-4)
+        let mut f = with_masses([Some(57.0), Some(57.0 + 0.9e-6)], "Fe");
+        let mut third = f.atom(0).to_atom();
+        third.mass = Some(57.0 - 0.9e-6);
+        third.position.x += 0.5;
+        f.add_atom(third);
+        let e = species(&f, "Fe").unwrap_err();
+        assert!(format!("{e:#}").contains("carry different masses"), "{e:#}");
+        // A NaN mass passes every comparison; it is refused
+        let e = species(&with_masses([Some(f64::NAN), Some(f64::NAN)], "Fe"), "Fe").unwrap_err();
+        assert!(format!("{e:#}").contains("mass NaN is not a finite number"), "{e:#}");
     }
 
     #[test]

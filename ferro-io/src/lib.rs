@@ -5,9 +5,11 @@ mod notice;
 mod readers;
 mod writers;
 
-/// Two masses closer than this are one mass (amu): the QE and LAMMPS data writers' one-mass-
-/// per-element check and the QE reader's "is this the table's mass" test share it, so a file
-/// one writes reads back as the same masses (review 2026-11-13 C7-4)
+/// Two masses closer than this are one mass (amu). Used by the QE / LAMMPS data writers'
+/// one-mass-per-element check (`writers::one_mass`) and by the QE and LAMMPS dump readers'
+/// "is this the table's mass" test, which keep a mass explicit only past it; the QE and dump
+/// round trips need the two sides to agree. The LAMMPS data reader does not use it: a Masses
+/// value is always explicit (review 2026-11-13 C7-4)
 const SAME_MASS_TOL: f64 = 1e-6;
 
 pub use format::{

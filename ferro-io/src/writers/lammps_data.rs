@@ -45,13 +45,8 @@ pub fn write_lammps_data(trajectory: &Trajectory, path: &Path, drop_partial: boo
         // An element with no mass is an error (review A-3; it used to be written as 1 amu)
         let masses = frame.atoms().filter(|a| a.element == *elem)
             .map(|a| a.effective_mass()).collect::<ferro_core::Result<Vec<f64>>>()?;
-        let mass = masses[0]; // elem_order lists the frame's own elements
-        // Same check in writers/qe.rs; only the tolerance is shared (see there)
-        match masses.iter().copied().find(|m| (m - mass).abs() > crate::SAME_MASS_TOL) {
-            Some(other) => bail!("atoms of element {elem} carry different masses ({mass} and {other}); \
-                                  LAMMPS data gives one mass per atom type"),
-            None => Ok(mass),
-        }
+        // elem_order lists the frame's own elements, so `masses` is not empty
+        super::one_mass(elem, &masses, "LAMMPS data gives one mass per atom type")
     }).collect::<Result<Vec<f64>>>()?;
 
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
