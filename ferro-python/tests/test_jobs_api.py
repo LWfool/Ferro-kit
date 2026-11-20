@@ -73,10 +73,18 @@ def test_poscar_string_equals_write_poscar(tmp_path, nvt):
 def test_structure_text_takes_the_frame_keyword(nvt):
     """The frame number is `frame=`, as on Trajectory's accessors (review 2026-11-13 C7-8)."""
     one = nvt.subset([1])
+    assert ferro.poscar_string(nvt, frame=1) != ferro.poscar_string(nvt), "frame= must pick a frame"
     assert ferro.poscar_string(nvt, frame=1) == ferro.poscar_string(one)
     assert ferro.cp2k_structure_sections(nvt, frame=1) == ferro.cp2k_structure_sections(one)
     pseudos = {e: f"{e}.UPF" for e in nvt.elements()}
     assert ferro.qe_structure_cards(nvt, pseudos, frame=1) == ferro.qe_structure_cards(one, pseudos)
+    for call in (
+        lambda: ferro.poscar_string(nvt, frame_index=1),
+        lambda: ferro.qe_structure_cards(nvt, pseudos, frame_index=1),
+        lambda: ferro.cp2k_structure_sections(nvt, frame_index=1),
+    ):
+        with pytest.raises(TypeError):
+            call()
 
 
 def test_qe_cards_and_namelists_round_trip(tmp_path, nvt):

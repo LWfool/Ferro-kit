@@ -27,7 +27,7 @@ impl PyTrajectory {
     pub(crate) fn frame_ref(&self, index: usize) -> PyResult<&ferro_core::Frame> {
         self.inner
             .frame(index)
-            .ok_or_else(|| PyIndexError::new_err(format!("frame index {index} out of range")))
+            .ok_or_else(|| PyIndexError::new_err(format!("frame {index} out of range")))
     }
 }
 

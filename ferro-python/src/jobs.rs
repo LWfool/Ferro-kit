@@ -14,14 +14,15 @@ fn sort_atoms(traj: &PyTrajectory) -> PyTrajectory {
     PyTrajectory::new(traj.inner.canonically_sorted())
 }
 
-/// 指定帧的 POSCAR 全文（`comment` 为首行）。
+/// The POSCAR text of frame `frame`, with `comment` as its first line.
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0, comment = "ferro"))]
 fn poscar_string(traj: &PyTrajectory, frame: usize, comment: &str) -> PyResult<String> {
     ferro_io::poscar_string(traj.frame_ref(frame)?, comment).map_err(pyerr)
 }
 
-/// 指定帧的 QE 三张结构卡片 `[(卡片名, 原文)]`；`pseudos` 为 元素 → 赝势文件名，须覆盖全部元素。
+/// The three QE structure cards of frame `frame` as `[(card name, text)]`; `pseudos` maps
+/// element → pseudopotential file name and must cover every element.
 #[pyfunction]
 #[pyo3(signature = (traj, pseudos, frame = 0))]
 fn qe_structure_cards(
@@ -33,7 +34,7 @@ fn qe_structure_cards(
     ferro_io::qe_structure_cards(traj.frame_ref(frame)?, &pseudos).map_err(pyerr)
 }
 
-/// 指定帧的 CP2K `&CELL` 与 `&COORD` 两段。
+/// The CP2K `&CELL` and `&COORD` sections of frame `frame`.
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0))]
 fn cp2k_structure_sections(traj: &PyTrajectory, frame: usize) -> PyResult<String> {
