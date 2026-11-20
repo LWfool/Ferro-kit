@@ -13,12 +13,20 @@ pub fn read_qe_input(path: &Path) -> Result<Trajectory> {
     parse_qe(&content).with_context(|| format!("parsing {path_}"))
 }
 
-/// 逐行去注释（`!` 与 `#`，同 pw.x）并去首尾空白；行号与原文一一对应
+/// 逐行去注释（`!` 与 `#`，同 pw.x）并去首尾空白；行号与原文一一对应。
+/// Marks inside quotes are text (`prefix = 'run#2'`), as for the namelist's `/` in
+/// `namelist_end` (review 2026-11-13 C1-13)
 fn strip_comments(content: &str) -> Vec<&str> {
     content.lines()
         .map(|l| {
             let t = l.trim();
-            if let Some(p) = t.find(['!', '#']) { t[..p].trim_end() } else { t }
+            let mut quote = None;
+            let cut = t.char_indices().find(|&(_, c)| match quote {
+                Some(q) => { if c == q { quote = None } false }
+                None if c == '\'' || c == '"' => { quote = Some(c); false }
+                None => c == '!' || c == '#',
+            });
+            cut.map_or(t, |(p, _)| t[..p].trim_end())
         })
         .collect()
 }
@@ -576,6 +584,18 @@ CELL_PARAMETERS {angstrom}
         // every reader of the namelist sees the one spelling, ferro.jobs included
         let parts = parse_qe_input_parts("&SYSTEM\n celldm = 10.26 /\n").unwrap();
         assert_eq!(parts.namelists[0].entries, [("celldm(1)".to_string(), "10.26".to_string())]);
+    }
+
+    /// `!` and `#` inside a quoted value are text, not a comment: the value used to be cut at
+    /// them, and a quote left open swallowed the namelist's closing `/` (review 2026-11-13 C1-13).
+    #[test]
+    fn a_comment_mark_inside_quotes_is_text() {
+        let text = "&CONTROL\n prefix = 'run#2', outdir = \"./tmp!x/\" ! a comment\n/\n";
+        let parts = parse_qe_input_parts(text).unwrap();
+        assert_eq!(parts.namelists[0].entries, [
+            ("prefix".to_string(), "'run#2'".to_string()),
+            ("outdir".to_string(), "\"./tmp!x/\"".to_string()),
+        ]);
     }
 
     #[test]
