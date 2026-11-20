@@ -10,31 +10,25 @@
 //! exception: it creates its one directory without asking, so it waits until there is
 //! something to write and a failed read leaves no empty directory.
 //!
-//! It also notes the files already in the directory, so that [`report_overwritten`] can
-//! name the ones the run replaced: every command says so the same way (review 2026-11-13
-//! C5-17). Watching the directory, not each write, covers the numbered writers, whose file
-//! names are known only once they are written.
+//! It also keeps the list of existing files a run replaced, so every command says so the
+//! same way, in one note at the end (review 2026-11-13 C5-17).
 
-use std::collections::HashMap;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
 
 use anyhow::{bail, Result};
 
 /// Makes sure `dir` is a usable directory, asking before creating it.
-///
-/// An empty `dir` is the current directory.
 pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     if dir.as_os_str().is_empty() {
-        return watch(dir);
+        return Ok(());
     }
     if dir.exists() {
         if !dir.is_dir() {
             bail!("-o '{}' exists and is not a directory", dir.display());
         }
-        return watch(dir);
+        return Ok(());
     }
     if !mkdir && !approved(dir)? {
         bail!("no output directory: '{}' was not created", dir.display());
@@ -45,48 +39,35 @@ pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     Ok(())
 }
 
-/// The files found in each output directory, with their modification times.
-static EXISTING: Mutex<Option<HashMap<PathBuf, SystemTime>>> = Mutex::new(None);
+/// The existing files this run has replaced.
+static REPLACED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// Notes the files now in `dir` (`""` = the current directory). A second call for the same
-/// directory keeps the first times, so what the run itself wrote is never taken as existing.
-fn watch(dir: &Path) -> Result<()> {
-    let listed = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-    let mut existing = EXISTING.lock().unwrap();
-    let existing = existing.get_or_insert_with(HashMap::new);
-    for e in std::fs::read_dir(listed)? {
-        let e = e?;
-        let m = e.metadata()?;
-        if m.is_file() {
-            existing.entry(dir.join(e.file_name())).or_insert(m.modified()?);
-        }
-    }
-    Ok(())
-}
-
-/// Stops watching `dir`: `--overwrite` asked for its files to be replaced, so that is no news.
-pub fn forget(dir: &Path) {
-    if let Some(existing) = EXISTING.lock().unwrap().as_mut() {
-        existing.retain(|p, _| p.parent() != Some(dir));
+/// Call just before writing the product `path`: a file already there is one this run replaces.
+pub fn claim(path: &Path) {
+    if path.is_file() {
+        REPLACED.lock().unwrap().push(path.to_path_buf());
     }
 }
 
-/// One note for the files that existed before the run and were rewritten by it.
-pub fn report_overwritten() {
-    let Some(existing) = EXISTING.lock().unwrap().take() else { return };
-    let mut replaced: Vec<PathBuf> = existing
-        .into_iter()
-        .filter(|(p, t)| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|now| now != *t))
-        .map(|(p, _)| p)
-        .collect();
+/// Drops what was claimed: `--overwrite` asked for the replacing, so it is no news.
+pub fn forget() {
+    REPLACED.lock().unwrap().clear();
+}
+
+/// One note for the files the run replaced. `dataset` has no `-s`, so `suffix` = false
+/// leaves it out of the advice.
+pub fn report_overwritten(suffix: bool) {
+    let mut replaced = std::mem::take(&mut *REPLACED.lock().unwrap());
     replaced.sort();
+    replaced.dedup();
     if let Some(first) = replaced.first() {
         crate::report::note(
             crate::report::PROGRAM,
             format!(
-                "overwrote {} existing file(s), {} first; give -s SUFFIX or another -o to keep both",
+                "overwrote {} existing file(s), {} first; give {}another -o to keep both",
                 replaced.len(),
-                first.display()
+                first.display(),
+                if suffix { "-s SUFFIX or " } else { "" }
             ),
         );
     }

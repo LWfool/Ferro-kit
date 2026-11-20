@@ -402,7 +402,10 @@ impl Output {
     /// read**, so a bad path fails alongside the other parameter errors rather than
     /// after a long analysis.
     pub fn prepare(&self) -> Result<()> {
-        crate::outpath::ensure_dir(self.dir.as_deref().unwrap_or(Path::new("")), self.mkdir)
+        match &self.dir {
+            Some(d) => crate::outpath::ensure_dir(d, self.mkdir),
+            None => Ok(()),
+        }
     }
 
     /// Places a finished file name inside `-o`.
@@ -487,6 +490,7 @@ pub fn write_all(
             table.meta.push("-".repeat(60));
         }
         let path = out_path(mode, &name, out);
+        crate::outpath::claim(&path);
         write_table(&table, &path, TableFormat::Csv)?;
         println!("{:<12} -> {}", name.to_uppercase(), path.display());
     }

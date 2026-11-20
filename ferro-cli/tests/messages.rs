@@ -222,23 +222,38 @@ fn a_negative_value_reaches_the_range_check() {
 }
 
 /// Review 2026-11-13 C5-17: a product that replaces an existing file is noted the same way by
-/// every command (convert used to be the only one), once per run; `--overwrite` asked for it,
-/// so dataset filter says nothing then.
+/// every command (convert used to be the only one), once per run and also when an input
+/// failed; files the run did not write are not its business; `--overwrite` asked for it, so
+/// dataset filter says nothing then, and dataset, which has no -s, is not told to give one.
 #[test]
 fn an_overwritten_product_is_noted_by_every_command() {
     let d = scratch("overwrite");
     let o = d.join("o");
     let o = o.to_str().unwrap();
-    let gr = ["traj", "gr", "-i", NPT, "-o", o, "--mkdir"];
+    let broken = d.join("broken.lammpstrj");
+    std::fs::write(&broken, "garbage\n").unwrap();
+    let gr = ["traj", "gr", "-i", NPT, broken.to_str().unwrap(), "-o", o, "--mkdir"];
     assert!(!text(&ferro(&gr).stderr).contains("overwrote"));
-    let err = text(&ferro(&gr).stderr);
-    assert_eq!(err, format!("ferro: FerroNote: overwrote 1 existing file(s), {o}/gr_all.csv first; \
-                             give -s SUFFIX or another -o to keep both\n"));
+    std::fs::write(d.join("o/unrelated.txt"), "x").unwrap();
+    let out = ferro(&gr);
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines[lines.len() - 2], format!("ferro: FerroNote: overwrote 1 existing file(s), {o}/gr_all.csv first; \
+                                                give -s SUFFIX or another -o to keep both"), "{err}");
     assert!(!text(&ferro(&["traj", "gr", "-i", NPT, "-o", o, "-s", "b"]).stderr).contains("overwrote"));
 
     let conv = ["convert", "-i", NPT, "-o", o, "--format-out", "xyz"];
     assert!(!text(&ferro(&conv).stderr).contains("overwrote"));
     assert!(text(&ferro(&conv).stderr).contains("overwrote 1 existing file(s)"));
+
+    // Without -o the reports go next to the input, and that is where they are replaced
+    let chg = d.join("run1/CHGCAR_2atoms");
+    std::fs::create_dir_all(chg.parent().unwrap()).unwrap();
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/CHGCAR_2atoms"), &chg).unwrap();
+    let bader = ["bader", "-i", chg.to_str().unwrap()];
+    assert!(!text(&ferro(&bader).stderr).contains("overwrote"));
+    assert!(text(&ferro(&bader).stderr).contains("overwrote 3 existing file(s)"));
 
     let db = d.join("db");
     let cp2k = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_sp_v61.out");
@@ -249,4 +264,8 @@ fn an_overwritten_product_is_noted_by_every_command() {
         assert!(out.status.success(), "{}", text(&out.stderr));
         assert!(!text(&out.stderr).contains("overwrote"), "{}", text(&out.stderr));
     }
+    // Without --overwrite the system directory must be new; the reports are replaced, noted
+    std::fs::remove_dir_all(d.join("o/tests.train")).unwrap();
+    let err = text(&ferro(&filter[..6]).stderr);
+    assert!(err.contains("overwrote 3 existing file(s)") && err.contains("; give another -o to keep both"), "{err}");
 }

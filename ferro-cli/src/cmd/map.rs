@@ -205,6 +205,7 @@ fn run_grid(c: &GridCmd, mode: CubeMode, name: &str) -> Result<usize> {
         let result = calc_cube_density(traj, &params)?;
 
         let path = out.join(&batch::product_name(&[name, &selection, input], out.suffix.as_deref(), "cube"));
+        crate::outpath::claim(&path);
         write_cube(&result.cube, &path)?;
         println!(
             "Cube ({name}) -> {}  [{} frames, {} atoms]",
@@ -229,6 +230,7 @@ fn run_radius(c: &RadiusCmd) -> Result<usize> {
         let result = calc_cube_radius(traj, &params)?;
 
         let path = out.join(&batch::product_name(&["radius", &selection, input], out.suffix.as_deref(), "cube"));
+        crate::outpath::claim(&path);
         write_cube(&result.cube, &path)?;
         println!(
             "Cube (radius={:.3}Å) -> {}  [{} frames, {} atoms]",
@@ -272,7 +274,9 @@ fn run_sdf(c: &SdfCmd) -> Result<usize> {
             labels.sort();
             for label in &labels {
                 let name = batch::product_name(&["sdf", &fam, label, &qn, input], out.suffix.as_deref(), "cube");
-                write_cube(&family.grids[*label], &out.join(&name))?;
+                let path = out.join(&name);
+                crate::outpath::claim(&path);
+                write_cube(&family.grids[*label], &path)?;
                 total_files += 1;
             }
             println!(
@@ -351,6 +355,7 @@ fn run_chg_sdf(c: &ChgSdfCmd) -> Result<()> {
         let fam = if multi_family { format!("fam{fam_idx}") } else { String::new() };
         let qn = format!("Q{}", c.cluster.qn);
         let path = out.join(&batch::product_name(&["chg_sdf", &fam, &qn], out.suffix.as_deref(), "cube"));
+        crate::outpath::claim(&path);
         write_cube(&family.cube, &path)?;
         total_files += 1;
         println!(

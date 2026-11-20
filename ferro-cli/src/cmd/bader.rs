@@ -81,8 +81,11 @@ pub fn run(args: &BaderCmd) -> Result<()> {
         MethodArg::Weight => BaderMethod::Weight,
     };
 
-    // 目录在读 CHGCAR 之前建好:几百 MB 读完才发现路径打不开是白等
-    crate::outpath::ensure_dir(args.output.as_deref().unwrap_or(Path::new("")), args.mkdir)?;
+    // The directory is made before CHGCAR is read: finding the path unusable after reading
+    // hundreds of MB is wasted waiting
+    if let Some(dir) = &args.output {
+        crate::outpath::ensure_dir(dir, args.mkdir)?;
+    }
 
     let (frame, chg) = read_charge_grid(input)?;
 
@@ -99,6 +102,9 @@ pub fn run(args: &BaderCmd) -> Result<()> {
     println!("Bader volumes found: {}", result.nvols);
 
     let [acf_path, bcf_path, avf_path] = report_paths(args, input);
+    for p in [&acf_path, &bcf_path, &avf_path] {
+        crate::outpath::claim(p);
+    }
     std::fs::write(&acf_path, result.acf_text(&frame))?;
     std::fs::write(&bcf_path, result.bcf_text())?;
     std::fs::write(&avf_path, result.avf_text())?;

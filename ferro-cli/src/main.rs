@@ -76,12 +76,23 @@ enum Command {
 fn main() {
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
     let result = run();
-    // Same-named inputs from different runs (OUTCAR, vasprun.xml) share a product name;
-    // a product replaced is said out loud, also when the run failed after writing it
-    ferro::outpath::report_overwritten();
-    if let Err(e) = result {
-        report::error(report::PROGRAM, format!("{e:#}"));
-        std::process::exit(1);
+    // A product replaced is said out loud, also when the run failed after writing it
+    ferro::outpath::report_overwritten(!std::env::args().nth(1).is_some_and(|c| c == "dataset"));
+    match result {
+        Err(e) => {
+            report::error(report::PROGRAM, format!("{e:#}"));
+            std::process::exit(1);
+        }
+        // A non-zero exit code, or `ferro traj gr ... && next-step` in a shell takes failures
+        // in a batch for success. It does not say which file holds the reasons: only the csv
+        // of an analysis has an `[inputs]` block, and dataset products are directories. Each
+        // SKIP line has given its reason; this line only explains the exit code, and pointing
+        // to the wrong place is worse than pointing nowhere
+        Ok(failures) if failures > 0 => {
+            report::error(report::PROGRAM, format!("{failures} failure(s); see the messages above"));
+            std::process::exit(1);
+        }
+        Ok(_) => {}
     }
 }
 
@@ -101,7 +112,8 @@ fn allow_negative_values(cmd: clap::Command) -> clap::Command {
     .mut_subcommands(allow_negative_values)
 }
 
-fn run() -> Result<()> {
+/// The number of inputs that failed.
+fn run() -> Result<usize> {
     // `--P-O=2.3` 这类 cutoff 的元素对写在**参数名**里，clap 无法建模，
     // 所以在解析前先从 argv 剥离，剩下的交给 clap（只有 `net` 用得到）
     let argv: Vec<String> = std::env::args().collect();
@@ -113,7 +125,7 @@ fn run() -> Result<()> {
 
     let Some(command) = cli.command else {
         help::print_overview();
-        return Ok(());
+        return Ok(0);
     };
 
     // The command name alone asks for its page. Options without an input are a
@@ -207,15 +219,7 @@ fn run() -> Result<()> {
         }
     };
 
-    if failures > 0 {
-        // 退出码非零：否则 shell 里 `ferro traj gr ... && next-step` 会把批内失败当成功。
-        // 不承诺失败原因在哪个文件里：`[inputs]` 块只有分析命令的 csv 才有，
-        // 而 dataset 的产物是目录。原因每个 SKIP 行都已经说过了，这句的
-        // 唯一职责是解释退出码 —— 指错地方比不指路更糟
-        report::error(report::PROGRAM, format!("{failures} failure(s); see the messages above"));
-        std::process::exit(1);
-    }
-    Ok(())
+    Ok(failures)
 }
 
 /// The clap definitions and the rich help pages state the same facts twice.
