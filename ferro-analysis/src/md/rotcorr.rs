@@ -618,11 +618,12 @@ mod tests {
             f.cell.as_ref().unwrap()
                 .minimum_image(f.positions()[2 * k + 1] - f.positions()[2 * k]).unwrap().normalize()
         };
-        for m in 0..=23 {
+        assert_eq!(r.rotcorr.len(), 24);
+        for (m, &got) in r.rotcorr.iter().enumerate() {
             let mut acc = 0.0;
             for t in 0..24 - m { for k in 0..3 { acc += unit(t, k).dot(&unit(t + m, k)); } }
             let want = acc / (3 * (24 - m)) as f64;
-            assert!((r.rotcorr[m] - want).abs() < 1e-10, "lag {m}: {} vs {want}", r.rotcorr[m]);
+            assert!((got - want).abs() < 1e-10, "lag {m}: {got} vs {want}");
         }
         assert_eq!(r.to_tables()[0].1.names(), vec!["time", "c1", "integral"]);
         // The header used to say "integral of c2" for P1 too
