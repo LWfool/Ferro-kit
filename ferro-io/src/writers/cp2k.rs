@@ -44,7 +44,7 @@ mod tests {
         frame.add_atom(Atom::new("O", Vector3::new(4.5, 5.25, 6.125)));
         let text = format!("&FORCE_EVAL\n&SUBSYS\n{}&END SUBSYS\n&END FORCE_EVAL\n",
                            cp2k_structure_sections(&frame).unwrap());
-        let back = read_cp2k_inp(&tmp("rt.inp", &text)).unwrap();
+        let back = read_cp2k_inp(&tmp("rt.inp", &text)).unwrap().0;
         let f = back.first().unwrap();
         assert!((f.cell.as_ref().unwrap().matrix - m).norm() < 1e-9, "胞应原样读回（行 = 晶格矢量）");
         assert_eq!(f.pbc, [true, true, false], "PERIODIC XY 应读回");

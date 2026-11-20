@@ -320,7 +320,7 @@ pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Traje
         }
         Format::QeInput => read_qe_input(path)?,
         // A restart file is an input file, read by the same parser (review 2026-10-30 A1-L13)
-        Format::Cp2kInput | Format::Cp2kRestart => read_cp2k_inp(path)?,
+        Format::Cp2kInput | Format::Cp2kRestart => warned(read_cp2k_inp(path)?),
         Format::Deepmd => warned(read_deepmd_npy(path)?),
         Format::Aimd(fmt) => {
             let (traj, stats) = read_aimd_as(path, fmt)?;

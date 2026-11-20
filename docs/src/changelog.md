@@ -144,6 +144,8 @@ command line alike; regenerate it rather than migrating it.
   taken for the cell; such inputs used to be refused with an error about the cell.
 - CP2K input: `&KIND` takes `ELEMENT_SYMBOL` (the alias of `ELEMENT`), and the element is
   capitalised as a symbol: `ELEMENT fe` used to give element `fe`.
+- CP2K input: several `&FORCE_EVAL` sections (a MIXED run) get a note that the structure is
+  read from the first `&SUBSYS`; the others used to be passed over silently.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
   without `--units` (writing one still needs it); a `--units` that contradicts it, or a
   concatenated dump whose units change, is an error. It used to be skipped.

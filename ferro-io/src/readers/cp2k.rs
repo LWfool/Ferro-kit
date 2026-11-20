@@ -4,11 +4,24 @@ use ferro_core::units::{convert_length, LengthUnit};
 use nalgebra::{Matrix3, Vector3};
 use super::util::{capitalize_symbol, element_from_label};
 use anyhow::{bail, Context, Result};
+use crate::Notice;
 
-pub fn read_cp2k_inp(path: &Path) -> Result<Trajectory> {
+pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     let path_ = path.display();
     let content = super::util::read_text(path)?;
-    parse_cp2k(&content).with_context(|| format!("parsing {path_}"))
+    let traj = parse_cp2k(&content).with_context(|| format!("parsing {path_}"))?;
+    // A MIXED run has one &FORCE_EVAL per force field; the structure comes from the first
+    // &SUBSYS, which the note says rather than passing the others over (review 2026-11-13 C1-15)
+    let n_force_eval = content.lines()
+        .filter(|l| l.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("&force_eval")))
+        .count();
+    let mut notes = Vec::new();
+    if n_force_eval > 1 {
+        notes.push(Notice::note(None, format!(
+            "{n_force_eval} &FORCE_EVAL sections; the structure is read from the first &SUBSYS"
+        )));
+    }
+    Ok((traj, notes))
 }
 
 fn parse_cp2k(content: &str) -> Result<Trajectory> {
@@ -457,11 +470,24 @@ mod tests {
             .replace("    &END CELL\n", "      &CELL_REF\n        ABC 8 8 8\n      &END CELL_REF\n    &END CELL\n")
             .replace("    &COORD\n", "    &COLVAR\n      &COORDINATION\n        ATOMS_FROM 1\n        \
                 ATOMS_TO 2\n      &END COORDINATION\n    &END COLVAR\n    &COORD\n");
-        let traj = read_cp2k_inp(&tmp("colvar.inp", &text)).unwrap();
+        let traj = read_cp2k_inp(&tmp("colvar.inp", &text)).unwrap().0;
         let f = traj.first().unwrap();
         assert_eq!(f.n_atoms(), 3);
         let [a, ..] = f.cell.as_ref().unwrap().lengths();
         assert!((a - 10.0).abs() < 1e-9, "胞应取 &CELL 的 ABC 10，不是 &CELL_REF 的 9 / 8：{a}");
+    }
+
+    /// A second `&FORCE_EVAL` (a MIXED run) gets a note naming the one read; it used to be
+    /// passed over silently (review 2026-11-13 C1-15)
+    #[test]
+    fn a_second_force_eval_is_noted() {
+        let (_, notes) = read_cp2k_inp(&tmp("one_fe.inp", FE_INP)).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
+        let two = format!("{FE_INP}&force_eval ! the second\n&END FORCE_EVAL\n");
+        let (traj, notes) = read_cp2k_inp(&tmp("two_fe.inp", &two)).unwrap();
+        assert_eq!(traj.frames[0].n_atoms(), 2);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].message.contains("2 &FORCE_EVAL sections"), "{:?}", notes[0]);
     }
 
     /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read
@@ -494,7 +520,7 @@ mod tests {
     fn a_cell_symmetry_is_checked_against_the_cell() {
         let abc = "      A 2.87 0.0  0.0\n      B 0.0  2.87 0.0\n      C 0.0  0.0  2.87\n";
         assert!(FE_INP.contains(abc));
-        let read = |cell: &str, k: usize| read_cp2k_inp(&tmp(&format!("sym_{k}.inp"), &FE_INP.replace(abc, cell)));
+        let read = |cell: &str, k: usize| read_cp2k_inp(&tmp(&format!("sym_{k}.inp"), &FE_INP.replace(abc, cell))).map(|(t, _)| t);
         // (input, gamma read back)
         let ok = [
             ("      ABC 2.87 2.87 2.87\n      SYMMETRY CUBIC\n", 90.0),
@@ -535,7 +561,7 @@ mod tests {
                       &END COORD\n        &END FRAME\n      &END RMSD\n    &END COLVAR\n";
         let text = FE_INP.replace("  &SUBSYS\n", nested).replace("      C 0.0  0.0  2.87\n", "      C 0.0  0.0  2.87\n      PERIODIC XY\n");
         assert!(text.contains(nested) && text.contains("PERIODIC XY"));
-        let traj = read_cp2k_inp(&tmp("print_cell.inp", &text)).unwrap();
+        let traj = read_cp2k_inp(&tmp("print_cell.inp", &text)).unwrap().0;
         let f = traj.first().unwrap();
         assert!((f.cell.as_ref().unwrap().lengths()[0] - 2.87).abs() < 1e-9);
         assert_eq!(f.n_atoms(), 2);
@@ -551,7 +577,7 @@ mod tests {
                 .replace("Fe1", "Q1").replace("Fe2", "Q2");
             assert_eq!(text.matches(&format!("      {key} {val}\n")).count(), 2, "{key} {val}: not substituted");
             // Names differing only in case are one file on a case-insensitive file system
-            let traj = read_cp2k_inp(&tmp(&format!("kind_{k}.inp"), &text)).unwrap();
+            let traj = read_cp2k_inp(&tmp(&format!("kind_{k}.inp"), &text)).unwrap().0;
             let f = traj.first().unwrap();
             assert!((0..f.n_atoms()).all(|i| f.element(i) == "Fe"), "{key} {val}: {:?}", f.element(0));
         }
@@ -561,13 +587,13 @@ mod tests {
     fn a_comment_starts_at_the_first_of_bang_and_hash() {
         let text = WATER_INP.replace("    &CELL\n", "    &CELL # note ! more\n");
         assert_ne!(text, WATER_INP, "fixture has no plain &CELL line");
-        let traj = read_cp2k_inp(&tmp("hash_bang.inp", &text)).unwrap();
+        let traj = read_cp2k_inp(&tmp("hash_bang.inp", &text)).unwrap().0;
         assert!(traj.first().unwrap().cell.is_some());
     }
 
     #[test]
     fn test_water_abc() {
-        let traj = read_cp2k_inp(&tmp("water.inp", WATER_INP)).unwrap();
+        let traj = read_cp2k_inp(&tmp("water.inp", WATER_INP)).unwrap().0;
         let f = traj.first().unwrap();
         assert_eq!(f.n_atoms(), 3);
         assert_eq!(f.atom(0).element, "O");
@@ -575,7 +601,7 @@ mod tests {
 
     #[test]
     fn test_fe_bcc_explicit_vectors() {
-        let traj = read_cp2k_inp(&tmp("fe.inp", FE_INP)).unwrap();
+        let traj = read_cp2k_inp(&tmp("fe.inp", FE_INP)).unwrap().0;
         let f = traj.first().unwrap();
         assert_eq!(f.n_atoms(), 2);
         assert_eq!(f.atom(0).element, "Fe");
