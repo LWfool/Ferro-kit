@@ -131,7 +131,7 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
         // 速度在独立的 &VELOCITY 段，单位 bohr/au_time，本 reader 不读）
         let parts: Vec<&str> = l.split_whitespace().collect();
         let Some([x, y, z]) = parse_vec3(&parts[1..]) else {
-            bail!("invalid &COORD line {l:?}: expected KIND x y z");
+            bail!("invalid &COORD line {l:?}: expected KIND x y z ({NUMBERS_ONLY})");
         };
 
         let label = parts[0].to_string();
@@ -225,7 +225,7 @@ fn parse_cell_section(section: &[&str]) -> Result<(Cell, [bool; 3], [usize; 3])>
             _ => (None, &parts[1..]),
         };
         let parsed = || -> Result<[f64; 3]> {
-            parse_vec3(vals).with_context(|| format!("invalid &CELL line {l:?}"))
+            parse_vec3(vals).with_context(|| format!("invalid &CELL line {l:?} ({NUMBERS_ONLY})"))
         };
         match key.as_str() {
             "a" | "b" | "c" | "abc" => {
@@ -390,6 +390,11 @@ fn find_end(lines: &[&str], start: usize) -> Option<usize> {
     None
 }
 
+/// Appended to a `&COORD` / `&CELL` line that does not parse (review 2026-11-13 C1-14). Same
+/// wording as qe.rs's `fortran_vec3`; one sentence is not worth a cross-reader constant
+const NUMBERS_ONLY: &str =
+    "arithmetic expressions such as 1/3 or sqrt(3)/2 are not supported; write each value as a decimal number";
+
 fn parse_vec3(parts: &[&str]) -> Option<[f64; 3]> {
     if parts.len() < 3 { return None; }
     Some([
@@ -457,6 +462,19 @@ mod tests {
         assert_eq!(f.n_atoms(), 3);
         let [a, ..] = f.cell.as_ref().unwrap().lengths();
         assert!((a - 10.0).abs() < 1e-9, "胞应取 &CELL 的 ABC 10，不是 &CELL_REF 的 9 / 8：{a}");
+    }
+
+    /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read
+    /// (review 2026-11-13 C1-14)
+    #[test]
+    fn an_expression_in_coord_or_cell_is_an_error_saying_so() {
+        for (k, (from, to)) in [("1.435 1.435 1.435", "2.87/2 1.435 1.435"), ("A 2.87 0.0  0.0", "A 2.87 0.0  0*1")]
+            .into_iter().enumerate() {
+            let text = FE_INP.replacen(from, to, 1);
+            assert_ne!(text, FE_INP);
+            let err = format!("{:#}", read_cp2k_inp(&tmp(&format!("expr_{k}.inp"), &text)).unwrap_err());
+            assert!(err.contains("arithmetic expressions"), "{err}");
+        }
     }
 
     /// An unclosed `&KIND` is an error like every other unclosed section; it used to run on to
