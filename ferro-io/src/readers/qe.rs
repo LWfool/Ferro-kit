@@ -69,19 +69,19 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
         }
     }
 
-    // ── 晶格参数 alat ─────────────────────────────────────────────────────────
-    // 口径照 pw.x 源码（Modules/cell_base.f90 cell_base_init）：celldm(1) [Bohr] 优先，
-    // 其次 A [Å]；两者为 0 视同未给
+    // ── Lattice parameter alat ────────────────────────────────────────────────
+    // As pw.x does (Modules/cell_base.f90 cell_base_init): celldm(1) [Bohr] first, then A [Å];
+    // 0 for either counts as not given
     let lat = |key: &str| -> Result<Option<f64>> {
-        match sys.get(key) {
-            None => Ok(None),
-            Some(v) => {
-                // an array value (`celldm = 10.26, 1.0, 1.633`) starts with element 1 (C1-16)
-                let first = v.split(',').next().expect("split yields a first piece").trim();
-                let x = ffloat(first).with_context(|| format!("invalid {key} = {v}"))?;
-                Ok((x != 0.0).then_some(x))
-            }
-        }
+        let Some(v) = sys.get(key) else { return Ok(None) };
+        // An array value (`celldm = 10.26, 1.0, 1.633`) starts with element 1, a null one
+        // (`celldm = , 1.0`) leaves it unset; A is a scalar, a list is a typo (C1-16)
+        let mut elems = v.split(',').map(str::trim);
+        let first = elems.next().expect("split yields a first piece");
+        anyhow::ensure!(key != "a" || elems.next().is_none(), "A = {v}: A takes one value");
+        if first.is_empty() { return Ok(None); }
+        let x = ffloat(first).with_context(|| format!("invalid {key} = {v}"))?;
+        Ok((x != 0.0).then_some(x))
     };
     let alat: Option<f64> = match lat("celldm(1)")? {
         Some(c) => Some(c * BOHR_TO_ANG),
@@ -179,8 +179,10 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-/// 一个 namelist：名字小写；条目按出现顺序，键小写（`celldm(1)` 这类带下标的键
-/// 原样作一个键），值保持原样（含引号，如 `'scf'`、`.true.`、`1.0d-8`）
+/// One namelist: name lower-cased; entries in input order, keys lower-cased (a subscripted key
+/// such as `celldm(1)` is one key), values as written (quotes included: `'scf'`, `.true.`,
+/// `1.0d-8`), except that an array's values are joined by `, ` with a null one left empty
+/// (`10.26, , 1.633`)
 #[derive(Debug, Clone, PartialEq)]
 pub struct Namelist {
     pub name: String,
@@ -297,14 +299,24 @@ fn first_unquoted(s: &str, set: &[char], quote: &mut Option<char>) -> Option<usi
     None
 }
 
-/// namelist 一行 → `key=value` 项。Quotes tracked as in `first_unquoted`, not shared: see there.Fortran namelist 里逗号与空白都是分隔符
-/// （`ibrav=0 nat=3 ntyp=1` 合法，pw.x 与 ASE 都认）；`=` 两侧、括号内的空白不算，
-/// 引号内原样。以前只按逗号切，空白分隔的一整行成了 `ibrav` 一个键的值
-fn namelist_items(line: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
+/// One namelist body → `key=value` items. In a Fortran namelist commas and blanks both separate
+/// (`ibrav=0 nat=3 ntyp=1` is valid, pw.x and ASE take it); blanks around `=` and inside
+/// parentheses do not count, nor do commas inside parentheses (`Hubbard_V(1,2,1)`); quoted text
+/// is kept as is. Quotes tracked as in `first_unquoted`, not shared: see there.
+///
+/// An array's values (`celldm = 10.26, 1.0, 1.633`) stay with their key, joined by `, `, which
+/// writes back as the same Fortran; a null value (`10.26, , 1.633`, or `= , 1.0` for element 1)
+/// is kept as an empty slot so that no later element moves up (review 2026-11-13 C1-16). Words
+/// before the first key have none and are dropped
+fn namelist_items(body: &str) -> Vec<String> {
+    enum Tok { Word(String), Eq, Comma }
+    let mut toks: Vec<Tok> = Vec::new();
     let mut cur = String::new();
     let (mut quote, mut paren) = (None, 0usize);
-    for c in line.chars() {
+    let flush = |cur: &mut String, toks: &mut Vec<Tok>| {
+        if !cur.is_empty() { toks.push(Tok::Word(std::mem::take(cur))); }
+    };
+    for c in body.chars() {
         if let Some(q) = quote {
             cur.push(c);
             if c == q { quote = None; }
@@ -315,36 +327,43 @@ fn namelist_items(line: &str) -> Vec<String> {
             '(' => { paren += 1; cur.push(c); }
             ')' => { paren = paren.saturating_sub(1); cur.push(c); }
             c if paren > 0 && c.is_whitespace() => {}
-            c if c == ',' || c.is_whitespace() => {
-                if !cur.is_empty() { words.push(std::mem::take(&mut cur)); }
-            }
+            ',' if paren > 0 => cur.push(c),
+            '=' => { flush(&mut cur, &mut toks); toks.push(Tok::Eq); }
+            ',' => { flush(&mut cur, &mut toks); toks.push(Tok::Comma); }
+            c if c.is_whitespace() => flush(&mut cur, &mut toks),
             _ => cur.push(c),
         }
     }
-    if !cur.is_empty() { words.push(cur); }
-    // `key = value` / `key= value` / `key =value` 拆成了几个词，粘回 `key=value`
-    let mut items: Vec<String> = Vec::new();
-    for w in words {
-        match items.last_mut() {
-            // `celldm (1) = ...`: a subscript after a blank belongs to the name before it
-            Some(last) if last.ends_with('=') || w.starts_with('=') || w.starts_with('(') => last.push_str(&w),
-            _ => items.push(w),
-        }
-    }
-    // An array's further values (`celldm = 10.26, 1.0, 1.633`) are the items left with no `=`
-    // of their own: they join the item before them, which writes back as the same Fortran
-    // (review 2026-11-13 C1-16). A leading one has no key and is dropped by the caller
-    let mut out: Vec<String> = Vec::new();
-    for it in items {
-        match out.last_mut() {
-            Some(last) if first_unquoted(&it, &['='], &mut None).is_none() => {
-                last.push_str(", ");
-                last.push_str(&it);
+    flush(&mut cur, &mut toks);
+
+    let word = |j: usize| match toks.get(j) { Some(Tok::Word(w)) => Some(w.as_str()), _ => None };
+    // A key is a word before `=`, or a word and its subscript after a blank (`celldm (1) =`)
+    let key_len = |j: usize| -> Option<usize> {
+        word(j)?;
+        if matches!(toks.get(j + 1), Some(Tok::Eq)) { return Some(1); }
+        (word(j + 1)?.starts_with('(') && matches!(toks.get(j + 2), Some(Tok::Eq))).then_some(2)
+    };
+    let mut items = Vec::new();
+    let mut j = 0;
+    while j < toks.len() {
+        let Some(n) = key_len(j) else { j += 1; continue };
+        let key: String = (j..j + n).filter_map(word).collect();
+        j += n + 1;
+        let (mut values, mut want) = (Vec::<&str>::new(), true);
+        while j < toks.len() && key_len(j).is_none() {
+            match &toks[j] {
+                Tok::Word(w) => { values.push(w); want = false; }
+                Tok::Comma if want => values.push(""),
+                Tok::Comma => want = true,
+                Tok::Eq => {}
             }
-            _ => out.push(it),
+            j += 1;
         }
+        // a trailing comma (`ibrav = 0,`) ends the item, it is no null value
+        while values.last() == Some(&"") { values.pop(); }
+        items.push(format!("{key}={}", values.join(", ")));
     }
-    out
+    items
 }
 
 /// A line's first word, upper-cased, ended by a blank or an option bracket: pw.x accepts
@@ -614,6 +633,22 @@ CELL_PARAMETERS {angstrom}
                              "ATOMIC_POSITIONS crystal", P)).unwrap();
         let b = 2.714679078854; // 0.5 × 10.26 Bohr, as in celldm_without_a_subscript_is_celldm_1
         assert!((t.first().unwrap().cell.as_ref().unwrap().matrix[(0, 1)] - b).abs() < 1e-6);
+
+        // review of C1-16: commas inside a subscript, null values and a scalar given a list
+        let entries = |text: &str| parse_qe_input_parts(text).unwrap().namelists.remove(0).entries;
+        let kv = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(entries("&SYSTEM ecutwfc = 30, Hubbard_V(1,2,1) = 3.0 /"),
+                   [kv("ecutwfc", "30"), kv("hubbard_v(1,2,1)", "3.0")]);
+        assert_eq!(entries("&SYSTEM celldm = 10.26, , 1.633, nat = 2, /"),
+                   [kv("celldm(1)", "10.26, , 1.633"), kv("nat", "2")]);
+        assert_eq!(entries("&SYSTEM celldm = , 1.0 /"), [kv("celldm(1)", ", 1.0")]);
+        // a null celldm(1) is not given: A sets alat
+        let t = parse_qe(&si(", celldm = , 1.0, A = 5.43", "CELL_PARAMETERS", FCC_UNIT,
+                             "ATOMIC_POSITIONS crystal", P)).unwrap();
+        assert!((t.first().unwrap().cell.as_ref().unwrap().matrix[(0, 1)] - 2.715).abs() < 1e-9);
+        let e = format!("{:#}", parse_qe(&si(", A = 5.43 1.0", "CELL_PARAMETERS", FCC_UNIT,
+                                             "ATOMIC_POSITIONS crystal", P)).unwrap_err());
+        assert!(e.contains("A takes one value"), "{e}");
     }
 
     /// `!` and `#` inside a quoted value are text, not a comment: the value used to be cut at
