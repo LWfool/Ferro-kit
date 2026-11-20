@@ -145,6 +145,9 @@ fn merge_group(
         .map(|(p, t)| (p, t.canonically_sorted()))
         .collect();
 
+    if args.out_type.stress_key().is_none() {
+        refuse_mixed_labels(&sorted)?;
+    }
     let name = group_name(&sorted[0].1);
     let split = merge_split(args)?;
     // 划分时后缀由 write_split 给三部分各自命名,这里不能先贴一个
@@ -253,6 +256,37 @@ fn merge_group(
 ///
 /// Same body as `filter_split` in filter.rs; two copies of five lines over two argument
 /// types, not merged (R6, review 2026-10-30 A5-L8). Change one, change the other.
+/// A DeePMD set holds a label for every frame or for none. The writer can only count the
+/// frames that lack one; here the systems of a group are still apart, so the error names
+/// those that lack it (review 2026-11-13 C4-5).
+fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)]) -> Result<()> {
+    type Has = fn(&ferro_core::Frame) -> bool;
+    let labels: [(&str, Has); 4] = [
+        ("energy", |f| f.energy.is_some()),
+        ("forces", |f| f.forces().is_some()),
+        ("a virial", |f| f.stress.is_some()),
+        // As the writer's nopbc: no cell, or periodic along no axis
+        ("a periodic box", |f| f.cell.is_some() && f.pbc != [false; 3]),
+    ];
+    for (what, has) in labels {
+        let lacking: Vec<String> = members
+            .iter()
+            .filter(|(_, t)| !t.frames.iter().all(has))
+            .map(|(p, _)| format!("  {}", p.display()))
+            .collect();
+        if !lacking.is_empty() && lacking.len() < members.len() {
+            bail!(
+                "{} of the {} systems of this composition lack {what}, which a DeePMD set holds \
+                 for every frame or none:\n{}\nMerge them separately",
+                lacking.len(),
+                members.len(),
+                lacking.join("\n")
+            );
+        }
+    }
+    Ok(())
+}
+
 fn merge_split(args: &MergeCmd) -> Result<Split> {
     let seed = args.seed.unwrap_or(DEFAULT_SEED);
     match &args.ratio {
@@ -449,6 +483,28 @@ mod tests {
         let mut sorted = got.clone();
         sorted.sort();
         assert_eq!(sorted, input_order, "每帧应恰好出现一次");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review 2026-11-13 C4-5: a group whose systems differ in a label is refused naming the
+    /// systems that lack it; the writer used to say only "N frame(s) lack energy".
+    #[test]
+    fn a_label_missing_from_some_systems_names_them() {
+        let root = std::env::temp_dir().join(format!("ferro_merge_mixed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut bare = id_system(&[3, 4], &[0, 1, 2]);
+        for f in &mut bare.frames {
+            f.energy = None;
+        }
+        let (a, b) = (root.join("in/a"), root.join("in/b"));
+        ferro_io::write_deepmd_npy(&id_system(&[0, 1, 2], &[0, 1, 2]), &a).unwrap();
+        ferro_io::write_deepmd_npy(&bare, &b).unwrap();
+        let systems: Vec<(PathBuf, ferro_core::Trajectory)> =
+            [&a, &b].iter().map(|p| ((*p).clone(), read_deepmd_npy(p).unwrap().0)).collect();
+        let err = refuse_mixed_labels(&systems).unwrap_err().to_string();
+        assert!(err.starts_with("1 of the 2 systems of this composition lack energy"), "{err}");
+        assert!(err.contains(&format!("\n  {}\n", b.display())) && !err.contains(&a.display().to_string()), "{err}");
+        refuse_mixed_labels(&systems[..1]).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 
