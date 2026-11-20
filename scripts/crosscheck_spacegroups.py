@@ -24,6 +24,7 @@ import numpy as np
 import spglib
 from ase.io import read as ase_read
 from ase.spacegroup import Spacegroup
+# Not re-exported by ase.spacegroup (3.26, 3.29); an ASE that moves it fails here, loudly
 from ase.spacegroup.spacegroup import SpacegroupNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -151,7 +152,8 @@ def check(tmp):
             rhombo = n in RHOMBOHEDRAL and setting == 2
             axis = monoclinic_axis(sg.rotations) if 3 <= n <= 15 else "b"
             symbol = sg.symbol
-            # ASE 的 setting 2 在单斜群是另一种晶胞选择、在 R 群是菱方胞，都不是原点选择
+            # ASE's setting 2 is another cell choice for monoclinic groups and the rhombohedral
+            # cell for R groups, neither an origin choice
             if has2 and n > 15 and n not in RHOMBOHEDRAL:
                 symbol += f" :{setting}"
             want, _ = sg.equivalent_sites([POS], onduplicates="keep")

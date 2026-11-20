@@ -60,8 +60,9 @@ fn merge(
 }
 
 // The defaults are written out so `help(ferro.build_box)` shows them (a path shows as
-// `seed=...`); these fail to compile if one drifts from the CLI's (review 2026-11-06 D3,
-// 2026-11-13 C7-7)
+// `seed=...`). These fail to compile if a library constant, which the CLI uses, drifts from
+// the literal here; the signature's literals below are kept equal to these by hand
+// (review 2026-11-06 D3, 2026-11-13 C7-7)
 const _: () = assert!(ferro_analysis::ml::dataset::DEFAULT_SEED == 666);
 const _: () = assert!(ferro_structure::DEFAULT_MIN_DIST == 1.5);
 const _: () = assert!(ferro_structure::DEFAULT_RELAX_STEPS == 500);

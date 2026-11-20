@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn test_p1_bond_matches_brute_force() {
-        // 3 个 O 各带一个 H：bond 与 sum 的单元相同；P1 = ⟨û(t)·û(t+m)⟩ 暴力平均
+        // 3 O atoms each carry one H: bond and sum see the same units; P1 = ⟨û(t)·û(t+m)⟩ by brute force
         let traj = tumbling(24, |_, _| false);
         let r = calc_rotcorr(&traj, &RotCorrParams {
             vector: RotVector::Bond, legendre: Legendre::P1, max_lag: Some(23), dt: 1.0, ..water()
@@ -618,7 +618,7 @@ mod tests {
             f.cell.as_ref().unwrap()
                 .minimum_image(f.positions()[2 * k + 1] - f.positions()[2 * k]).unwrap().normalize()
         };
-        assert_eq!(r.rotcorr.len(), 24);
+        assert_eq!(r.rotcorr.len(), 24, "max_lag 23 gives lags 0..=23");
         for (m, &got) in r.rotcorr.iter().enumerate() {
             let mut acc = 0.0;
             for t in 0..24 - m { for k in 0..3 { acc += unit(t, k).dot(&unit(t + m, k)); } }
