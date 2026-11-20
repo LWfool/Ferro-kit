@@ -273,7 +273,7 @@ writes no `Velocities` section: its numbers would depend on the LAMMPS `units`, 
 record).  Convert to `.extxyz` to keep them, or to `.dump` with `--units`: in `.extxyz` they are
 written as ASE's `momenta` column with a `masses` column next to it, so ASE's `get_velocities()` returns them.
 The `masses` column is written without velocities too when any atom carries an explicit mass (an isotope,
-a LAMMPS data `Masses` section, a dump `mass` column); atoms without one get their element's mass.
+a LAMMPS data `Masses` section, a dump `mass` column); atoms without one get their element's mass.  A `.dump` gets a `mass` column under the same rule.
 
 **Extended XYZ numbers are written fixed-point with 10 decimals** (ASE writes 8): positions, cell,
 forces, energies and stresses keep every digit above $10^{-10}$, far below DFT precision.  Values smaller

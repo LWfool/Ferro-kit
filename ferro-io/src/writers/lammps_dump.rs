@@ -25,7 +25,9 @@ pub fn dump_name<'a>(atom: AtomRef<'a>) -> &'a str {
 }
 
 /// Writes a LAMMPS dump file.
-/// Columns: id type element x y z [vx vy vz] [fx fy fz] \[q\]
+/// Columns: id type element x y z [vx vy vz] [fx fy fz] \[q\] \[mass\]
+/// The mass column is written when any atom of the frame carries an explicit mass; atoms
+/// without one get their element's mass (same rule as the extxyz `masses` column).
 /// With `units` `None` a trajectory with velocities or forces is an error: the numbers written
 /// depend on which `units` the LAMMPS reading them runs.
 /// A frame with charges on some atoms only is an error; with `drop_partial` the q column is
@@ -132,11 +134,13 @@ pub fn write_lammps_dump(
         let has_vel = vels.is_some();
         let has_force = forces.is_some();
         let has_charge = has_charge[ts];
+        let has_mass = frame.atoms().any(|a| a.mass.is_some());
 
         let mut header = "ITEM: ATOMS id type element x y z".to_string();
         if has_vel { header.push_str(" vx vy vz"); }
         if has_force { header.push_str(" fx fy fz"); }
         if has_charge { header.push_str(" q"); }
+        if has_mass { header.push_str(" mass"); }
         writeln!(w, "{header}")?;
 
         let lammps_cell = lammps_cell(lx, ly, lz, xy, xz, yz);
@@ -170,6 +174,9 @@ pub fn write_lammps_dump(
             if has_charge {
                 // partial_column has made sure every atom has one
                 write!(w, " {:.10}", atom.charge.expect("partial_column checked"))?;
+            }
+            if has_mass {
+                write!(w, " {}", atom.effective_mass()?)?;
             }
             writeln!(w)?;
         }
@@ -247,6 +254,25 @@ mod tests {
 
     /// The dump reader splits `<element>_<suffix>` into element + label; the writer must
     /// fold it back, or a dump -> dump `convert` silently drops every site label.
+    /// An explicit mass (an isotope) survives a dump round trip; the other atoms get their
+    /// element's mass in the column, and no column at all when no atom has one (review C2-4).
+    #[test]
+    fn an_explicit_mass_survives_a_roundtrip() {
+        let mut traj = bcc_traj();
+        let path = crate::testutil::tmp_path(&format!("mass_rt_{}.dump", std::process::id()));
+        write_lammps_dump(&traj, &path, Some(LammpsUnits::Real), false).unwrap();
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("mass"));
+
+        for frame in &mut traj.frames {
+            frame.sites_mut()[0].mass = Some(57.9353);
+        }
+        write_lammps_dump(&traj, &path, Some(LammpsUnits::Real), false).unwrap();
+        let back = read_lammps_dump(&path, Some(LammpsUnits::Real)).unwrap().0;
+        let f = back.first().unwrap();
+        let table = traj.first().unwrap().atom(1).effective_mass().unwrap();
+        assert_eq!((f.atom(0).mass, f.atom(1).mass), (Some(57.9353), Some(table)));
+    }
+
     /// Labels not of that form (CIF / CP2K site names `O1`, `Fe1`) stay out of the column.
     #[test]
     fn test_site_labels_survive_a_roundtrip() {
