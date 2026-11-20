@@ -70,6 +70,20 @@ def test_poscar_string_equals_write_poscar(tmp_path, nvt):
     assert text[1:] == written[1:], "除首行注释外应与 write_poscar 逐行相同"
 
 
+def test_a_negative_frame_is_an_index_error(nvt):
+    """A negative frame number is an IndexError like one past the end; it was pyo3's
+    OverflowError, and it does not count from the end (review 2026-11-13 C6-9)."""
+    for call in (
+        lambda: nvt.positions(-1),
+        lambda: nvt.energy(-1),
+        lambda: nvt.subset([0, -1]),
+        lambda: ferro.poscar_string(nvt, frame=-1),
+        lambda: nvt.positions(nvt.n_frames()),
+    ):
+        with pytest.raises(IndexError, match="numbered from 0"):
+            call()
+
+
 def test_structure_text_takes_the_frame_keyword(nvt):
     """The frame number is `frame=`, as on Trajectory's accessors (review 2026-11-13 C7-8)."""
     one = nvt.subset([1])

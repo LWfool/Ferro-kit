@@ -24,10 +24,16 @@ impl PyTrajectory {
         Self { inner }
     }
 
-    pub(crate) fn frame_ref(&self, index: usize) -> PyResult<&ferro_core::Frame> {
-        self.inner
-            .frame(index)
-            .ok_or_else(|| PyIndexError::new_err(format!("frame {index} out of range")))
+    /// Frame `index`, 0-based. Taken as `i64` so a negative number is an IndexError like one
+    /// past the end; as `usize` it was pyo3's OverflowError (review 2026-11-13 C6-9). There is
+    /// no counting from the end: `frame=-1` is not the last frame
+    pub(crate) fn frame_ref(&self, index: i64) -> PyResult<&ferro_core::Frame> {
+        usize::try_from(index).ok().and_then(|i| self.inner.frame(i)).ok_or_else(|| {
+            PyIndexError::new_err(format!(
+                "frame {index} out of range: the trajectory holds {} frame(s), numbered from 0",
+                self.inner.n_frames()
+            ))
+        })
     }
 }
 
@@ -62,20 +68,20 @@ impl PyTrajectory {
             .unwrap_or_default()
     }
 
-    /// 指定帧的原子坐标 \[Å\]，列表 of (x, y, z)。
-    fn positions(&self, frame: usize) -> PyResult<Vec<(f64, f64, f64)>> {
+    /// The atom positions of frame `frame` \[Å\], as a list of (x, y, z).
+    fn positions(&self, frame: i64) -> PyResult<Vec<(f64, f64, f64)>> {
         let f = self.frame_ref(frame)?;
         Ok(f.positions().iter().map(|p| (p.x, p.y, p.z)).collect())
     }
 
-    /// 指定帧的元素符号列表（与 `positions` 顺序一致）。
-    fn symbols(&self, frame: usize) -> PyResult<Vec<String>> {
+    /// The element symbols of frame `frame`, in the order of `positions`.
+    fn symbols(&self, frame: i64) -> PyResult<Vec<String>> {
         let f = self.frame_ref(frame)?;
         Ok(f.atoms().map(|a| a.element.to_string()).collect())
     }
 
-    /// 指定帧的晶胞矩阵（行向量 a/b/c，单位 Å）；非周期性返回 `None`。
-    fn cell(&self, frame: usize) -> PyResult<Option<Vec<Vec<f64>>>> {
+    /// The cell of frame `frame` (rows a / b / c, Å); `None` for a non-periodic frame.
+    fn cell(&self, frame: i64) -> PyResult<Option<Vec<Vec<f64>>>> {
         let f = self.frame_ref(frame)?;
         Ok(f.cell.as_ref().map(|c| {
             (0..3)
@@ -84,27 +90,27 @@ impl PyTrajectory {
         }))
     }
 
-    /// 指定帧的总能量 \[eV\]；结构文件没有能量时为 `None`。
-    fn energy(&self, frame: usize) -> PyResult<Option<f64>> {
+    /// The total energy of frame `frame` \[eV\]; `None` when the file carries none.
+    fn energy(&self, frame: i64) -> PyResult<Option<f64>> {
         Ok(self.frame_ref(frame)?.energy)
     }
 
-    /// 指定帧每个原子的力 \[eV/Å\]，顺序与 `positions` 一致；没有时为 `None`。
-    fn forces(&self, frame: usize) -> PyResult<Option<Vec<(f64, f64, f64)>>> {
+    /// The force on each atom of frame `frame` \[eV/Å\], in the order of `positions`; `None` when absent.
+    fn forces(&self, frame: i64) -> PyResult<Option<Vec<(f64, f64, f64)>>> {
         Ok(self.frame_ref(frame)?.forces()
             .map(|fs| fs.iter().map(|f| (f.x, f.y, f.z)).collect()))
     }
 
-    /// 指定帧的应力张量 \[eV/Å³\]，3×3 行优先，**正 = 压缩**（CP2K / VASP / QE 的符号）；
-    /// 没有时为 `None`。
-    fn stress(&self, frame: usize) -> PyResult<Option<Vec<Vec<f64>>>> {
+    /// The stress tensor of frame `frame` \[eV/Å³\], 3×3 row-major, **positive = compressive**
+    /// (the CP2K / VASP / QE sign); `None` when absent.
+    fn stress(&self, frame: i64) -> PyResult<Option<Vec<Vec<f64>>>> {
         Ok(self.frame_ref(frame)?.stress.as_ref().map(|s| {
             (0..3).map(|i| (0..3).map(|j| s[(i, j)]).collect()).collect()
         }))
     }
 
-    /// 指定帧沿三个晶格矢量的周期性 (a, b, c)。
-    fn pbc(&self, frame: usize) -> PyResult<(bool, bool, bool)> {
+    /// The periodicity of frame `frame` along the three lattice vectors (a, b, c).
+    fn pbc(&self, frame: i64) -> PyResult<(bool, bool, bool)> {
         let [a, b, c] = self.frame_ref(frame)?.pbc;
         Ok((a, b, c))
     }
@@ -142,11 +148,13 @@ impl PyTrajectory {
         Ok(idx)
     }
 
-    /// 按原帧号取出若干帧的新轨迹（越界报错，不静默跳过）。
-    fn subset(&self, indices: Vec<usize>) -> PyResult<PyTrajectory> {
+    /// A new trajectory of the given frames, by their numbers here; one out of range, negative
+    /// included, is an IndexError rather than skipped.
+    fn subset(&self, indices: Vec<i64>) -> PyResult<PyTrajectory> {
         for &i in &indices {
             self.frame_ref(i)?;
         }
+        let indices: Vec<usize> = indices.into_iter().map(|i| i as usize).collect();
         Ok(PyTrajectory::new(self.inner.subset(&indices)))
     }
 

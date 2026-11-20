@@ -153,6 +153,8 @@ command line alike; regenerate it rather than migrating it.
 - `ferro map density|velocity|force|radius`: a grid of more than $10^8$ voxels
   (`--nx × --ny × --nz`) is an error before any input is read; `--nx 100000` used to abort the
   process on allocation.
+- ferro-py: a negative frame number (`positions(-1)`, `subset([-1])`, `frame=-1`) is an
+  `IndexError`, as one past the end is; it was an `OverflowError`.
 - `ferro net`: a cutoff of 0 is an error again (`P-O cutoff must be a finite number > 0`); it
   meant "never bonds" and only gave a run with every former $Q^0$. Leave the pair out instead.
   `--P-O 2.4` (no `=`) names `--P-O=2.4` instead of clap's "unexpected argument", and the

@@ -17,7 +17,7 @@ fn sort_atoms(traj: &PyTrajectory) -> PyTrajectory {
 /// The POSCAR text of frame `frame`, with `comment` as its first line.
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0, comment = "ferro"))]
-fn poscar_string(traj: &PyTrajectory, frame: usize, comment: &str) -> PyResult<String> {
+fn poscar_string(traj: &PyTrajectory, frame: i64, comment: &str) -> PyResult<String> {
     ferro_io::poscar_string(traj.frame_ref(frame)?, comment).map_err(pyerr)
 }
 
@@ -28,7 +28,7 @@ fn poscar_string(traj: &PyTrajectory, frame: usize, comment: &str) -> PyResult<S
 fn qe_structure_cards(
     traj: &PyTrajectory,
     pseudos: std::collections::BTreeMap<String, String>,
-    frame: usize,
+    frame: i64,
 ) -> PyResult<Vec<(String, String)>> {
     let pseudos: Vec<(String, String)> = pseudos.into_iter().collect();
     ferro_io::qe_structure_cards(traj.frame_ref(frame)?, &pseudos).map_err(pyerr)
@@ -37,7 +37,7 @@ fn qe_structure_cards(
 /// The CP2K `&CELL` and `&COORD` sections of frame `frame`.
 #[pyfunction]
 #[pyo3(signature = (traj, frame = 0))]
-fn cp2k_structure_sections(traj: &PyTrajectory, frame: usize) -> PyResult<String> {
+fn cp2k_structure_sections(traj: &PyTrajectory, frame: i64) -> PyResult<String> {
     ferro_io::cp2k_structure_sections(traj.frame_ref(frame)?).map_err(pyerr)
 }
 
