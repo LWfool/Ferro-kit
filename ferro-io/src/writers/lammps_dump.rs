@@ -114,7 +114,9 @@ pub fn write_lammps_dump(
             // 倾斜向量会把盒子探出 [0, l) 之外，bound 把那部分包进来。写成 xlo/xhi
             // 的话 reader 端 hi-lo 得到的边长偏小，而读写两侧一致地错时往返测试
             // 全绿（与 extxyz 应力符号同一个陷阱）
-            let (xlo_b, xhi_b) = (lo[0] + min4(0.0, bxy, bxz, bxy + bxz), lo[0] + lx + max4(0.0, bxy, bxz, bxy + bxz));
+            let tilts = [0.0, bxy, bxz, bxy + bxz];
+            let (xlo_b, xhi_b) = (lo[0] + tilts.iter().copied().fold(f64::INFINITY, f64::min),
+                                  lo[0] + lx + tilts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
             let (ylo_b, yhi_b) = (lo[1] + byz.min(0.0), lo[1] + ly + byz.max(0.0));
             writeln!(w, "ITEM: BOX BOUNDS xy xz yz {flags}")?;
             writeln!(w, "{xlo_b:.10} {xhi_b:.10} {bxy:.10}")?;
@@ -185,9 +187,6 @@ pub fn write_lammps_dump(
     w.flush()?;
     Ok(())
 }
-
-fn min4(a: f64, b: f64, c: f64, d: f64) -> f64 { a.min(b).min(c).min(d) }
-fn max4(a: f64, b: f64, c: f64, d: f64) -> f64 { a.max(b).max(c).max(d) }
 
 #[cfg(test)]
 mod tests {
