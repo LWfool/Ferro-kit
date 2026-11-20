@@ -153,7 +153,11 @@ THRESHOLDS = {"de": 1.0, "dp": 1.0, "df_rms": 5.0, "df_max": 10.0}
 
 
 def read_result(directory, software):
-    """任务目录 → (能量 eV, 力 [(x,y,z)], 压力 kbar, 状态)；读不到时数值为 None、状态说明原因。"""
+    """Job directory → (energy eV, forces [(x,y,z)], pressure kbar, status, note).
+
+    Numbers are None when nothing could be read, and the status says why. The first readable
+    output is used; the note names it when another candidate is readable too, else None.
+    """
     directory = Path(directory)
     candidates = []
     for pattern in OUTPUT_NAMES[software]:
@@ -161,38 +165,52 @@ def read_result(directory, software):
     # cp2k.out is also a *.out: each file once, in first-match order
     candidates = list(dict.fromkeys(candidates))
     if not candidates:
-        return None, None, None, "no output"
+        return None, None, None, "no output", None
     last_error = None
-    for path in candidates:
+    for k, path in enumerate(candidates):
         try:
             traj, stats = ferro.read_output(str(path))
         except ferro.FerroError as e:
             last_error = str(e)
             continue
+        others = []
+        for other in candidates[k + 1:]:
+            try:
+                ferro.read_output(str(other))
+                others.append(other.name)
+            except ferro.FerroError:
+                pass
+        note = f"read {path.name}; {', '.join(others)} also readable, not used" if others else None
         if len(traj) == 0:
-            return None, None, None, "SCF not converged" if stats.get("scf_failed") else "no complete step"
+            status = "SCF not converged" if stats.get("scf_failed") else "no complete step"
+            return None, None, None, status, note
         f = len(traj) - 1
         stress = traj.stress(f)
         pressure = None if stress is None else sum(stress[i][i] for i in range(3)) / 3 * ferro.EV_ANG3_TO_KBAR
         forces = traj.forces(f)
         if forces is None:
             # forces are always compared (the dF thresholds): an energy-only row would pass on dE alone
-            return traj.energy(f), None, pressure, "no forces"
-        return traj.energy(f), forces, pressure, "ok"
-    return None, None, None, f"unreadable ({last_error})"
+            return traj.energy(f), None, pressure, "no forces", note
+        return traj.energy(f), forces, pressure, "ok", note
+    return None, None, None, f"unreadable ({last_error})", None
 
 
 def compare(manifest, out_dir, ref=None, thresholds=None):
-    """每帧每档一行：与参考档（默认最高档，开关为 on）的偏差。返回 (行, 参考值)。"""
+    """One row per frame and value: the differences from the reference value (default the
+    highest, or on for a switch). Returns (rows, reference, notes), notes being (job directory,
+    note) for each directory where several outputs are readable."""
     thresholds = {**THRESHOLDS, **(thresholds or {})}
     values = manifest["values"]
     if ref is None:
         ref = values[-1]
     elif ref not in values:
         raise JobError(f"--ref {label(ref)} is not one of the scanned values ({', '.join(map(label, values))})")
-    results = {}
+    results, notes = {}, []
     for job in manifest["jobs"]:
-        results[(job["structure"], job["value"])] = read_result(Path(out_dir) / job["dir"], manifest["software"])
+        *result, note = read_result(Path(out_dir) / job["dir"], manifest["software"])
+        results[(job["structure"], job["value"])] = result
+        if note:
+            notes.append((job["dir"], note))
     rows = []
     for job in manifest["jobs"]:
         name, value = job["structure"], job["value"]
@@ -224,7 +242,7 @@ def compare(manifest, out_dir, ref=None, thresholds=None):
         elif status == "ok":
             row["status"] = f"reference {r_status}"
         rows.append(row)
-    return rows, ref
+    return rows, ref, notes
 
 
 def summary(rows, values):

@@ -595,7 +595,9 @@ def run_conv_analyze(argv):
             raise UsageError(f"--ref {ref} is not a number") from None
     thresholds = {k: v for k, v in (("de", args.de), ("dp", args.dp), ("df_rms", args.df_rms),
                                     ("df_max", args.df_max)) if v is not None}
-    rows, ref = conv.compare(manifest, args.dir, ref, thresholds)
+    rows, ref, notes = conv.compare(manifest, args.dir, ref, thresholds)
+    for directory, note in notes:
+        print(f"{Path(args.dir) / directory}: FerroNote: {note}", file=sys.stderr)
     limits = {**conv.THRESHOLDS, **thresholds}
     out = Path(args.output) if args.output else Path(args.dir) / f"conv_{manifest['parameter']}.csv"
     columns = list(rows[0])

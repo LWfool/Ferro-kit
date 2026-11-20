@@ -202,6 +202,9 @@ command line alike; regenerate it rather than migrating it.
   cutoff used to drop all of them (exit code 0), a derived one failed the system.
 - `ferro traj sq --weighting xrd | neutron | none`: the header's `partials:` line names only the
   weighted columns written; it described `_xrd` and `_neutron` whatever the weighting.
+- `ferro-py conv analyze`: a job directory with more than one readable output (`cp2k.out` and an
+  `old.out`, `OUTCAR` and `vasprun.xml`) gets a `FerroNote` naming the one read; the first was
+  taken silently.
 - ferro-py CP2K jobs: a basis or potential whose name starts with a digit (`6-31G*`) is read
   from the data file; it used to be skipped, and the job failed as if the element had no entry.
   Under GPW such a name has no `-qN` to pair a potential by: give it in `[cp2k.kinds]` with

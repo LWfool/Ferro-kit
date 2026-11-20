@@ -165,8 +165,9 @@ def test_summary_takes_the_worst_frame():
 
 def test_compare_matches_an_independent_calculation(tmp_path):
     manifest = fake_test(tmp_path)
-    rows, ref = conv.compare(manifest, tmp_path)
+    rows, ref, notes = conv.compare(manifest, tmp_path)
     assert ref == 600.0, "默认参考最高档"
+    assert notes == [], "one OUTCAR per job: nothing to note"
     t = [ferro.read_output(str(p))[0] for p in SP]
     n = t[0].n_atoms()
     for row, x in zip(rows, t):
@@ -177,7 +178,7 @@ def test_compare_matches_an_independent_calculation(tmp_path):
         p = [sum(s[i][i] for i in range(3)) / 3 * ferro.EV_ANG3_TO_KBAR for s in (x.stress(0), t[2].stress(0))]
         assert row["dP_kbar"] == pytest.approx(p[0] - p[1])
     assert rows[2]["within"] == "yes" and rows[2]["dF_rms_meV_A"] == 0, "参考档与自己比偏差为 0"
-    rows, ref = conv.compare(manifest, tmp_path, ref=400.0)
+    rows, ref, _ = conv.compare(manifest, tmp_path, ref=400.0)
     assert rows[0]["dE_meV_atom"] == 0
     with pytest.raises(JobError, match="not one of the scanned values"):
         conv.compare(manifest, tmp_path, ref=450.0)
@@ -206,15 +207,21 @@ def test_output_without_forces_is_not_compared(tmp_path, monkeypatch):
         return (NoForces(traj) if "encut_500" in path else traj), stats
 
     monkeypatch.setattr(ferro, "read_output", read_output)
-    rows, _ = conv.compare(manifest, tmp_path)
+    rows, _, _ = conv.compare(manifest, tmp_path)
     assert rows[1]["status"] == "no forces" and rows[1]["within"] == "" and math.isnan(rows[1]["dE_meV_atom"])
     assert rows[0]["status"] == "ok" and rows[0]["within"] in ("yes", "no"), "其他档照常比"
 
 
 def test_read_result_finds_outputs(tmp_path):
     shutil.copy(FIXTURES / "cp2k_sp_v61.out", tmp_path / "cp2k.out")
-    energy, forces, pressure, status = conv.read_result(tmp_path, "cp2k")
-    assert status == "ok" and isinstance(energy, float) and forces and pressure is not None
+    energy, forces, pressure, status, note = conv.read_result(tmp_path, "cp2k")
+    assert status == "ok" and isinstance(energy, float) and forces and pressure is not None and note is None
+    # A scheduler log beside it is no CP2K output: no note
+    (tmp_path / "slurm-1.out").write_text("job started\n")
+    assert conv.read_result(tmp_path, "cp2k")[4] is None
+    # A second readable output: the first is used, and the note says so
+    shutil.copy(FIXTURES / "cp2k_sp_v61.out", tmp_path / "old.out")
+    assert conv.read_result(tmp_path, "cp2k")[4] == "read cp2k.out; old.out also readable, not used"
     assert conv.read_result(tmp_path / "missing", "vasp")[3] == "no output"
     (tmp_path / "OUTCAR").write_text("not an outcar\n")
     assert conv.read_result(tmp_path, "vasp")[3].startswith("unreadable"), "读不了的输出说明原因"
@@ -228,7 +235,7 @@ def test_qe_outputs_are_read_back(tmp_path):
         d.mkdir(parents=True)
         shutil.copy(FIXTURES / name, d / "pw.out")
         manifest["jobs"].append({"dir": f"ecutwfc_{value:g}/s", "value": value, "structure": "s", "frame": 0})
-    rows, ref = conv.compare(manifest, tmp_path)
+    rows, ref, _ = conv.compare(manifest, tmp_path)
     assert ref == 60.0 and rows[2]["dE_meV_atom"] == 0
     assert rows[0]["status"].startswith("unreadable") and "SCF not converged" in rows[0]["status"]
     sp, spin = (ferro.read_output(str(FIXTURES / n))[0] for n in ("qe75_sp.out", "qe75_sp_spin.out"))
@@ -242,9 +249,13 @@ def test_analyze_cli(tmp_path, capsys):
     fake_test(tmp_path)
     shutil.rmtree(tmp_path / "encut_500" / "s")
     (tmp_path / "encut_500" / "s").mkdir()
+    shutil.copy(SP[0].parent / "vasprun.xml", tmp_path / "encut_400" / "s")
     assert cli.main(["conv", "analyze", str(tmp_path), "--df-rms", "1e9", "--df-max", "1e9",
                      "--de", "1e9", "--dp", "1e9"]) == 1, "有任务缺输出时退出码 1"
-    printed = capsys.readouterr().out
+    out = capsys.readouterr()
+    assert out.err == (f"{tmp_path / 'encut_400' / 's'}: FerroNote: "
+                       "read OUTCAR; vasprun.xml also readable, not used\n")
+    printed = out.out
     assert "500 s: no output" in printed
     assert "First value within every threshold: 400" in printed
     csv = (tmp_path / "conv_encut.csv").read_text().splitlines()

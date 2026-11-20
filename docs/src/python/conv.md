@@ -111,7 +111,10 @@ For each structure and value, against the same structure at the reference:
 | `dF_rms_meV_A` | $\sqrt{\frac{1}{N} \sum_i \lvert \mathbf F_i - \mathbf F_i^{\mathrm{ref}} \rvert^2}$ | meV/Å |
 | `within` | `yes` when every difference is within its threshold | |
 
-The last complete step of each output is used. A job that cannot be compared
+The last complete step of each output is used. Each job directory is searched in the order
+`OUTCAR`, `vasprun.xml` (VASP), `cp2k.out`, `*.out`, `*.log` (CP2K), `pw.out`, `*.out` (QE),
+and the first readable file is taken; when another is readable too, a `FerroNote` on stderr
+names the one used. A job that cannot be compared
 says why in `status`: `no output`, `SCF not converged`, `no complete step`,
 `no forces` (forces are always compared), `unreadable (…)`, or `reference …` when the reference job is the one missing.
 
