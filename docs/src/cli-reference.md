@@ -203,8 +203,9 @@ Things that trip people up:
   follow the new order (`O` becomes type 1).  There is no switch to keep the input order.
 - **The two CP2K input formats and QE input are read-only.**  To generate either input use
   `ferro-py job -s cp2k|qe`, which writes a complete calculation setup rather than bare coordinates.
-  A CP2K input with several `&FORCE_EVAL` sections (a MIXED run) is read from its first `&SUBSYS`,
-  with a note.
+  A CP2K input with several `&SUBSYS` sections (a MIXED run with `MULTIPLE_SUBSYS T`) is read
+  from the first, with a note; a `FORCE_EVAL_ORDER` that does not start with 1 is an error, since
+  CP2K takes the structure from that master `&FORCE_EVAL`.
 - **A program output is read as `ferro dataset collect` reads it**: frames whose SCF did not
   converge, and an incomplete last step, are dropped, and the counts are printed as a warning.
   A file with no usable frame is an error.  Program outputs and DeePMD systems are read-only too.

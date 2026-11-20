@@ -10,25 +10,35 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     let path_ = path.display();
     let content = super::util::read_text(path)?;
     let traj = parse_cp2k(&content).with_context(|| format!("parsing {path_}"))?;
-    // A MIXED run has one &FORCE_EVAL per force field; the structure comes from the first
-    // &SUBSYS, which the note says rather than passing the others over (review 2026-11-13 C1-15)
-    let n_force_eval = content.lines()
-        .filter(|l| l.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("&force_eval")))
-        .count();
+    // A MIXED run has one &FORCE_EVAL per force field, but only MULTIPLE_SUBSYS T gives each
+    // its own &SUBSYS; the structure comes from the first one, which a note says rather than
+    // passing the others over. CP2K takes the master's (first of FORCE_EVAL_ORDER), so another
+    // master is refused rather than read wrong (review 2026-11-13 C1-15 and its review)
+    let stripped = strip_comments(&content);
+    let subsys: Vec<usize> = (0..stripped.len()).filter(|&i| stripped[i].eq_ignore_ascii_case("&subsys")).collect();
     let mut notes = Vec::new();
-    if n_force_eval > 1 {
-        notes.push(Notice::note(None, format!(
-            "{n_force_eval} &FORCE_EVAL sections; the structure is read from the first &SUBSYS"
+    if subsys.len() > 1 {
+        let master = stripped.iter().find_map(|l| {
+            let mut w = l.split_whitespace();
+            w.next()?.eq_ignore_ascii_case("force_eval_order").then(|| w.next()).flatten()
+        });
+        if let Some(m) = master.filter(|&m| m != "1") {
+            bail!(
+                "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master, whose &SUBSYS CP2K uses; \
+                 ferro reads only the first &SUBSYS, so put the master &FORCE_EVAL first"
+            );
+        }
+        notes.push(Notice::note(Some(subsys[1] + 1), format!(
+            "{} &SUBSYS sections; the structure is read from the first (line {})",
+            subsys.len(), subsys[0] + 1
         )));
     }
     Ok((traj, notes))
 }
 
-fn parse_cp2k(content: &str) -> Result<Trajectory> {
-    let lines: Vec<&str> = content.lines().collect();
-
-    // Build a stripped-comment line iterator
-    let stripped: Vec<&str> = lines.iter()
+/// The lines trimmed and cut at the first `!` or `#`, one per input line
+fn strip_comments(content: &str) -> Vec<&str> {
+    content.lines()
         .map(|l| {
             let l = l.trim();
             // CP2K comments start with ! or #
@@ -36,11 +46,16 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
             // first of the two outside quotes; this one cuts at the first of the two and ignores quotes. Not
             // merged: one reads coordinates out of an input, the other rewrites a template and must
             // keep the comment, and a Rust helper would have to cross the FFI for one line
-            // 剥完再 trim：段名按整行比较，`&CELL ! 注释` 剩下的行尾空格会让它失配
+            // Trim again after the cut: section names are compared as whole lines, and the
+            // trailing blank `&CELL ! note` leaves would make it miss
             // The earlier of the two: `&CELL # note ! x` used to keep `&CELL # note` (review 2026-10-30 A1-L3)
             if let Some(p) = l.find(['!', '#']) { l[..p].trim_end() } else { l }
         })
-        .collect();
+        .collect()
+}
+
+fn parse_cp2k(content: &str) -> Result<Trajectory> {
+    let stripped = strip_comments(content);
 
     // ── Find &SUBSYS ──────────────────────────────────────────────────────────
     let subsys_start = stripped.iter().position(|l| {
@@ -463,10 +478,10 @@ mod tests {
 
     #[test]
     fn test_section_names_match_whole_words() {
-        // 摘自 CP2K regtest QS/regtest-gpw-2-2/H2O-meta.inp：&COLVAR 里的 &COORDINATION
-        // 在 &COORD 之前；另在 &CELL 内 ABC 前后各加一个 &CELL_REF 子段，及行尾注释
+        // From CP2K regtest QS/regtest-gpw-2-2/H2O-meta.inp: the &COORDINATION in &COLVAR comes
+        // before &COORD; a &CELL_REF subsection before and after ABC in &CELL, and a trailing comment
         let text = WATER_INP
-            .replace("    &CELL\n", "    &CELL ! 注释\n      &CELL_REF\n        ABC 9 9 9\n      &END CELL_REF\n")
+            .replace("    &CELL\n", "    &CELL ! comment\n      &CELL_REF\n        ABC 9 9 9\n      &END CELL_REF\n")
             .replace("    &END CELL\n", "      &CELL_REF\n        ABC 8 8 8\n      &END CELL_REF\n    &END CELL\n")
             .replace("    &COORD\n", "    &COLVAR\n      &COORDINATION\n        ATOMS_FROM 1\n        \
                 ATOMS_TO 2\n      &END COORDINATION\n    &END COLVAR\n    &COORD\n");
@@ -474,20 +489,30 @@ mod tests {
         let f = traj.first().unwrap();
         assert_eq!(f.n_atoms(), 3);
         let [a, ..] = f.cell.as_ref().unwrap().lengths();
-        assert!((a - 10.0).abs() < 1e-9, "胞应取 &CELL 的 ABC 10，不是 &CELL_REF 的 9 / 8：{a}");
+        assert!((a - 10.0).abs() < 1e-9, "the cell is &CELL's ABC 10, not &CELL_REF's 9 / 8: {a}");
     }
 
-    /// A second `&FORCE_EVAL` (a MIXED run) gets a note naming the one read; it used to be
-    /// passed over silently (review 2026-11-13 C1-15)
+    /// A MIXED run (several `&FORCE_EVAL`) is read from the first `&SUBSYS`: a second one gets
+    /// a note at its line, and a FORCE_EVAL_ORDER whose master is not the first is an error,
+    /// as CP2K would take the master's structure (review 2026-11-13 C1-15 and its review)
     #[test]
-    fn a_second_force_eval_is_noted() {
-        let (_, notes) = read_cp2k_inp(&tmp("one_fe.inp", FE_INP)).unwrap();
-        assert!(notes.is_empty(), "{notes:?}");
-        let two = format!("{FE_INP}&force_eval ! the second\n&END FORCE_EVAL\n");
-        let (traj, notes) = read_cp2k_inp(&tmp("two_fe.inp", &two)).unwrap();
+    fn a_second_subsys_is_noted_and_another_master_refused() {
+        let read = |name: &str, text: &str| read_cp2k_inp(&tmp(name, text));
+        // MULTIPLE_SUBSYS F (the default): sub-force-evals carry no &SUBSYS, nothing is passed over
+        let one = format!("{FE_INP}&FORCE_EVAL\n&END FORCE_EVAL\n");
+        assert!(read("one_subsys.inp", &one).unwrap().1.is_empty());
+        // A comment glued to the section name still counts
+        let two = format!("{FE_INP}{}", FE_INP.replacen("  &SUBSYS\n", "  &subsys!second\n", 1));
+        let line = FE_INP.lines().count() + 1 + FE_INP.lines().position(|l| l.trim() == "&SUBSYS").unwrap();
+        let (traj, notes) = read("two_subsys.inp", &two).unwrap();
         assert_eq!(traj.frames[0].n_atoms(), 2);
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(notes[0].message.contains("2 &FORCE_EVAL sections"), "{:?}", notes[0]);
+        assert!(notes[0].message.contains("2 &SUBSYS sections"), "{:?}", notes[0]);
+        assert_eq!(notes[0].line, Some(line));
+        let order = |o: &str| format!("{two}&MULTIPLE_FORCE_EVALS\n  FORCE_EVAL_ORDER {o}\n&END MULTIPLE_FORCE_EVALS\n");
+        assert!(read("order_12.inp", &order("1 2")).is_ok());
+        let err = format!("{:#}", read("order_21.inp", &order("2 1")).unwrap_err());
+        assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
     }
 
     /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read

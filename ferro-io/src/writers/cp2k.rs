@@ -46,8 +46,8 @@ mod tests {
                            cp2k_structure_sections(&frame).unwrap());
         let back = read_cp2k_inp(&tmp("rt.inp", &text)).unwrap().0;
         let f = back.first().unwrap();
-        assert!((f.cell.as_ref().unwrap().matrix - m).norm() < 1e-9, "胞应原样读回（行 = 晶格矢量）");
-        assert_eq!(f.pbc, [true, true, false], "PERIODIC XY 应读回");
+        assert!((f.cell.as_ref().unwrap().matrix - m).norm() < 1e-9, "the cell reads back as written (rows = lattice vectors)");
+        assert_eq!(f.pbc, [true, true, false], "PERIODIC XY reads back");
         assert_eq!((f.atom(0).element, f.atom(1).element), ("Zr", "O"));
         assert!((f.atom(1).position - Vector3::new(4.5, 5.25, 6.125)).norm() < 1e-9);
     }
