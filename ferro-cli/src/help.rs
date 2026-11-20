@@ -329,8 +329,8 @@ Parameters:
 
 Output:
   sq[_<suffix>].csv, WIDE format, one row per (file, q):
-  file q total_xrd total_neutron, then three columns per pair
-  (_sq unweighted, _xrd and _neutron carrying w_ij(q)*S_ij(q))
+  file q, total_xrd / total_neutron as --weighting gives, then per pair
+  _sq (unweighted) and _xrd / _neutron likewise, carrying w_ij(q)*S_ij(q)
 
 Examples:
   ferro traj sq -i traj.dump

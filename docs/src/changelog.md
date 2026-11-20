@@ -200,6 +200,8 @@ command line alike; regenerate it rather than migrating it.
   `ferro dataset filter --overwrite` stays silent about its reports.
 - `ferro dataset filter --al6`: a system without Al or without O keeps its frames, with a note; a given
   cutoff used to drop all of them (exit code 0), a derived one failed the system.
+- `ferro traj sq --weighting xrd | neutron | none`: the header's `partials:` line names only the
+  weighted columns written; it described `_xrd` and `_neutron` whatever the weighting.
 - ferro-py CP2K jobs: a basis or potential whose name starts with a digit (`6-31G*`) is read
   from the data file; it used to be skipped, and the job failed as if the element had no entry.
 

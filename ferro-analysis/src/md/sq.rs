@@ -407,8 +407,15 @@ impl SqResult {
         v.push(format!("q_min   = {} Ang^-1", self.params.q_min));
         v.push(format!("q_max   = {} Ang^-1", self.params.q_max));
         v.push(format!("dq      = {} Ang^-1", self.params.dq));
-        v.push("partials: <A>-<B>_sq unweighted; _xrd / _neutron are w_ij(q)*S_ij(q),".to_string());
-        v.push("          which sum over pairs to total_xrd / total_neutron".to_string());
+        // Only the weightings written: --weighting xrd has no _neutron columns to describe
+        let weighted: Vec<&str> = [("xrd", self.total_xrd.is_some()), ("neutron", self.total_neutron.is_some())]
+            .into_iter().filter(|w| w.1).map(|w| w.0).collect();
+        if weighted.is_empty() {
+            v.push("partials: <A>-<B>_sq unweighted".to_string());
+        } else {
+            v.push(format!("partials: <A>-<B>_sq unweighted; _{} are w_ij(q)*S_ij(q),", weighted.join(" / _")));
+            v.push(format!("          which sum over pairs to total_{}", weighted.join(" / total_")));
+        }
         if self.total_neutron.is_some() {
             // ¹¹B 是有意的（富集样品），但不写出来，天然硼样品的用户会拿错的权重比实验
             v.push("neutron b: NIST coherent lengths; B is 11B (6.65 fm), natural B is 5.30 fm".to_string());
@@ -971,5 +978,26 @@ mod tests {
         let meta = sq_res.meta_lines(&gr_res).join("\n");
         assert!(meta.contains("[g(r) parameters]") && meta.contains("[S(q) parameters]"));
         assert!(meta.contains("q_max") && meta.contains("dr"));
+    }
+
+    #[test]
+    fn the_partials_line_names_only_the_weightings_written() {
+        let traj = Trajectory::from_frame(sc_crystal(2, 2.87, &["Fe"]));
+        let gr_res = calc_gr(&traj, &GrParams {
+            r_min: 0.0, r_max: 3.9, dr: 0.1, ..Default::default()
+        }).unwrap();
+        for (weighting, want) in [
+            (SqWeighting::None, "partials: <A>-<B>_sq unweighted\n"),
+            (SqWeighting::Xrd, "_xrd are w_ij(q)*S_ij(q),\n          which sum over pairs to total_xrd\n"),
+            (SqWeighting::Neutron, "_neutron are w_ij(q)*S_ij(q),\n          which sum over pairs to total_neutron\n"),
+            (SqWeighting::Both, "_xrd / _neutron are w_ij(q)*S_ij(q),\n          which sum over pairs to total_xrd / total_neutron\n"),
+        ] {
+            let name = format!("{weighting:?}");
+            let sq_res = calc_sq_from_gr(&gr_res, &SqParams {
+                q_min: 1.0, q_max: 10.0, dq: 0.5, weighting,
+            }).unwrap();
+            let meta = sq_res.meta_lines(&gr_res).join("\n") + "\n";
+            assert!(meta.contains(want), "{name}: {meta}");
+        }
     }
 }
