@@ -218,7 +218,10 @@ fn write_split(
     }
 
     let base = without_suffix(base, COLLECT_SUFFIX);
-    let parts = split.parts(traj.n_frames(), &base.display().to_string())?;
+    // Seeded per system by its directory name, which does not depend on -o (review 2026-11-13,
+    // doubtful item turned fix, user decision: filter and merge alike)
+    let name = base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let parts = split.for_system(&name).parts(traj.n_frames(), &base.display().to_string())?;
     for (idx, (label, _)) in SPLIT_PARTS.iter().enumerate() {
         if parts[idx].is_empty() {
             continue;

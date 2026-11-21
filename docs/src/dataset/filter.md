@@ -195,7 +195,10 @@ clean/
 Membership is drawn from a **shuffled** order. Taking the tail instead would
 hand the test set one contiguous stretch of a single state — the end of the
 run. Each part is then written back in frame order, so the same `--seed`
-reproduces the same files byte for byte.
+reproduces the same files byte for byte. The order of each system is drawn from
+`--seed` mixed with the system's name (its output directory, without `.db`), so
+two systems of equal frame count do not get the same frame numbers, and a system
+keeps its split whatever `-o` or the other inputs are.
 
 A share too small to reach one frame still gets one: asking for a validation
 set and receiving an empty one is worse than a rounding surprise. A split that

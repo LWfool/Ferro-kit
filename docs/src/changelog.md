@@ -26,6 +26,10 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- `ferro dataset filter --ratio` and `merge --ratio` draw each system's split from `--seed`
+  mixed with the system's name, so systems of equal frame count no longer get the same frame
+  numbers in valid / test. **A split made before this changes with the same `--seed`**; keep the
+  old split files rather than regenerating them if they must stay the same.
 - Integer columns are written as integers: `frame` / `step` of `ferro dataset inspect`'s
   `_info.csv`, `count` of `ferro traj angle`, `n_bonds` / `formed` / `broken` of the `bondlife`
   events table (`465` where they wrote `4.6500000000e2`); an empty field still means missing.

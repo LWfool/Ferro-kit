@@ -133,8 +133,8 @@ extxyz file has no sets to put them on.
 
 `--ratio 8:1:1` is train:valid:test and `9:1` is train:test, exactly as in
 `ferro dataset filter`: the numbers are weights rather than fractions,
-membership comes from the shuffled order, each part is written in frame order,
-and the suffix `.train` / `.valid` / `.test` goes on the output name.
+membership comes from the shuffled order (seeded per group by its name), each part
+is written in frame order, and the suffix `.train` / `.valid` / `.test` goes on the output name.
 
 Three combinations are refused before the first system is read:
 
