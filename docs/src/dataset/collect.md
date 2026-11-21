@@ -453,9 +453,12 @@ sets/run1  (2 file(s), 1021 frames)
   run1/b.out   steps 500-900   401 kept, 0 dropped
 ```
 
-Two files whose spans are **exactly the same** are not a restart but one run collected
-twice (a copied or renamed log). Their frames are still both kept, and a `FerroWarning`
-on the second names the first, so you can leave one out.
+Two files with the same span, the same number of frames and the same first frame (energy
+and positions) are one run collected twice (a copied or renamed log). Their frames are
+still both kept, and a `FerroWarning` on the second names the first, so you can leave one
+out. The span alone does not decide it: vasprun.xml and QE MD steps are numbered by ferro
+from 1 / 0, and an OUTCAR or a CP2K run restarted without a checkpoint counts from the
+start again, so two restarts of equal length share a span with different frames.
 
 Two files of **different composition** in one directory are an error naming both
 files, not a frame-dropping event: a `type.raw` is written once per directory, so

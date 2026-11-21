@@ -289,6 +289,16 @@ fn collect_warns_on_two_files_of_one_step_span() {
                       "--mkdir"]);
     assert!(two.status.success(), "{}", text(&two.stderr));
     let err = text(&two.stderr);
-    assert!(err.contains("b.out: FerroWarning: steps") && err.contains(&format!(
-        "are exactly those of {}", d.join("run/a.out").display())), "{err}");
+    assert!(err.contains(&format!("b.out: FerroWarning: repeats {}: steps", d.join("run/a.out").display())),
+            "{err}");
+    // An equal-length restart counted from the start again shares the span, not the frames
+    let restart = std::fs::read_to_string(md).unwrap()
+        .replacen("-2059.593202975265285", "-2059.590000000000000", 1);
+    std::fs::write(d.join("run/b.out"), restart).unwrap();
+    let other = ferro(&["dataset", "collect", "-i", d.join("run/a.out").to_str().unwrap(),
+                        "-i", d.join("run/b.out").to_str().unwrap(), "-o", d.join("db3").to_str().unwrap(),
+                        "--mkdir"]);
+    assert!(other.status.success(), "{}", text(&other.stderr));
+    assert!(text(&other.stdout).matches("steps ").count() >= 2, "{}", text(&other.stdout));
+    assert!(!text(&other.stderr).contains("repeats"), "{}", text(&other.stderr));
 }
