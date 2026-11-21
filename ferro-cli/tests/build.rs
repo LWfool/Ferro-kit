@@ -151,7 +151,7 @@ fn supercell_dry_run_needs_no_output_directory_or_format() {
 fn supercell_min_atoms_over_the_cap_fails_before_reading() {
     let out = ferro(&["build", "supercell", "-i", "no_such_file.cif", "--min-atoms", "200000000"]);
     let err = String::from_utf8_lossy(&out.stderr);
-    assert_ne!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(1));
     assert!(err.contains("--min-atoms must be at most") && !err.contains("no_such_file"), "{err}");
 }
 

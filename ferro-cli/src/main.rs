@@ -322,9 +322,14 @@ mod help_sync {
                 if UNDOCUMENTED.iter().any(|(p, o)| p == path && *o == long) {
                     continue;
                 }
-                // 页里写短名（`-a ELEM`、`-o SUFFIX`）也算写了 —— 要断言的是
-                // 这个参数被交代过,不是它以哪种拼法出现
-                let named = text.contains(&format!("--{long}"))
+                // A short name on the page (`-a ELEM`, `-o SUFFIX`) counts too: what is asserted
+                // is that the option is described, not how it is spelled. The long name counts
+                // only as a whole word of the parameter table: `--dr` used to pass on
+                // `--drop-partial`, or on an Examples line (review 2026-11-13 C5-19)
+                let whole = |t: &str, needle: &str| t.match_indices(needle).any(|(i, _)| {
+                    !t[i + needle.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
+                });
+                let named = whole(&table, &format!("--{long}"))
                     || arg.get_short().is_some_and(|c| table.contains(&format!("-{c} ")));
                 assert!(
                     named,

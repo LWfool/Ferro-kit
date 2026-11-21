@@ -14,7 +14,10 @@ fn the_command_name_alone_prints_its_page() {
     for args in [&["traj", "gr"][..], &["map", "chg-sdf"], &["dataset", "merge"], &["net"], &["info"]] {
         let out = ferro(args);
         assert!(out.status.success(), "{args:?}");
-        assert!(!out.stdout.is_empty(), "{args:?} printed no page");
+        // Its own page, not any text: the first line names the command (review 2026-11-13 C5-19)
+        let page = String::from_utf8_lossy(&out.stdout);
+        let title = format!("ferro {} \u{2014} ", args.join(" "));
+        assert!(page.starts_with(&title), "{args:?} printed another page: {page}");
     }
 }
 
@@ -28,7 +31,7 @@ fn options_without_an_input_fail() {
         &["convert", "-o", "out"],
     ] {
         let out = ferro(args);
-        assert!(!out.status.success(), "{args:?} exited 0");
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(err.contains("no input"), "{args:?}: {err}");
     }
