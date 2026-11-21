@@ -205,9 +205,10 @@ command line alike; regenerate it rather than migrating it.
 - `ferro dataset collect`: two files of one system with the same step span, frame count and
   first frame (one run collected twice) get a warning naming the first; their frames are
   still both kept.
-- Writing a structure with a cell to plain XYZ (`ferro convert`, `ferro build supercell` /
-  `vacuum`, ferro-py `write`) notes that the cell is dropped and to write extxyz or POSCAR to
-  keep it; a supercell or slab used to lose its periodicity without a word.
+- Writing a structure with a periodic cell to plain XYZ (`ferro convert`, `ferro build
+  supercell` / `vacuum`, ferro-py `write`) notes that the cell is dropped and to write extxyz
+  (or POSCAR, for one structure) to keep it; a supercell or slab used to lose its periodicity
+  without a word.
 - `ferro-py conv analyze`: a job directory where the output read is not the only candidate gets a
   `FerroNote` naming it: an earlier file was unreadable (a fresh `cp2k.out` that failed beside a
   stale `old.out`), or, for CP2K and QE, a later one is readable too. The first readable file

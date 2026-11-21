@@ -417,12 +417,17 @@ pub fn write_numbered(
     }
     // XYZ is the one written format without a cell: a supercell or a slab written to it
     // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
+    // A molecule in a box (pbc all false) loses no periodicity; POSCAR is one file per frame,
+    // so a trajectory is pointed at extxyz alone
     if format == Format::Xyz {
-        let with_cell = traj.frames.iter().filter(|f| f.cell.is_some()).count();
-        if with_cell > 0 {
+        let periodic = traj.frames.iter().filter(|f| f.cell.is_some() && f.pbc.contains(&true)).count();
+        if periodic > 0 {
+            let (what, keep) = match traj.n_frames() {
+                1 => ("the cell is".to_string(), "extxyz or POSCAR"),
+                n => (format!("the cells of {periodic} of {n} frames are"), "extxyz"),
+            };
             warnings.push(Notice::note(None, format!(
-                "XYZ stores no cell: the cell of {with_cell} of {} frames is dropped; \
-                 write extxyz or POSCAR to keep it", traj.n_frames())));
+                "XYZ stores no cell: {what} dropped; write {keep} to keep it")));
         }
     }
     if format.multi_frame() || traj.n_frames() <= 1 {
@@ -615,21 +620,32 @@ mod tests {
         assert_eq!(read_plain(&one[0]).unwrap().n_frames(), 3);
     }
 
-    /// XYZ drops the cell, and says so; a frame without a cell, or a format with one, is silent.
+    /// XYZ drops the cell, and says so; a frame without a periodic cell, or a format with one, is silent.
     #[test]
     fn a_cell_written_to_xyz_is_noted_as_dropped() {
         let dir = tmp_dir("xyz_cell");
         let made = write(&one_atom_traj(), &dir.join("c.xyz"), &WriteOptions::default()).unwrap();
         assert_eq!(made.warnings.len(), 1);
         assert_eq!(made.warnings[0].level, crate::notice::Level::Note);
-        assert!(made.warnings[0].message.contains("the cell of 1 of 1 frames is dropped"), "{:?}", made.warnings);
+        assert!(made.warnings[0].message.ends_with("the cell is dropped; write extxyz or POSCAR to keep it"),
+                "{:?}", made.warnings);
+        // A trajectory is pointed at extxyz alone: POSCAR would be one file per frame
+        let mut two = one_atom_traj();
+        two.frames.push(two.frames[0].clone());
+        two.frames[1].pbc = [false; 3];
+        let made = write(&two, &dir.join("t.xyz"), &WriteOptions::default()).unwrap();
+        assert!(made.warnings[0].message.ends_with("the cells of 1 of 2 frames are dropped; write extxyz to keep it"),
+                "{:?}", made.warnings);
         let kept = write(&one_atom_traj(), &dir.join("c.extxyz"), &WriteOptions::default()).unwrap();
         assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
-        let mut bare = one_atom_traj();
-        bare.frames[0].cell = None;
-        bare.frames[0].pbc = [false; 3];
-        let none = write(&bare, &dir.join("n.xyz"), &WriteOptions::default()).unwrap();
-        assert!(none.warnings.is_empty(), "{:?}", none.warnings);
+        // No cell, or a molecule in a box (pbc all false): no periodicity is lost
+        for cell in [None, one_atom_traj().frames[0].cell.clone()] {
+            let mut bare = one_atom_traj();
+            bare.frames[0].cell = cell;
+            bare.frames[0].pbc = [false; 3];
+            let none = write(&bare, &dir.join("n.xyz"), &WriteOptions::default()).unwrap();
+            assert!(none.warnings.is_empty(), "{:?}", none.warnings);
+        }
     }
 
     /// A left-handed cell reaches LAMMPS as its mirror image: the box is right-handed by

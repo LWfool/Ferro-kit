@@ -131,7 +131,8 @@ fn read(
 /// POSCAR whatever its extension, and `path` may have none (`"POSCAR"`, format="vasp").
 /// xyz, extxyz, pdb, lammpstrj/dump hold a whole trajectory; cif, vasp/poscar/pos
 /// and data/lmp/lammps hold one structure, so several frames go to one file each,
-/// numbered by frame (`conf.cif` -> `conf_0000.cif`, ...). The inputs and
+/// numbered by frame (`conf.cif` -> `conf_0000.cif`, ...). xyz stores no cell: a frame
+/// with a periodic cell gets a FerroNote that it is dropped. The inputs and
 /// program outputs are read-only. A trajectory with velocities / forces written to a
 /// dump needs `units` ("real" / "metal"). A charge / magnetic-moment column that only
 /// some atoms of a frame carry is an error, never filled with 0; `drop_partial=True`
