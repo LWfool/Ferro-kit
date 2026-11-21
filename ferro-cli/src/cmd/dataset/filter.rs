@@ -421,6 +421,7 @@ fn filter_one(
         write_split(
             &traj.subset(&result.keep),
             &out_root.join(rel),
+            rel,
             &filter_split(args)?,
             args.out_type,
             args.set_size,

@@ -209,6 +209,7 @@ fn merge_group(
             write_split(
                 &mixed,
                 &dest,
+                Path::new(&format!("{name}{suffix}")),
                 &split,
                 args.out_type,
                 args.set_size,

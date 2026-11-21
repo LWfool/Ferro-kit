@@ -201,10 +201,11 @@ fn without_suffix(base: &Path, suffix: &str) -> PathBuf {
 /// Unsplit output still gets `.train`: everything `filter` and `merge` write is meant
 /// for training unless a split says otherwise, and an unlabelled directory downstream is
 /// one nobody can place. A name that already ends in a split suffix keeps it — appending
-/// would give `sysA.train.train`.
+/// would give `sysA.train.train`. `system` is `base` relative to `-o`; it seeds the split.
 fn write_split(
     traj: &Trajectory,
     base: &Path,
+    system: &Path,
     split: &Split,
     ty: OutType,
     set_size: usize,
@@ -218,10 +219,16 @@ fn write_split(
     }
 
     let base = without_suffix(base, COLLECT_SUFFIX);
-    // Seeded per system by its directory name, which does not depend on -o (review 2026-11-13,
-    // doubtful item turned fix, user decision: filter and merge alike)
-    let name = base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let parts = split.for_system(&name).parts(traj.n_frames(), &base.display().to_string())?;
+    // Seeded per system by its path under -o, without `.db` / `.train`, so neither -o nor the
+    // suffix the input came with changes the draw, and a/md and b/md differ (review 2026-11-13,
+    // doubtful item turned fix, user decision: filter and merge alike; the leaf name alone
+    // made nested systems of one name collide). Hashed as bytes, not lossily as text
+    let system = without_suffix(&without_suffix(system, COLLECT_SUFFIX), TRAIN_SUFFIX);
+    if system.as_os_str().is_empty() {
+        bail!("{}: no system name under -o to seed the split with", base.display());
+    }
+    let parts = split.for_system(system.as_os_str().as_encoded_bytes())
+        .parts(traj.n_frames(), &base.display().to_string())?;
     for (idx, (label, _)) in SPLIT_PARTS.iter().enumerate() {
         if parts[idx].is_empty() {
             continue;
@@ -450,6 +457,27 @@ mod tests {
         assert!(err.contains("held-out"), "{err}");
         assert_eq!(without_suffix(Path::new("o/sysA.train"), TRAIN_SUFFIX), PathBuf::from("o/sysA"));
         assert_eq!(without_suffix(Path::new("o/sysA"), TRAIN_SUFFIX), PathBuf::from("o/sysA"));
+    }
+
+    /// Review of 754fd5f: a split is seeded by the system's path under -o, without `.db` /
+    /// `.train`. Two nested systems of one leaf name draw differently; the suffix the input
+    /// came with does not change the draw.
+    #[test]
+    fn the_split_is_seeded_by_the_system_path_under_o() {
+        let traj = super::test_ids::id_system(&(0..40).collect::<Vec<_>>(), &[0, 1, 2]);
+        let split = Split::parse("8:1:1", DEFAULT_SEED).unwrap();
+        let root = std::env::temp_dir().join(format!("ferro_split_seed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let test_energies = |rel: &str, stem: &str| -> Vec<f64> {
+            write_split(&traj, &root.join(rel), Path::new(rel), &split, OutType::Deepmd, 5000, true).unwrap();
+            read_deepmd_npy(&root.join(format!("{stem}.test"))).unwrap().0
+                .frames.iter().map(|f| f.energy.unwrap()).collect()
+        };
+        let a = test_energies("a/md.db", "a/md");
+        assert_eq!(a.len(), 4);
+        assert_ne!(a, test_energies("b/md.db", "b/md"), "a/md and b/md drew the same test frames");
+        assert_eq!(a, test_energies("a/md.train", "a/md"), "the input's suffix changed the draw");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// 不叠加:名字已经以划分后缀结尾时不再追加。

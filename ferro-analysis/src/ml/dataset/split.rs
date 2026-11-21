@@ -79,8 +79,8 @@ impl Split {
     /// equal frame count do not draw the same frame numbers. The name is hashed with FNV-1a,
     /// fixed by its definition (std's hasher may change between Rust versions, and the same
     /// seed would no longer reproduce a split).
-    pub fn for_system(&self, name: &str) -> Split {
-        let h = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    pub fn for_system(&self, name: &[u8]) -> Split {
+        let h = name.iter().copied().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         Split { seed: self.seed ^ h, ..*self }
     }
 
@@ -182,12 +182,12 @@ mod tests {
     #[test]
     fn systems_of_one_frame_count_draw_different_frames() {
         let s = split_of("8:1:1");
-        let a = s.for_system("sysA").parts(100, "x").unwrap();
-        assert_eq!(a, s.for_system("sysA").parts(100, "x").unwrap(), "one name, one split");
-        assert_ne!(a[2], s.for_system("sysB").parts(100, "x").unwrap()[2]);
+        let a = s.for_system(b"sysA").parts(100, "x").unwrap();
+        assert_eq!(a, s.for_system(b"sysA").parts(100, "x").unwrap(), "one name, one split");
+        assert_ne!(a[2], s.for_system(b"sysB").parts(100, "x").unwrap()[2]);
         // FNV-1a of "a" (its published test vector) and seed 0: pinned, a change would
         // silently redraw every split made so far
-        assert_eq!(Split::off(0).for_system("a").seed, 0xaf63_dc4c_8601_ec8c);
+        assert_eq!(Split::off(0).for_system(b"a").seed, 0xaf63_dc4c_8601_ec8c);
     }
 
     #[test]
