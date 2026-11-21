@@ -403,3 +403,101 @@ def test_expand_inputs_takes_an_existing_name_literally_and_drops_duplicates(tmp
     assert cli.expand_inputs([str(tmp_path / "a1.xyz"), other, str(tmp_path / "a?.xyz")]) \
         == [str(tmp_path / "a1.xyz")]
     assert "2 duplicate input(s) skipped" in capsys.readouterr().err
+
+
+# Review 2026-11-13 C6-11: every figure is drawn once through the command, its products
+# written and its numbers recorded; until then only gr and parts of msd / net were run
+
+def plot_run(tmp_path, args, capsys):
+    """Run ``ferro-py plot ARGS -o OUT --mkdir``; (exit code, OUT, stderr)."""
+    out = tmp_path / "figs"
+    code = cli.main(["plot", *args, "-o", str(out), "--mkdir"])
+    return code, out, capsys.readouterr().err
+
+
+def quantities(path):
+    """The ``quantity`` column of a figure's _data.csv, counted."""
+    from collections import Counter
+    rows = path.read_text().splitlines()[1:]
+    return Counter(r.split(",")[3] for r in rows)
+
+
+SQ_CSV = """\
+file,q,total_xrd,total_neutron,P-O_sq,P-O_xrd,P-O_neutron
+a,1.0,0.5,0.6,0.9,0.1,0.2
+a,2.0,1.1,1.2,1.0,0.3,0.4
+"""
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_plot_sq_draws_both_totals_and_names_a_missing_one(tmp_path, capsys):
+    (tmp_path / "sq.csv").write_text(SQ_CSV)
+    code, out, err = plot_run(tmp_path, ["sq", "-i", str(tmp_path / "sq.csv")], capsys)
+    assert code == 0, err
+    assert {p.name for p in out.iterdir()} >= {"sq.pdf", "sq.png", "sq_data.csv"}
+    assert quantities(out / "sq_data.csv") == {"total_neutron": 2, "total_xrd": 2}, "partials not drawn"
+    # --weighting xrd leaves total_neutron out: the error says how to get it
+    (tmp_path / "sq.csv").write_text(SQ_CSV.replace(",total_neutron", "").replace(",0.6", "").replace(",1.2", ""))
+    code, _, err = plot_run(tmp_path, ["sq", "-i", str(tmp_path / "sq.csv")], capsys)
+    assert code == 1 and "no 'total_neutron' column" in err and "--weighting both" in err, err
+
+
+ANGLE_CSV = """\
+file,angle,end_a,center,end_c,count,p
+a,100.0,O,P,O,3,0.01
+a,110.0,O,P,O,9,0.03
+b,100.0,O,P,O,2,0.02
+b,110.0,O,P,O,8,0.04
+"""
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_plot_angle_draws_each_input_and_refuses_two_triplets(tmp_path, capsys):
+    (tmp_path / "angle_O-P-O.csv").write_text(ANGLE_CSV)
+    code, out, err = plot_run(tmp_path, ["angle", "-i", str(tmp_path / "angle_O-P-O.csv")], capsys)
+    assert code == 0, err
+    assert quantities(out / "angle_data.csv") == {"p": 4}, "two inputs x two angles"
+    (tmp_path / "angle_O-P-O.csv").write_text(ANGLE_CSV.replace("b,110.0,O,P,O", "b,110.0,O,Al,O"))
+    code, _, err = plot_run(tmp_path, ["angle", "-i", str(tmp_path / "angle_O-P-O.csv")], capsys)
+    assert code == 1 and "holds 2 triplets" in err, err
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
+    header = ("# ferro msd\n# [inputs]\n"
+              "# file  status  t_lo  t_hi  slope  intercept  d_ang2_per_fs  d_err  r2\n"
+              "# a     ok      10    100   0.6    0.1        0.1            0.01   0.99\n# ---\n")
+    rows = "".join(f"a,{t},{0.6 * t + 0.1}\n" for t in (1, 10, 50, 100, 200))
+    (tmp_path / "msd_all.csv").write_text(header + "file,time,msd\n" + rows)
+    code, out, err = plot_run(tmp_path, ["msd", "-i", str(tmp_path / "msd_all.csv")], capsys)
+    assert code == 0, err
+    q = quantities(out / "msd_data.csv")
+    assert q["msd"] == 5 and q["fit"] > 0, q
+    fit = [r.split(",") for r in (out / "msd_data.csv").read_text().splitlines()[1:] if ",fit," in r]
+    scale = {float(r[4]) / t for r, t in zip((fit[0], fit[-1]), (10, 100))}
+    assert len(scale) == 1, "the fit line spans t_lo..t_hi only, in the figure's time unit"
+
+
+NET_TABLES_CSV = {
+    "qn": ("network_qn.csv", "file,label,former,qn,count,fraction,sd\n"
+                             "a,P-Q1,P,1,30,0.3,0\na,P-Q2,P,2,70,0.7,0\n"),
+    "cn": ("network_coordination.csv", "file,element,cn,count,fraction,sd\n"
+                                       "a,Al,4,20,0.4,0\na,Al,5,30,0.6,0\n"),
+    # Two formers: with one, every linkage is 100 % and bridge has nothing to draw
+    "bridge": ("network_linkage.csv",
+               "# ferro net\n# [inputs]\n# file  status\n# a     ok\n# ---\n"
+               "file,linkage,ligand,elem_a,qn_a,cn_a,elem_b,qn_b,cn_b,n_formers,count,fraction,sd\n"
+               "a,Al_1-O-P_2,O,Al,1,4,P,2,4,2,40,0.4,0\na,P_2-O-P_2,O,P,2,4,P,2,4,2,60,0.6,0\n"),
+}
+NET_TABLES_CSV["linkmap"] = NET_TABLES_CSV["bridge"]
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+@pytest.mark.parametrize("table", ["qn", "cn", "bridge", "linkmap"])
+def test_plot_net_draws_every_figure(tmp_path, capsys, table):
+    name, text = NET_TABLES_CSV[table]
+    (tmp_path / name).write_text(text)
+    code, out, err = plot_run(tmp_path, ["net", table, "-i", str(tmp_path / name)], capsys)
+    assert code == 0, err
+    assert {p.name for p in out.iterdir()} >= {f"net_{table}.pdf", f"net_{table}.png", f"net_{table}_data.csv"}
+    assert sum(quantities(out / f"net_{table}_data.csv").values()) > 0, "nothing recorded"
