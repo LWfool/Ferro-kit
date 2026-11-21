@@ -113,8 +113,10 @@ For each structure and value, against the same structure at the reference:
 
 The last complete step of each output is used. Each job directory is searched in the order
 `OUTCAR`, `vasprun.xml` (VASP), `cp2k.out`, `*.out`, `*.log` (CP2K), `pw.out`, `*.out` (QE),
-and the first readable file is taken; when another is readable too, a `FerroNote` on stderr
-names the one used. A job that cannot be compared
+the matches of a wildcard in name order, and the first readable file is taken. A `FerroNote`
+on stderr names the one used when a file before it was unreadable (a fresh output that
+failed beside a stale one that reads) or, for CP2K and QE, another after it is readable too;
+VASP's `OUTCAR` and `vasprun.xml` are one run's two files and need no note. A job that cannot be compared
 says why in `status`: `no output`, `SCF not converged`, `no complete step`,
 `no forces` (forces are always compared), `unreadable (…)`, or `reference …` when the reference job is the one missing.
 

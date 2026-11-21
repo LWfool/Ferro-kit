@@ -222,6 +222,10 @@ def test_read_result_finds_outputs(tmp_path):
     # A second readable output: the first is used, and the note says so
     shutil.copy(FIXTURES / "cp2k_sp_v61.out", tmp_path / "old.out")
     assert conv.read_result(tmp_path, "cp2k")[4] == "read cp2k.out; old.out also readable, not used"
+    # The fresh output fails and a stale one reads: the note says which was skipped
+    (tmp_path / "cp2k.out").write_text("not an output\n")
+    status, note = conv.read_result(tmp_path, "cp2k")[3:]
+    assert status == "ok" and note.startswith("cp2k.out unreadable (") and note.endswith("; read old.out"), note
     assert conv.read_result(tmp_path / "missing", "vasp")[3] == "no output"
     (tmp_path / "OUTCAR").write_text("not an outcar\n")
     assert conv.read_result(tmp_path, "vasp")[3].startswith("unreadable"), "读不了的输出说明原因"
@@ -249,12 +253,17 @@ def test_analyze_cli(tmp_path, capsys):
     fake_test(tmp_path)
     shutil.rmtree(tmp_path / "encut_500" / "s")
     (tmp_path / "encut_500" / "s").mkdir()
+    # OUTCAR beside vasprun.xml is one run's two files: no note
+    shutil.copy(SP[2].parent / "vasprun.xml", tmp_path / "encut_600" / "s")
+    # An OUTCAR that fails, vasprun.xml read instead: noted
     shutil.copy(SP[0].parent / "vasprun.xml", tmp_path / "encut_400" / "s")
+    (tmp_path / "encut_400" / "s" / "OUTCAR").write_text("not an outcar\n")
     assert cli.main(["conv", "analyze", str(tmp_path), "--df-rms", "1e9", "--df-max", "1e9",
                      "--de", "1e9", "--dp", "1e9"]) == 1, "有任务缺输出时退出码 1"
     out = capsys.readouterr()
-    assert out.err == (f"{tmp_path / 'encut_400' / 's'}: FerroNote: "
-                       "read OUTCAR; vasprun.xml also readable, not used\n")
+    lines = out.err.splitlines()
+    assert len(lines) == 1 and lines[0].startswith(f"{tmp_path / 'encut_400' / 's'}: FerroNote: OUTCAR unreadable (")
+    assert lines[0].endswith("; read vasprun.xml"), lines
     printed = out.out
     assert "500 s: no output" in printed
     assert "First value within every threshold: 400" in printed

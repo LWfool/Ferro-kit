@@ -156,7 +156,9 @@ def read_result(directory, software):
     """Job directory → (energy eV, forces [(x,y,z)], pressure kbar, status, note).
 
     Numbers are None when nothing could be read, and the status says why. The first readable
-    output is used; the note names it when another candidate is readable too, else None.
+    output is used; the note names it when a candidate before it was unreadable or another
+    after it is readable too, else None. VASP's OUTCAR and vasprun.xml are one run's two
+    files, so a readable vasprun.xml beside the OUTCAR used is no ambiguity.
     """
     directory = Path(directory)
     candidates = []
@@ -166,21 +168,25 @@ def read_result(directory, software):
     candidates = list(dict.fromkeys(candidates))
     if not candidates:
         return None, None, None, "no output", None
-    last_error = None
+    skipped = []
     for k, path in enumerate(candidates):
         try:
             traj, stats = ferro.read_output(str(path))
         except ferro.FerroError as e:
-            last_error = str(e)
+            skipped.append((path.name, str(e)))
             continue
-        others = []
-        for other in candidates[k + 1:]:
-            try:
-                ferro.read_output(str(other))
-                others.append(other.name)
-            except ferro.FerroError:
-                pass
-        note = f"read {path.name}; {', '.join(others)} also readable, not used" if others else None
+        # A fresh output that fails beside a stale one that reads is the case to say out
+        # loud: the stale run's numbers would be compared without a word
+        parts = [f"{name} unreadable ({error})" for name, error in skipped] + [f"read {path.name}"]
+        if software != "vasp":
+            for other in candidates[k + 1:]:
+                try:
+                    ferro.read_output(str(other))
+                except ferro.FerroError:
+                    continue
+                parts.append(f"{other.name} also readable, not used")
+                break
+        note = "; ".join(parts) if len(parts) > 1 else None
         if len(traj) == 0:
             status = "SCF not converged" if stats.get("scf_failed") else "no complete step"
             return None, None, None, status, note
@@ -192,7 +198,7 @@ def read_result(directory, software):
             # forces are always compared (the dF thresholds): an energy-only row would pass on dE alone
             return traj.energy(f), None, pressure, "no forces", note
         return traj.energy(f), forces, pressure, "ok", note
-    return None, None, None, f"unreadable ({last_error})", None
+    return None, None, None, f"unreadable ({skipped[-1][1]})", None
 
 
 def compare(manifest, out_dir, ref=None, thresholds=None):

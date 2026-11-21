@@ -208,9 +208,10 @@ command line alike; regenerate it rather than migrating it.
 - Writing a structure with a cell to plain XYZ (`ferro convert`, `ferro build supercell` /
   `vacuum`, ferro-py `write`) notes that the cell is dropped and to write extxyz or POSCAR to
   keep it; a supercell or slab used to lose its periodicity without a word.
-- `ferro-py conv analyze`: a job directory with more than one readable output (`cp2k.out` and an
-  `old.out`, `OUTCAR` and `vasprun.xml`) gets a `FerroNote` naming the one read; the first was
-  taken silently.
+- `ferro-py conv analyze`: a job directory where the output read is not the only candidate gets a
+  `FerroNote` naming it: an earlier file was unreadable (a fresh `cp2k.out` that failed beside a
+  stale `old.out`), or, for CP2K and QE, a later one is readable too. The first readable file
+  was taken silently.
 - ferro-py CP2K jobs: a basis or potential whose name starts with a digit (`6-31G*`) is read
   from the data file; it used to be skipped, and the job failed as if the element had no entry.
   Under GPW such a name has no `-qN` to pair a potential by: give it in `[cp2k.kinds]` with
