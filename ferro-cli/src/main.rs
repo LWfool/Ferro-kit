@@ -311,9 +311,16 @@ mod help_sync {
     fn every_option_appears_on_its_page() {
         for (path, fname) in PAGES {
             let text = page(fname);
-            // A short name counts only in the parameter table: `-o ` in an Examples line is
-            // a use, not a description (review 2026-10-30 A5-L3)
-            let table: String = option_blocks(&text).iter().flatten().copied().collect::<Vec<_>>().join("\n");
+            // A name counts only where a row names its option: the `-` words of the option
+            // column (columns 2-25 of a block's first line; `-a ELEM  -b ELEM` names two).
+            // `-o ` in an Examples line is a use, not a description (review 2026-10-30 A5-L3);
+            // `--dr` used to pass on `--drop-partial`, `--r-bond` on the `[--r-bond]` default of
+            // `--r-break`'s row (review 2026-11-13 C5-19 and its review)
+            let names: Vec<String> = option_blocks(&text).iter()
+                .flat_map(|b| b[0].chars().take(25).collect::<String>().split_whitespace()
+                    .filter(|w| w.starts_with('-')).map(|w| w.trim_end_matches(',').to_string())
+                    .collect::<Vec<_>>())
+                .collect();
             for arg in subcommand(path).get_arguments() {
                 let Some(long) = arg.get_long() else { continue };
                 if long == "help" || long == "version" {
@@ -323,14 +330,9 @@ mod help_sync {
                     continue;
                 }
                 // A short name on the page (`-a ELEM`, `-o SUFFIX`) counts too: what is asserted
-                // is that the option is described, not how it is spelled. The long name counts
-                // only as a whole word of the parameter table: `--dr` used to pass on
-                // `--drop-partial`, or on an Examples line (review 2026-11-13 C5-19)
-                let whole = |t: &str, needle: &str| t.match_indices(needle).any(|(i, _)| {
-                    !t[i + needle.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
-                });
-                let named = whole(&table, &format!("--{long}"))
-                    || arg.get_short().is_some_and(|c| table.contains(&format!("-{c} ")));
+                // is that the option is described, not how it is spelled
+                let named = names.contains(&format!("--{long}"))
+                    || arg.get_short().is_some_and(|c| names.contains(&format!("-{c}")));
                 assert!(
                     named,
                     "`ferro {}` takes --{long} but {fname} never mentions it; \

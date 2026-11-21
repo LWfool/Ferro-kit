@@ -1,7 +1,7 @@
 //! Every message outside the products is one stderr line, `<source>[:<line>]: <category>: <message>`
 //! (see `src/report.rs`); stdout keeps results and progress only.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn ferro(args: &[&str]) -> Output {
@@ -64,12 +64,32 @@ fn gr_input_without_the_pair_is_skipped_and_named() {
     assert!(!files.is_empty() && files.iter().all(|f| *f == "43Z43P15A_NPT_5"), "{files:?}");
 }
 
+/// The last two frames of a dump as extended XYZ under the dump's stem, with velocities and
+/// forces (no fixture has them), so vacf and the velocity / force maps can run too. The NVT
+/// dump's step gap changes before its last two frames.
+fn with_motion(dump: &str, dir: &Path) -> String {
+    let mut t = ferro_io::read(Path::new(dump), &ferro_io::ReadOptions::default()).unwrap().0;
+    t.frames.drain(..t.frames.len() - 2);
+    for (k, f) in t.frames.iter_mut().enumerate() {
+        let v: Vec<_> = (0..f.n_atoms()).map(|i| nalgebra::Vector3::new(1e-3 * (i + k) as f64, 0.0, 0.0)).collect();
+        f.set_velocities(Some(v.clone())).unwrap();
+        f.set_forces(Some(v)).unwrap();
+    }
+    let path = dir.join(format!("{}.extxyz", Path::new(dump).file_stem().unwrap().to_str().unwrap()));
+    ferro_io::write(&t, &path, &ferro_io::WriteOptions::default()).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
 /// Review 2026-11-13 C5-19: what C5-1 fixed for `gr` holds for every command that selects
 /// elements: an input without them fails alone, named, and the product holds the others.
 #[test]
 fn an_input_without_the_selection_is_skipped_by_every_selecting_command() {
-    let nvt = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/70Z30P00A_NVT_5.lammpstrj");
-    let cases: [(&[&str], &str, &str); 5] = [
+    let inputs = scratch("select_inputs");
+    let npt = with_motion(NPT, &inputs);
+    let nvt = with_motion(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/70Z30P00A_NVT_5.lammpstrj"), &inputs);
+    let failed = |err: &str, why: &str| err.lines().any(|l| l.starts_with(&format!("{nvt}: FerroError: "))
+                                                          && l.contains(why) && l.ends_with("; skipped"));
+    let cases: [(&[&str], &str, &str); 6] = [
         (&["angle", "-a", "Al", "-b", "O", "-c", "Al"], "angle_Al-O-Al.csv", "triplet 'Al-O-Al' not found"),
         (&["msd", "--dt", "1", "--elements", "Al"], "msd_Al.csv", "no atom of element Al"),
         (&["vanhove", "--dt", "1", "--elements", "Al", "--tau", "1"], "vanhove_Al.csv", "no atom of element Al"),
@@ -77,23 +97,31 @@ fn an_input_without_the_selection_is_skipped_by_every_selecting_command() {
          "no atom of element Al"),
         (&["bondlife", "--center", "Al", "--neighbor", "O", "--r-bond", "2.2", "--dt", "1"], "bondlife_Al-O.csv",
          "no atom of element Al"),
+        (&["vacf", "--dt", "1", "--elements", "Al"], "vacf_Al.csv", "no atom of element Al"),
     ];
     for (args, product, why) in cases {
         let d = scratch(&format!("select_{}", args[0]));
-        // The last two frames: the NVT file's step gap changes before them
         let mut all = vec!["traj"];
         all.extend_from_slice(args);
-        all.extend_from_slice(&["-i", NPT, nvt, "--last-n", "2", "-o", d.to_str().unwrap()]);
+        all.extend_from_slice(&["-i", &npt, &nvt, "-o", d.to_str().unwrap()]);
         let out = ferro(&all);
         assert_eq!(out.status.code(), Some(1), "{}: {}", args[0], text(&out.stderr));
-        let err = text(&out.stderr);
-        assert!(err.lines().any(|l| l.starts_with(&format!("{nvt}: FerroError: "))
-                                    && l.contains(why) && l.ends_with("; skipped")), "{}: {err}", args[0]);
+        assert!(failed(&text(&out.stderr), why), "{}: {}", args[0], text(&out.stderr));
         // Data rows only: the `[inputs]` block lists the failed input with its reason
         let csv = std::fs::read_to_string(d.join(product)).unwrap();
         let files: Vec<&str> = csv.lines().filter(|l| !l.starts_with('#')).skip(1)
             .map(|l| l.split(',').next().unwrap()).collect();
         assert!(!files.is_empty() && files.iter().all(|f| *f == "43Z43P15A_NPT_5"), "{}: {files:?}", args[0]);
+    }
+    // The maps write one product per input: only the NPT one
+    for mode in ["density", "velocity", "force", "radius"] {
+        let d = scratch(&format!("select_map_{mode}"));
+        let out = ferro(&["map", mode, "--elements", "Al", "-i", &npt, &nvt, "-o", d.to_str().unwrap()]);
+        assert_eq!(out.status.code(), Some(1), "{mode}: {}", text(&out.stderr));
+        assert!(failed(&text(&out.stderr), "no atom of element Al"), "{mode}: {}", text(&out.stderr));
+        let made: Vec<String> = std::fs::read_dir(&d).unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(!made.is_empty() && made.iter().all(|n| n.contains("43Z43P15A_NPT_5")), "{mode}: {made:?}");
     }
 }
 
