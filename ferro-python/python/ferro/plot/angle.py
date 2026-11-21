@@ -76,5 +76,9 @@ def plot(inputs, outdir=None, suffix=None):
     """``angle[_<suffix>].pdf`` / ``.png`` / ``_data.csv`` in ``outdir``; returns their paths."""
     with common.style():
         frames = common.read_all(inputs)
+        # Before the context and the figure: a refused input writes no labels.csv and leaves
+        # no open figure behind (review of 753f240)
+        for _, df in frames:
+            triplet_of(df)
         ctx = common.context(frames, outdir)
         return common.save(build_figure(frames, ctx), common.product_name("angle", suffix), outdir, ctx)

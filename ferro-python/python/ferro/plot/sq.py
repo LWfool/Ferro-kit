@@ -42,10 +42,6 @@ CFG = {
 def build_row(df, axes, ctx, path):
     """Draw one product on the two panels of a row."""
     for ax, (col, ylabel) in zip(axes, CFG["panels"]):
-        if col not in df.columns:
-            raise ferro.FerroError(
-                f"{path} has no '{col}' column: that run's --weighting left it out; "
-                "run it again with --weighting both")
         if CFG["hline"] is not None:
             ax.axhline(CFG["hline"], **CFG["hline_kw"])
         for name in ctx.shown(df):
@@ -76,5 +72,13 @@ def plot(inputs, outdir=None, suffix=None):
     """``sq[_<suffix>].pdf`` / ``.png`` / ``_data.csv`` in ``outdir``; returns their paths."""
     with common.style():
         frames = common.read_all(inputs)
+        # Before the context and the figure: a refused input writes no labels.csv and leaves
+        # no open figure behind (review of 753f240)
+        for path, df in frames:
+            for col, _ in CFG["panels"]:
+                if col not in df.columns:
+                    raise ferro.FerroError(
+                        f"{path} has no '{col}' column: that run's --weighting left it out; "
+                        "run it again with --weighting both")
         ctx = common.context(frames, outdir)
         return common.save(build_figure(frames, ctx), common.product_name("sq", suffix), outdir, ctx)

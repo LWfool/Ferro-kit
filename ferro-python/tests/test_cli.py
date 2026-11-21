@@ -415,11 +415,17 @@ def plot_run(tmp_path, args, capsys):
     return code, out, capsys.readouterr().err
 
 
+def data_rows(path):
+    """A figure's _data.csv as dicts, read by column name (a quoted label may hold a comma)."""
+    import csv
+    with open(path, newline="") as f:
+        return list(csv.DictReader(f))
+
+
 def quantities(path):
-    """The ``quantity`` column of a figure's _data.csv, counted."""
+    """The ``quantity`` column of a curve figure's _data.csv, counted."""
     from collections import Counter
-    rows = path.read_text().splitlines()[1:]
-    return Counter(r.split(",")[3] for r in rows)
+    return Counter(r["quantity"] for r in data_rows(path))
 
 
 SQ_CSV = """\
@@ -436,10 +442,17 @@ def test_plot_sq_draws_both_totals_and_names_a_missing_one(tmp_path, capsys):
     assert code == 0, err
     assert {p.name for p in out.iterdir()} >= {"sq.pdf", "sq.png", "sq_data.csv"}
     assert quantities(out / "sq_data.csv") == {"total_neutron": 2, "total_xrd": 2}, "partials not drawn"
-    # --weighting xrd leaves total_neutron out: the error says how to get it
-    (tmp_path / "sq.csv").write_text(SQ_CSV.replace(",total_neutron", "").replace(",0.6", "").replace(",1.2", ""))
-    code, _, err = plot_run(tmp_path, ["sq", "-i", str(tmp_path / "sq.csv")], capsys)
-    assert code == 1 and "no 'total_neutron' column" in err and "--weighting both" in err, err
+    # --weighting xrd / neutron leave a total and its weighted partials out: the error says how
+    # to get them, before labels.csv is written or a figure opened
+    import matplotlib.pyplot as plt
+    shutil.rmtree(out)
+    for gone, cols in [("total_neutron", (3, 6)), ("total_xrd", (2, 5))]:
+        lines = [",".join(v for k, v in enumerate(l.split(",")) if k not in cols) for l in SQ_CSV.splitlines()]
+        (tmp_path / "sq.csv").write_text("\n".join(lines) + "\n")
+        open_before = plt.get_fignums()
+        code, _, err = plot_run(tmp_path, ["sq", "-i", str(tmp_path / "sq.csv")], capsys)
+        assert code == 1 and f"no '{gone}' column" in err and "--weighting both" in err, err
+        assert not (out / "labels.csv").exists() and plt.get_fignums() == open_before, "a refused run left traces"
 
 
 ANGLE_CSV = """\
@@ -457,9 +470,13 @@ def test_plot_angle_draws_each_input_and_refuses_two_triplets(tmp_path, capsys):
     code, out, err = plot_run(tmp_path, ["angle", "-i", str(tmp_path / "angle_O-P-O.csv")], capsys)
     assert code == 0, err
     assert quantities(out / "angle_data.csv") == {"p": 4}, "two inputs x two angles"
+    import matplotlib.pyplot as plt
+    shutil.rmtree(out)
     (tmp_path / "angle_O-P-O.csv").write_text(ANGLE_CSV.replace("b,110.0,O,P,O", "b,110.0,O,Al,O"))
+    open_before = plt.get_fignums()
     code, _, err = plot_run(tmp_path, ["angle", "-i", str(tmp_path / "angle_O-P-O.csv")], capsys)
     assert code == 1 and "holds 2 triplets" in err, err
+    assert not (out / "labels.csv").exists() and plt.get_fignums() == open_before, "a refused run left traces"
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
@@ -471,11 +488,12 @@ def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
     (tmp_path / "msd_all.csv").write_text(header + "file,time,msd\n" + rows)
     code, out, err = plot_run(tmp_path, ["msd", "-i", str(tmp_path / "msd_all.csv")], capsys)
     assert code == 0, err
-    q = quantities(out / "msd_data.csv")
-    assert q["msd"] == 5 and q["fit"] > 0, q
-    fit = [r.split(",") for r in (out / "msd_data.csv").read_text().splitlines()[1:] if ",fit," in r]
-    scale = {float(r[4]) / t for r, t in zip((fit[0], fit[-1]), (10, 100))}
-    assert len(scale) == 1, "the fit line spans t_lo..t_hi only, in the figure's time unit"
+    from ferro.plot import msd
+    assert quantities(out / "msd_data.csv") == {"msd": 5, "fit": 50}
+    fit = [float(r["x"]) for r in data_rows(out / "msd_data.csv") if r["quantity"] == "fit"]
+    scale = msd.TIME_SCALE[msd.CFG["time_unit"]]
+    assert fit[0] == pytest.approx(10 * scale) and fit[-1] == pytest.approx(100 * scale), \
+        "the fit line spans t_lo..t_hi only, in the figure's time unit"
 
 
 NET_TABLES_CSV = {
@@ -490,6 +508,13 @@ NET_TABLES_CSV = {
                "a,Al_1-O-P_2,O,Al,1,4,P,2,4,2,40,0.4,0\na,P_2-O-P_2,O,P,2,4,P,2,4,2,60,0.6,0\n"),
 }
 NET_TABLES_CSV["linkmap"] = NET_TABLES_CSV["bridge"]
+# (panel or category, percent, count) each figure records
+NET_DRAWN = {
+    "qn": {("Q1", 30.0, 30), ("Q2", 70.0, 70)},
+    "cn": {("CN = 4", 40.0, 20), ("CN = 5", 60.0, 30)},
+    "bridge": {("Al-O-P", 40.0, 40), ("P-O-P", 60.0, 60)},
+    "linkmap": {("Al-O-P", 100.0, 40), ("P-O-P", 100.0, 60)},
+}
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
@@ -500,4 +525,6 @@ def test_plot_net_draws_every_figure(tmp_path, capsys, table):
     code, out, err = plot_run(tmp_path, ["net", table, "-i", str(tmp_path / name)], capsys)
     assert code == 0, err
     assert {p.name for p in out.iterdir()} >= {f"net_{table}.pdf", f"net_{table}.png", f"net_{table}_data.csv"}
-    assert sum(quantities(out / f"net_{table}_data.csv").values()) > 0, "nothing recorded"
+    rows = data_rows(out / f"net_{table}_data.csv")
+    key = "panel" if table == "linkmap" else "category"
+    assert {(r[key], float(r["percent"]), int(r["count"])) for r in rows} == NET_DRAWN[table], rows
