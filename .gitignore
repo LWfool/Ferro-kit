@@ -44,3 +44,6 @@ ferro-python/python/ferro/*.so
 # macOS / Finder 复制出的副本（「名字 2」「名字 2.rs」），曾把 target 2/ 误提交进历史
 * [0-9]
 * [0-9].*
+
+# inspect products written beside fixtures (dataset collect --type inspect)
+tests/ferro_inspect/
