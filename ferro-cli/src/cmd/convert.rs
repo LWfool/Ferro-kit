@@ -81,16 +81,16 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     crate::batch::check_suffix(args.suffix.as_deref())?;
     // The old habit `-o out.extxyz` would now make a directory of that name, and the
     // reader of out.extxyz meets "is a directory" far from the command that did it.
-    // Only a -o yet to be made: an existing directory of any name is used as it is
-    if let Some(e) = dir.extension().filter(|_| !dir.exists()) {
-        if ferro_io::Format::from_name(Path::new(&format!("x.{}", e.to_string_lossy()))).is_some() {
-            bail!(
-                "-o is the output directory, and '{}' looks like a file name; products are named \
-                 after the input, e.g. `-o {} --format-out {ext}`",
-                dir.display(),
-                dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).display()
-            );
-        }
+    // Only a -o yet to be made: an existing directory of any name is used as it is.
+    // The whole name, as a reader would take it: `-o POSCAR` / `-o CONTCAR.relaxed` name a
+    // POSCAR by their start, not by an extension (review 2026-11-22 D6-3)
+    if !dir.exists() && ferro_io::Format::from_name(dir).is_some() {
+        bail!(
+            "-o is the output directory, and '{}' looks like a file name; products are named \
+             after the input, e.g. `-o {} --format-out {ext}`",
+            dir.display(),
+            dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).display()
+        );
     }
 
     // The product is named after the input: `traj.dump` -> DIR/traj.<EXT>, and a
@@ -537,8 +537,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let err = format!("{:#}", run(&cmd(Some("no_such_input.dump"), root.join("o").to_str())).unwrap_err());
         assert!(err.contains("cannot open"), "{err}");
-        let err = format!("{:#}", run(&cmd(fixture().to_str(), root.join("out.extxyz").to_str())).unwrap_err());
-        assert!(err.contains("looks like a file name"), "{err}");
+        for name in ["out.extxyz", "POSCAR", "CONTCAR.relaxed"] {
+            let err = format!("{:#}", run(&cmd(fixture().to_str(), root.join(name).to_str())).unwrap_err());
+            assert!(err.contains("looks like a file name"), "{name}: {err}");
+        }
         assert!(!root.exists(), "neither may create a directory");
         // An existing directory is used whatever its name
         std::fs::create_dir_all(root.join("run.xyz")).unwrap();
