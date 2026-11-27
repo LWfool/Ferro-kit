@@ -404,14 +404,22 @@ pub fn write_numbered(
     // A LAMMPS box is right-handed by construction (a along x, b in the xy plane, lz > 0):
     // a left-handed cell goes in as its mirror image, the same lengths and angles, with the
     // atoms through fractional coordinates. Harmless for a bulk, not for a chiral structure;
-    // ASE does the same silently (review 2026-11-10 B3-2, user: warn)
+    // ASE does the same silently (review 2026-11-10 B3-2, user: warn). CIF and PDB store
+    // lengths and angles only, read back as a right-handed cell: the same mirror image
+    // (review 2026-11-22 D3-2)
     let mut warnings = Vec::new();
-    if matches!(format, Format::LammpsDump | Format::LammpsData) {
+    let right_handed = match format {
+        Format::LammpsDump | Format::LammpsData => Some("a LAMMPS box is right-handed".to_string()),
+        Format::Cif | Format::Pdb => Some(format!(
+            "{} stores the cell as lengths and angles, which read back right-handed", format.name())),
+        _ => None,
+    };
+    if let Some(why) = right_handed {
         let left = traj.frames.iter()
             .filter(|f| f.cell.as_ref().is_some_and(|c| c.matrix.determinant() < 0.0)).count();
         if left > 0 {
             warnings.push(Notice::warning(None, format!(
-                "{left} of {} frames have a left-handed cell; a LAMMPS box is right-handed, \
+                "{left} of {} frames have a left-handed cell; {why}, \
                  so they are written as their mirror image", traj.n_frames())));
         }
     }
@@ -657,8 +665,9 @@ mod tests {
         }
     }
 
-    /// A left-handed cell reaches LAMMPS as its mirror image: the box is right-handed by
-    /// construction. The write says so; a right-handed cell and other formats say nothing.
+    /// A left-handed cell reaches LAMMPS, CIF and PDB as its mirror image: the box is
+    /// right-handed by construction, and lengths and angles read back right-handed. The
+    /// write says so; a right-handed cell and other formats say nothing.
     #[test]
     fn a_left_handed_cell_written_to_lammps_is_mirrored_with_a_warning() {
         let mut traj = one_atom_traj();
@@ -672,7 +681,7 @@ mod tests {
         m.set_row(2, &(-m.row(2)));
         f.cell = Some(Cell::from_matrix(m));
         let dir = tmp_dir("hand_l");
-        for name in ["l.data", "l.dump"] {
+        for name in ["l.data", "l.dump", "l.cif", "l.pdb"] {
             let made = write(&traj, &dir.join(name), &WriteOptions::default()).unwrap();
             assert_eq!(made.warnings.len(), 1, "{name}");
             assert!(made.warnings[0].message.contains("1 of 1 frames have a left-handed cell"), "{name}");
@@ -680,8 +689,10 @@ mod tests {
         let back = read_plain(&dir.join("l.dump")).unwrap();
         let p = back.frames[0].positions()[1];
         assert!((p - Vector3::new(1.0, 2.0, -3.0)).norm() < 1e-9, "same fractional coordinates, z flipped: {p}");
-        let cif = write(&traj, &dir.join("l.cif"), &WriteOptions::default()).unwrap();
-        assert!(cif.warnings.is_empty());
+        for name in ["l.extxyz", "POSCAR"] {
+            let kept = write(&traj, &dir.join(name), &WriteOptions::default()).unwrap();
+            assert!(kept.warnings.is_empty(), "{name}: {:?}", kept.warnings);
+        }
     }
 
     /// A frame refused partway through a split leaves no files behind: the frames
