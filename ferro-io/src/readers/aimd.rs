@@ -182,7 +182,9 @@ pub fn sniff(path: &Path) -> Result<AimdFormat> {
     if head.contains("<?xml") || head.contains("<modeling>") {
         return Ok(AimdFormat::VaspXml);
     }
-    if head.contains(" vasp.") || head.contains("vasp.5") || head.contains("vasp.6") {
+    // Anchored to the line start: CP2K echoes its input file name, and `vasp.inp` there
+    // made a CP2K log an OUTCAR (review 2026-11-22 D2-1)
+    if head.lines().any(|l| l.trim_start().starts_with("vasp.")) {
         return Ok(AimdFormat::VaspOutcar);
     }
     if head.contains("CP2K|") || head.contains("**** **** ******  **  PROGRAM STARTED") {
@@ -315,6 +317,19 @@ mod tests {
         // 这两份 fixture 的名字都不是 VASP 自己写出来的名字
         assert_eq!(sniff(&p("vasp_OUTCAR_2frames")).unwrap(), AimdFormat::VaspOutcar);
         assert_eq!(sniff(&p("vasp_vasprun_2frames.xml")).unwrap(), AimdFormat::VaspXml);
+    }
+
+    /// `vasp.` inside a CP2K line (an input named vasp.inp) is no OUTCAR banner; the banner
+    /// opens its line (review 2026-11-22 D2-1)
+    #[test]
+    fn a_cp2k_log_naming_vasp_inp_is_still_cp2k() {
+        let f = crate::testutil::tmp_path(&format!("ferro_cp2k_vasp_inp_{}.out", std::process::id()));
+        let text = " CP2K| version string: CP2K version 2025.2\n \
+                    GLOBAL| Input file name                                    vasp.inp\n \
+                    GLOBAL| Run type                                                 MD\n";
+        std::fs::write(&f, text).unwrap();
+        assert_eq!(sniff(&f).unwrap(), AimdFormat::Cp2kMd);
+        let _ = std::fs::remove_file(&f);
     }
 
     /// Two CP2K layouts share the `.out` extension; the run type tells them apart.
