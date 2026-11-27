@@ -49,7 +49,8 @@ key,label,show
 70Z30P00A_NVT_5,$x=0$,1
 ```
 
-- `label` is what the figure shows (LaTeX allowed); it starts equal to `key`
+- `label` is what the figure shows (LaTeX allowed); it starts equal to `key`; left
+  empty, the curve has no legend entry
 - `show=0` hides that input
 - **row order is display order**: x axis, legend and colour assignment
 - `key` is an input name (`file` column) or, when several csv are plotted side by
@@ -59,7 +60,8 @@ key,label,show
 
 Later runs never touch existing rows. Keys seen for the first time are appended at
 the end and reported as a `FerroNote` — a misspelt key shows up there. Rows for inputs
-that are absent from the current run are ignored.
+that are absent from the current run are ignored. An emptied `labels.csv` (0 bytes) is filled again with
+the current keys.
 
 ## Exported data: `<name>_data.csv`
 

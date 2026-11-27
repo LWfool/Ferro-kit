@@ -547,6 +547,24 @@ def test_labels_saved_by_excel_are_read_or_refused_by_name(tmp_path):
             common.load_labels(path, ["a"])
 
 
+def test_labels_empty_fields_and_empty_file(tmp_path):
+    """Review of 6b593cc: an emptied label is the user's (a curve without a legend name) and goes
+    back to disk as written; an emptied show is refused as before; a 0-byte file is refilled."""
+    for m in ("matplotlib", "pandas", "scienceplots"):
+        pytest.importorskip(m)
+    from ferro.plot import common
+    path = tmp_path / "labels.csv"
+    path.write_text("key,label,show\nref,,1\n")
+    assert common.load_labels(path, ["ref", "b"]) == [("ref", "", True), ("b", "b", True)]
+    assert path.read_text() == "key,label,show\nref,,1\nb,b,1\n", "the existing row changed"
+    path.write_text("key,label,show\na,A,\n")
+    with pytest.raises(ferro.FerroError, match="key 'a' has show ''"):
+        common.load_labels(path, ["a"])
+    path.write_bytes(b"")
+    assert common.load_labels(path, ["a"]) == [("a", "a", True)]
+    assert path.read_text() == "key,label,show\na,a,1\n"
+
+
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
 def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
     header = ("# ferro msd\n# [inputs]\n"

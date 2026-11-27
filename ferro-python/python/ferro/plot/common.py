@@ -293,17 +293,19 @@ def load_labels(path, keys):
         except UnicodeDecodeError:
             raise ferro.FerroError(f'{path} is not UTF-8 text; save it from Excel as "CSV UTF-8"') from None
         reader = csv.DictReader(io.StringIO(text, newline=""))
-        # A ';'-separated file (Excel in a comma-decimal locale) is one column `key;label;show`
-        if not {"key", "label"} <= set(reader.fieldnames or ()):
+        # A ';'-separated file (Excel in a comma-decimal locale) is one column `key;label;show`.
+        # An emptied file (`: > labels.csv`) has no header at all: an empty table, refilled below
+        if reader.fieldnames is not None and not {"key", "label"} <= set(reader.fieldnames):
             raise ferro.FerroError(f"{path}: the header must be key,label,show, comma-separated; "
-                                   f"got {','.join(reader.fieldnames or ())!r}")
+                                   f"got {','.join(reader.fieldnames)!r}")
         for rec in reader:
-            # A short row reads as None: no show is shown, no label is the key
-            show = (rec.get("show") or "1").strip()
+            # A short row reads as None: no show is shown, no label is the key. An empty field
+            # was written: '' is a curve without a legend name, an empty show is refused
+            show = (rec.get("show") if rec.get("show") is not None else "1").strip()
             if show not in ("0", "1"):
                 raise ferro.FerroError(f"{path}: key '{rec['key']}' has show '{show}'; "
                                        "it must be 0 or 1")
-            table.append((rec["key"], rec["label"] or rec["key"], show == "1"))
+            table.append((rec["key"], rec["key"] if rec["label"] is None else rec["label"], show == "1"))
     known = {k for k, _, _ in table}
     new = [k for k in dict.fromkeys(keys) if k not in known]
     if new:
