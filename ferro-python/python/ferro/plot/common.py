@@ -121,6 +121,17 @@ def read_all(paths):
     return [(Path(p), read(p)) for p in paths]
 
 
+def require(frames, columns, figure):
+    """Refuses a product without a column the figure reads, before ``labels.csv`` is written or a
+    figure opened: the wrong table names itself instead of surfacing as a bare KeyError (review
+    2026-11-22 D7-3; net checks its tables the same way, with ``NEEDS``)."""
+    for path, df in frames:
+        missing = set(columns) - set(df.columns)
+        if missing:
+            raise ferro.FerroError(f"{path}: the {figure} figure needs column(s) {', '.join(sorted(missing))}; "
+                                   f"is this a `ferro traj {figure}` product?")
+
+
 def read_header(path):
     """Read the ``#`` block: the shared parameters (``key = value``) and the ``[inputs]`` list.
 

@@ -176,6 +176,7 @@ def plot(inputs, outdir=None, suffix=None, components=False, loglog=False):
     """
     with common.style():
         frames = common.read_all(inputs)
+        common.require(frames, {"file", "time", "msd", *(CFG["comp_styles"] if components else ())}, "msd")
         ctx = common.context(frames, outdir)
         fig = build_figure(frames, ctx, components, loglog)
         return common.save(fig, common.product_name("msd", suffix), outdir, ctx)

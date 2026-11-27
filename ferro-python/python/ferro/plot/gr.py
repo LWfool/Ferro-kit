@@ -93,5 +93,10 @@ def plot(inputs, outdir=None, suffix=None):
     """``gr[_<suffix>].pdf`` / ``.png`` / ``_data.csv`` in ``outdir``; returns their paths."""
     with common.style():
         frames = common.read_all(inputs)
+        # Before the context and the figure: a refused input writes no labels.csv and leaves
+        # no open figure behind, as in sq / angle (review 2026-11-22 D7-2)
+        common.require(frames, {"file", "r", "center", "neighbor", "gr", "cn"}, "gr")
+        for _, df in frames:
+            pair_of(df)
         ctx = common.context(frames, outdir)
         return common.save(build_figure(frames, ctx), common.product_name("gr", suffix), outdir, ctx)

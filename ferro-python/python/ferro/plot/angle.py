@@ -78,6 +78,7 @@ def plot(inputs, outdir=None, suffix=None):
         frames = common.read_all(inputs)
         # Before the context and the figure: a refused input writes no labels.csv and leaves
         # no open figure behind (review of 753f240)
+        common.require(frames, {"file", "angle", "end_a", "center", "end_c", "p"}, "angle")
         for _, df in frames:
             triplet_of(df)
         ctx = common.context(frames, outdir)

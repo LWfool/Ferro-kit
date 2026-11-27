@@ -480,6 +480,24 @@ def test_plot_angle_draws_each_input_and_refuses_two_triplets(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_plot_gr_angle_msd_refuse_before_writing_labels(tmp_path, capsys):
+    """Review 2026-11-22 D7-2 / D7-3: a gr product of two pairs, and a table that is not the
+    figure's, are refused before labels.csv is written or a figure opened; the wrong table
+    names the missing columns instead of a KeyError."""
+    import matplotlib.pyplot as plt
+    (tmp_path / "gr_all.csv").write_text(GR_CSV.replace("b,1.5,P,O", "b,1.5,Si,O"))
+    (tmp_path / "sq.csv").write_text(SQ_CSV)
+    cases = [(["gr", "-i", str(tmp_path / "gr_all.csv")], "holds 2 pairs")] + [
+        ([fig, "-i", str(tmp_path / "sq.csv")], f"the {fig} figure needs column(s)")
+        for fig in ("gr", "angle", "msd")]
+    for args, want in cases:
+        open_before = plt.get_fignums()
+        code, out, err = plot_run(tmp_path, args, capsys)
+        assert code == 1 and want in err and "Traceback" not in err, err
+        assert not (out / "labels.csv").exists() and plt.get_fignums() == open_before, args
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
 def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
     header = ("# ferro msd\n# [inputs]\n"
               "# file  status  t_lo  t_hi  slope  intercept  d_ang2_per_fs  d_err  r2\n"
