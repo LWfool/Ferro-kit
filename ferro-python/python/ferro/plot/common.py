@@ -45,8 +45,10 @@ smoothing and filtering), to redraw it in a journal's style. Both the original `
 mapped ``label`` are columns; row order is drawing order.
 """
 
+import codecs
 import contextlib
 import csv
+import io
 import warnings
 from pathlib import Path
 
@@ -279,23 +281,36 @@ def load_labels(path, keys):
     edited labels, show).
     """
     table = []
+    bom = False
     if path.exists():
         # utf-8-sig: Excel's "CSV UTF-8" starts the file with a BOM, which made the first
-        # column `\ufeffkey` (review 2026-11-22 D7-6)
-        with open(path, newline="", encoding="utf-8-sig") as fh:
-            for rec in csv.DictReader(fh):
-                show = str(rec.get("show", "1")).strip()
-                if show not in ("0", "1"):
-                    raise ferro.FerroError(f"{path}: key '{rec['key']}' has show '{show}'; "
-                                           "it must be 0 or 1")
-                table.append((rec["key"], rec["label"], show == "1"))
+        # column `\ufeffkey` (review 2026-11-22 D7-6); kept when the file is written back,
+        # or Excel reads it in the ANSI code page next time (review of f8f9cc4)
+        raw = path.read_bytes()
+        bom = raw.startswith(codecs.BOM_UTF8)
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise ferro.FerroError(f'{path} is not UTF-8 text; save it from Excel as "CSV UTF-8"') from None
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        # A ';'-separated file (Excel in a comma-decimal locale) is one column `key;label;show`
+        if not {"key", "label"} <= set(reader.fieldnames or ()):
+            raise ferro.FerroError(f"{path}: the header must be key,label,show, comma-separated; "
+                                   f"got {','.join(reader.fieldnames or ())!r}")
+        for rec in reader:
+            # A short row reads as None: no show is shown, no label is the key
+            show = (rec.get("show") or "1").strip()
+            if show not in ("0", "1"):
+                raise ferro.FerroError(f"{path}: key '{rec['key']}' has show '{show}'; "
+                                       "it must be 0 or 1")
+            table.append((rec["key"], rec["label"] or rec["key"], show == "1"))
     known = {k for k, _, _ in table}
     new = [k for k in dict.fromkeys(keys) if k not in known]
     if new:
         first = not path.exists()
         table += [(k, k, True) for k in new]
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", newline="", encoding="utf-8") as fh:
+        with open(path, "w", newline="", encoding="utf-8-sig" if bom else "utf-8") as fh:
             w = csv.writer(fh)
             w.writerow(["key", "label", "show"])
             w.writerows((k, lab, int(show)) for k, lab, show in table)

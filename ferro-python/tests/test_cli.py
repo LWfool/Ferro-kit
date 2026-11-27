@@ -515,14 +515,24 @@ def test_plot_gr_angle_msd_refuse_before_writing_labels(tmp_path, capsys):
         assert not (out / "labels.csv").exists() and plt.get_fignums() == open_before, args
 
 
-@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
-def test_labels_saved_by_excel_with_a_bom_are_read(tmp_path):
+def test_labels_saved_by_excel_are_read_or_refused_by_name(tmp_path):
     """Review 2026-11-22 D7-6: Excel's "CSV UTF-8" starts with a BOM, and the first column
-    read as '\\ufeffkey' (KeyError: 'key')."""
+    read as '\\ufeffkey' (KeyError: 'key'). Review of f8f9cc4: the BOM survives an appended
+    key; a ';'-separated or ANSI file is refused by name; a short row means shown, label = key.
+    Needs no LaTeX: labels.csv is plain text."""
+    for m in ("matplotlib", "pandas", "scienceplots"):
+        pytest.importorskip(m)
     from ferro.plot import common
     path = tmp_path / "labels.csv"
-    path.write_bytes(b"\xef\xbb\xbfkey,label,show\na,A glass,0\n")
-    assert common.load_labels(path, ["a"]) == [("a", "A glass", False)]
+    path.write_bytes(b"\xef\xbb\xbfkey,label,show\na,\xc3\x85 glass,0\nc\n")
+    assert common.load_labels(path, ["a"]) == [("a", "\u00c5 glass", False), ("c", "c", True)]
+    common.load_labels(path, ["b"])
+    assert path.read_bytes().startswith(b"\xef\xbb\xbfkey,label,show"), "the BOM was dropped"
+    for raw, want in [(b"key;label;show\na;A;1\n", "must be key,label,show"),
+                      (b"key,label,show\na,\xc5 glass,1\n", "is not UTF-8 text")]:
+        path.write_bytes(raw)
+        with pytest.raises(ferro.FerroError, match=want):
+            common.load_labels(path, ["a"])
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
