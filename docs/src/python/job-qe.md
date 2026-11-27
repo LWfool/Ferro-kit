@@ -62,10 +62,11 @@ count the species of `ATOMIC_SPECIES` are renumbered: `starting_charge`,
 `starting_magnetization`, `Hubbard_occ`, `Hubbard_beta`, `starting_ns_eigenvalue`,
 `angle1`, `angle2`, `london_c6`, `london_rvdw` in `&SYSTEM`, `nhgrp` and `fnhscl` in
 `&IONS`, and `solute_lj`, `solute_epsilon` and `solute_sigma` in `&RISM` (pw.x 7.5).
-ferro-py reads the old order from the template's own `ATOMIC_SPECIES` card. For
+ferro-py reads the old order from the template's own `ATOMIC_SPECIES` card, whose
+labels it reads case-insensitively as pw.x does (`zn` is Zn). For
 example, `starting_magnetization(1)` with `Zn` as the first species of the card
 becomes `starting_magnetization(3)` when O, P and Zn are written. Left as written,
-the moment would fall on O. The generation is refused when:
+the moment would fall on O. A note lists the keys whose index changed. The generation is refused when:
 
 - the template has such a key but no `ATOMIC_SPECIES` card;
 - the indexed species is a label that is not an element symbol, such as `Fe1` /

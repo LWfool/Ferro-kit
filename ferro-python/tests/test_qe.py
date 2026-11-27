@@ -148,6 +148,29 @@ def test_species_indexed_keys_follow_the_written_species_order(cfg, nvt, tmp_pat
     assert any(n.startswith("starting_magnetization(1), hubbard_occ(1,1): removed") for n in s.notes)
 
 
+def test_species_renumbering_notes_case_and_nspin(cfg, nvt, tmp_path):
+    """Review of 9172cdd / 2134a6f: pw.x reads species labels case-insensitively; the note lists
+    only keys whose subscript moved; nspin = 2 whose every starting_magnetization was removed
+    says so instead of asking for what the template already has."""
+    tpl = tmp_path / "pw.in"
+    base = QeGenerator.builtin_template("sp")
+    tpl.write_text(base.replace("  ibrav = 0\n", "  ibrav = 0\n  nspin = 2\n  starting_magnetization(1) = 0.5\n")
+                   + "ATOMIC_SPECIES\n  zn 65.38 zn.UPF\n")
+    s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    assert QeInput.from_str(s.files["pw.in"]).namelists["system"]["starting_magnetization(3)"] == "0.5"
+    assert any(n.startswith("starting_magnetization(1) -> starting_magnetization(3): renumbered") for n in s.notes)
+    # Already in the written order: nothing moved, no note
+    tpl.write_text(base.replace("  ibrav = 0\n", "  ibrav = 0\n  nspin = 2\n  starting_magnetization(3) = 0.5\n")
+                   + "ATOMIC_SPECIES\n  O 16 o.UPF\n  P 31 p.UPF\n  Zn 65.38 zn.UPF\n")
+    s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    assert not any("renumbered" in n for n in s.notes), s.notes
+    # An Fe-O template on an Fe-free structure: its only moment is removed, and the error says so
+    tpl.write_text(base.replace("  ibrav = 0\n", "  ibrav = 0\n  nspin = 2\n  starting_magnetization(1) = 0.5\n")
+                   + "ATOMIC_SPECIES\n  Fe 55.845 fe.UPF\n  O 16 o.UPF\n")
+    with pytest.raises(JobError, match=r"starting_magnetization\(1\) was removed, for an element"):
+        QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+
+
 @pytest.mark.parametrize("key, card, match", [
     ("starting_magnetization(1) = 0.5", "", "no ATOMIC_SPECIES card"),
     ("starting_magnetization(1) = 0.5", "ATOMIC_SPECIES\n  Zn1 65.38 zn.UPF\n", "Zn1, not an element of this structure"),

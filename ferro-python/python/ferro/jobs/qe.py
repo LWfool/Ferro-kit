@@ -185,7 +185,7 @@ def _renumber_species(qe, elements):
     keys = [(nl, key) for nl, names in SPECIES_INDEXED.items()
             for key in qe.namelists.get(nl, {}) if key.split("(")[0] in names]
     if not keys:
-        return []
+        return [], []
     card = qe.card("ATOMIC_SPECIES")
     if card is None:
         raise JobError(f"{keys[0][1]} counts the species of ATOMIC_SPECIES, and the template has "
@@ -193,7 +193,9 @@ def _renumber_species(qe, elements):
                        "renumbers the key to the species order it writes")
     old = [line.split()[0] for line in card.splitlines()[1:]
            if line.split() and not line.lstrip().startswith(("!", "#"))]
-    dropped = []
+    # pw.x reads a chemical-symbol label case-insensitively (`zn`, `FE`)
+    old = [w.capitalize() if re.fullmatch(r"[A-Za-z]{1,2}", w) else w for w in old]
+    dropped, moved = [], []
     for nl, names in SPECIES_INDEXED.items():
         entries = qe.namelists.get(nl)
         if not entries:
@@ -234,9 +236,13 @@ def _renumber_species(qe, elements):
             if new in renumbered:
                 raise JobError(f"&{nl.upper()} {key}: a second entry for {new} after renumbering")
             renumbered[new] = value
+            if index[at] != str(i):
+                moved.append(f"{key} -> {new}")
         qe.namelists[nl] = renumbered
-    notes = [f"{', '.join(k for _, k in keys)}: renumbered from the template's species order "
-             f"({' '.join(old)}) to {' '.join(elements)}"]
+    notes = []
+    if moved:
+        notes.append(f"{', '.join(moved)}: renumbered from the template's species order "
+                     f"({' '.join(old)}) to {' '.join(elements)}")
     if dropped:
         notes.append(f"{', '.join(dropped)}: removed, for an element of the template this structure "
                      "does not have")
@@ -244,7 +250,7 @@ def _renumber_species(qe, elements):
     if missing:
         notes.append(f"{', '.join(missing)}: not in the template's ATOMIC_SPECIES, its species-indexed "
                      "keys are left to pw.x's defaults")
-    return notes
+    return notes, dropped
 
 
 class QeGenerator(Generator):
@@ -300,7 +306,8 @@ class QeGenerator(Generator):
         notes = []
         elements = one.elements()
         symbols = one.symbols(0)
-        notes += _renumber_species(qe, elements)
+        species_notes, dropped = _renumber_species(qe, elements)
+        notes += species_notes
         root, chosen = self.pseudos(elements)
         notes.append("UPF: " + ", ".join(f"{e} {p[0]}" for e, p in chosen.items()))
 
@@ -376,7 +383,9 @@ class QeGenerator(Generator):
             raise JobError("nspin = 2 with no tot_magnetization and no starting_magnetization: pw.x stops "
                            "(\"some starting_magnetization MUST be set\"). Give --multiplicity (1 fixes the "
                            "moment at 0), or set starting_magnetization(i) in the template with the "
-                           "ATOMIC_SPECIES card that numbers its species")
+                           "ATOMIC_SPECIES card that numbers its species"
+                           + "".join(f"; {k} was removed, for an element this structure does not have"
+                                     for k in dropped if k.startswith("starting_magnetization")))
         notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
 
         for name, card in ferro.qe_structure_cards(one, {e: p[0] for e, p in chosen.items()}):
