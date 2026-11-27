@@ -82,9 +82,14 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // The old habit `-o out.extxyz` would now make a directory of that name, and the
     // reader of out.extxyz meets "is a directory" far from the command that did it.
     // Only a -o yet to be made: an existing directory of any name is used as it is.
-    // The whole name, as a reader would take it: `-o POSCAR` / `-o CONTCAR.relaxed` name a
-    // POSCAR by their start, not by an extension (review 2026-11-22 D6-3)
-    if !dir.exists() && ferro_io::Format::from_name(dir).is_some() {
+    // `-o POSCAR` / `-o CONTCAR.relaxed` name a file without a format extension (review
+    // 2026-11-22 D6-3). Not `Format::from_name`'s prefix rule, which reads POSCAR_frames as a
+    // POSCAR too: `-o poscars` / `-o POSCAR_frames` are natural directory names (review of 785aaf6)
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
+    let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
+    let by_ext = dir.extension()
+        .is_some_and(|e| ferro_io::Format::from_name(Path::new(&format!("x.{}", e.to_string_lossy()))).is_some());
+    if !dir.exists() && (poscar || by_ext) {
         bail!(
             "-o is the output directory, and '{}' looks like a file name; products are named \
              after the input, e.g. `-o {} --format-out {ext}`",
@@ -542,6 +547,13 @@ mod tests {
             assert!(err.contains("looks like a file name"), "{name}: {err}");
         }
         assert!(!root.exists(), "neither may create a directory");
+        // A directory name that only starts like a POSCAR is used as one
+        for name in ["poscars", "POSCAR_frames"] {
+            let mut c = cmd(fixture().to_str(), root.join(name).to_str());
+            c.read.units = Some(ferro_io::LammpsUnits::Metal);
+            run(&c).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+            assert!(root.join(name).is_dir(), "{name}");
+        }
         // An existing directory is used whatever its name
         std::fs::create_dir_all(root.join("run.xyz")).unwrap();
         let mut c = cmd(fixture().to_str(), root.join("run.xyz").to_str());

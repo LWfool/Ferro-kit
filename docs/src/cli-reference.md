@@ -160,8 +160,9 @@ write; both are required.  Products are named after the input: `traj.lammpstrj` 
 gives `DIR/traj.extxyz`; an input without an extension (`POSCAR`) and a DeePMD directory (`data.000`)
 keep their whole name.  `-s SUFFIX` makes it `DIR/traj_SUFFIX.extxyz`, so same-named inputs from two
 runs (two `OUTCAR`s) can share one `-o`; an existing product is overwritten, with a note (see [Output naming](#output-naming)).  The directory
-is created only once there are frames to write, and a `-o` yet to be made that ends in a format extension
-(`-o out.extxyz`) is refused.
+is created only once there are frames to write, and a `-o` yet to be made that reads as a file name is refused: one ending in a
+format extension (`-o out.extxyz`), or `POSCAR` / `CONTCAR` alone or followed by a dot
+(`-o POSCAR`, `-o CONTCAR.relaxed`; `-o poscars` is a directory).
 The input format is decided by the **file name**, unless `--format-in` names it.
 The one exception: a name that says nothing about its format — an `OUTCAR`, a
 `vasprun.xml`, a CP2K or pw.x `.out` log — is recognised by the program banner inside, and a
