@@ -176,16 +176,11 @@ pub fn sniff(path: &Path) -> Result<AimdFormat> {
         }
     }
 
-    // vasprun's <?xml is always line 1, and OUTCAR's " vasp.6.4.2 ..." is in the first
-    // few lines. CP2K's banner comes later, within the head read above (96 lines, longer
-    // while a CP2K banner waits for its run type)
+    // vasprun's <?xml is always line 1, and OUTCAR's " vasp.6.4.2 ..." is line 1 too.
+    // CP2K's banner comes later, within the head read above (96 lines, longer while a CP2K
+    // banner waits for its run type); the OUTCAR check scans all of that head
     if head.contains("<?xml") || head.contains("<modeling>") {
         return Ok(AimdFormat::VaspXml);
-    }
-    // Anchored to the line start: CP2K echoes its input file name, and `vasp.inp` there
-    // made a CP2K log an OUTCAR (review 2026-11-22 D2-1)
-    if head.lines().any(|l| l.trim_start().starts_with("vasp.")) {
-        return Ok(AimdFormat::VaspOutcar);
     }
     if head.contains("CP2K|") || head.contains("**** **** ******  **  PROGRAM STARTED") {
         // 同一个 .out 扩展名下 CP2K 写两种完全不同的布局,由它自己的 run type
@@ -200,6 +195,12 @@ pub fn sniff(path: &Path) -> Result<AimdFormat> {
                 path.display()
             ),
         };
+    }
+    // After CP2K, whose head may hold `vasp.` at a line start: an input named vasp.inp, or a
+    // `PROGRAM STARTED IN` path wrapped before a `vasp.x` directory. An OUTCAR has no `CP2K|`.
+    // Anchored to the line start all the same (review 2026-11-22 D2-1)
+    if head.lines().any(|l| l.trim_start().starts_with("vasp.")) {
+        return Ok(AimdFormat::VaspOutcar);
     }
     if head.contains("Program PWSCF") {
         return Ok(AimdFormat::QeOut);
@@ -329,6 +330,14 @@ mod tests {
                     GLOBAL| Run type                                                 MD\n";
         std::fs::write(&f, text).unwrap();
         assert_eq!(sniff(&f).unwrap(), AimdFormat::Cp2kMd);
+        // CP2K wraps a long start directory, and a `vasp.x` component can open the next line
+        let wrapped = " **** **** ******  **  PROGRAM STARTED IN /home/user/project/aaaaaaaa\n \
+                       **** **** ******  **                       \n \
+                                                                  vasp.compare/run1\n \
+                       CP2K| version string: CP2K version 2025.2\n \
+                       GLOBAL| Run type                                     ENERGY_FORCE\n";
+        std::fs::write(&f, wrapped).unwrap();
+        assert_eq!(sniff(&f).unwrap(), AimdFormat::Cp2kSp);
         let _ = std::fs::remove_file(&f);
     }
 
