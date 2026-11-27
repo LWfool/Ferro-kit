@@ -40,9 +40,9 @@ All pair distances use the minimum-image convention:
 $$\mathbf{r}_{ij}^\text{min} = \mathbf{r}_{ij} - \mathbf{M}^\mathsf{T} \cdot \text{round}\!\left((\mathbf{M}^\mathsf{T})^{-1} \mathbf{r}_{ij}\right)$$
 
 with the lattice vectors as the rows of $\mathbf{M}$ and $\mathbf{r}_{ij}$ a column vector.
-This is correct for orthorhombic and triclinic cells as long as $r_\text{max} < d_\text{min}/2$,
-half the smallest interplanar spacing. In a triclinic cell $d_\text{min}$ is smaller than the
-shortest cell edge.
+This is correct for orthorhombic and triclinic cells as long as $r_\text{max} \le d_\text{min}/2$,
+half the smallest interplanar spacing. $d_\text{min}$ is at most the shortest cell edge, and
+can be smaller in a cell whose edges are not perpendicular.
 
 ### Only 3-D periodic cells
 
@@ -80,7 +80,7 @@ pub struct GrParams {
 | `--dr` | `dr` | 0.002 |
 | `-a`/`-b` (element) or `-x`/`-y` (label) | `group_by` | all pairs |
 
-`r_max` must satisfy $r_\text{max} < d_\text{min}/2$; it is clamped internally to half the
+A larger `r_max` is not an error: it is clamped internally to half the
 smallest interplanar spacing seen across all frames.
 
 Bin $i$ covers $[r_\text{min} + i\,\Delta r,\ r_\text{min} + (i{+}1)\Delta r)$ and is labelled

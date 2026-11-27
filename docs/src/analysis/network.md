@@ -29,7 +29,9 @@ composition of the glass at a glance, and go to the source tables when the partn
 A cutoff radius is the bonding criterion: two atoms are bonded when the distance between them is below
 the cutoff.  Distances use the minimum-image convention, which supports orthorhombic and triclinic cells:
 
-$$d_{ij} = \bigl|\mathbf{r}_{ij} - \mathbf{M} \cdot \text{round}\!\left(\mathbf{M}^{-1}\mathbf{r}_{ij}\right)\bigr|$$
+$$d_{ij} = \bigl|\mathbf{r}_{ij} - \mathbf{M}^\mathsf{T} \cdot \text{round}\!\left((\mathbf{M}^\mathsf{T})^{-1}\mathbf{r}_{ij}\right)\bigr|$$
+
+with the lattice vectors as the rows of $\mathbf{M}$ and $\mathbf{r}_{ij}$ a column vector.
 
 The minimum image is exact only for distances up to half the smallest interplanar spacing of the cell; a cutoff (the largest one given) beyond that bound in **any** frame (NPT boxes shrink) is rejected with the frame named, rather than silently missing neighbours in further images.
 

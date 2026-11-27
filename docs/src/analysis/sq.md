@@ -62,12 +62,13 @@ Two bounds limit the low-$q$ end:
 
 - **Box periodicity.** Periodic boundaries make any period longer than the box length $L$ meaningless,
   so the smallest wavevector a simulation resolves is about $2\pi/L$.
-- **Truncation of $g(r)$.** The transform stops at $r_{max}$ (at most half the box). Below roughly
+- **Truncation of $g(r)$.** The transform stops at $r_{max}$ (at most half the smallest interplanar spacing,
+  the minimum-image bound). Below roughly
   $2\pi/r_{max}$ the truncation dominates and produces ripples and even negative values.
 
 ferro reports the second bound per input as `q_trunc` $= 2\pi/r_{max}$ in the `[inputs]` block and
 prints a warning when `--q-min` lies below it. With the default `--r-max 10` that is $0.63$ Å⁻¹, so
-the default `--q-min 0.1` always warns; raise `--r-max` (up to half the box) to push the bound down.
+the default `--q-min 0.1` always warns; raise `--r-max` (up to half the smallest interplanar spacing) to push the bound down.
 For comparison, neutron diffractometers for glasses start around $0.3$ Å⁻¹ (ILL D4c: $0.3$–$23.6$ Å⁻¹
 at $\lambda = 0.5$ Å). Published MD work on glasses also damps the truncation with a Lorch-type window
 $\sin(\pi r/R)/(\pi r/R)$, $R = L/2$; ferro does not apply a window.
