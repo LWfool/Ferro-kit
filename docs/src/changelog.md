@@ -138,8 +138,8 @@ command line alike; regenerate it rather than migrating it.
   is the new column `c_int_raw`; `[inputs]` gains `c_int_tail` ($C_\infty$), and `tau_int_*` are
   now taken from the corrected `c_int`. **Regenerate** bondlife results: `tau_int_integral` used
   to be too large by roughly $C_\infty \times$ `max_lag`. A tail that has not levelled off (spread
-  above $10^{-3}$) is a warning; when no bond decorrelates, `c_int` and `tau_int_*` are empty, with a
-  warning. In a glass, `c_int` now relaxes within a few frames: `tau_int_*` then time the flicker at
+  above $10^{-3}$) is a warning; when no bond decorrelates, or the second half of the lag axis has
+  fewer than 4 lags with a value, `c_int` and `tau_int_*` are empty, with a warning. In a glass, `c_int` now relaxes within a few frames: `tau_int_*` then time the flicker at
   the threshold, not the bonds.
 - The element table runs to Cf (it stopped at Rn), as far as the scattering tables go.
   `ferro traj sq` read Pu, Np, Cm, Pa, Fr and Cf through their first letter and weighted

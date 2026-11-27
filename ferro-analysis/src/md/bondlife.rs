@@ -161,18 +161,27 @@ fn existence(d: &[f64], r_bond: f64, r_break: f64) -> Vec<bool> {
 /// fraction p of the time, so its integral grew with `--max-lag` (review 2026-11-22 D4-1). The
 /// plateau is the mean over the second half of the lag axis, as in GROMACS; a spread there
 /// above GROMACS's 1e-3 means the lag axis has not reached it. A tail of 1 (no bond ever broke
-/// within the lag axis), or none at all (no lag of the second half has a bonded origin), leaves
+/// within the lag axis), or fewer than `MIN_TAIL` lags with a value in the second half, leaves
 /// nothing to correct: `c_int` is NaN throughout
 fn tail_corrected(raw: &[f64]) -> (Vec<f64>, f64, Vec<String>) {
+    // Fewer cannot tell a plateau from the last points of a decay: one value has no spread, so
+    // the warning could not fire, and the correction set c_int there to 0 whatever the bonds
+    // (`--max-lag 1` gave tau_int_integral = dt/2 for every system; review of the D4-1 fix)
+    const MIN_TAIL: usize = 4;
     let half: Vec<f64> = raw[raw.len() / 2..].iter().copied().filter(|v| !v.is_nan()).collect();
+    if half.len() < MIN_TAIL {
+        return (vec![f64::NAN; raw.len()], f64::NAN, vec![format!(
+            "the second half of the lag axis has {} lag(s) with a bonded origin, too few to take \
+             C_I's tail from (at least {MIN_TAIL}): c_int and tau_int_* are empty; raise --max-lag \
+             or read c_int_raw and s_cont", half.len())]);
+    }
     let n = half.len() as f64;
     let tail = half.iter().sum::<f64>() / n;
     let sd = (half.iter().map(|v| (v - tail).powi(2)).sum::<f64>() / n).sqrt();
     let mut warnings = Vec::new();
-    if tail.is_nan() || tail >= 1.0 - 1e-12 {
-        warnings.push("C_I has no tail to take off (no bond decorrelates within the lag axis, or none \
-                       has an origin in its second half): c_int and tau_int_* are empty; read c_int_raw \
-                       and s_cont".to_string());
+    if tail >= 1.0 - 1e-12 {
+        warnings.push("no bond decorrelates within the lag axis (tail of C_I = 1): c_int and \
+                       tau_int_* are empty; read c_int_raw and s_cont".to_string());
         return (vec![f64::NAN; raw.len()], tail, warnings);
     }
     if sd > 1e-3 {
@@ -380,7 +389,7 @@ impl BondLifeResult {
     /// One `integral_to` serves both: a lag has an origin with the gap-filled bond exactly when
     /// it has one with the raw bond (a filled frame always has a raw bonded frame before it),
     /// so C_I and S_C are NaN at the same lags. The tail-corrected `c_int` is NaN at those lags
-    /// too, or throughout when its tail is 1: then the C_I lifetimes are empty.
+    /// too, or throughout when it has no tail (see `tail_corrected`): then the C_I lifetimes are empty.
     pub fn taus(&self) -> (usize, [f64; 4]) {
         let (ci, to, c1) = lifetimes(&self.s_cont, self.params.dt);
         let (ii, i1) = if self.c_int[0].is_nan() {
@@ -417,7 +426,8 @@ impl BondLifeResult {
             "c_int        = (c_int_raw - tail) / (1 - tail), tail = mean c_int_raw over the second half \
              of the lag axis (gmx hbond -ac; tail per input in [inputs] c_int_tail)".to_string(),
             "s_cont       = bonded at every frame of [t, t+m] / bonded at t (Rapaport, continuous)".to_string(),
-            "tau_*_integral = trapezoidal integral to max lag; tau_*_1e = first crossing of 1/e".to_string(),
+            "tau_int_* from c_int (tail-corrected), tau_cont_* from s_cont: *_integral = trapezoidal \
+             integral to integral_to (in [inputs]); *_1e = first crossing of 1/e".to_string(),
         ]
     }
 }
@@ -498,7 +508,8 @@ mod tests {
 
     #[test]
     fn test_permanent_bond_is_one() {
-        let traj = traj_from(10, 1, |_, _| 1.6);
+        // 20 frames: max lag 10, six lags in the second half, enough for a tail
+        let traj = traj_from(20, 1, |_, _| 1.6);
         let r = calc_bondlife(&traj, &params()).unwrap();
         assert!(r.c_int_raw.iter().chain(&r.s_cont).all(|&v| (v - 1.0).abs() < 1e-12));
         // A bond that never breaks does not fall to 1/e within the lag axis: the crossing
@@ -509,7 +520,20 @@ mod tests {
         assert!(r.c_int.iter().all(|v| v.is_nan()));
         let (_, [ii, i1, ..]) = r.taus();
         assert!(ii.is_nan() && i1.is_nan());
-        assert!(r.warnings.len() == 1 && r.warnings[0].contains("no tail to take off"), "{:?}", r.warnings);
+        assert!(r.warnings.len() == 1 && r.warnings[0].contains("tail of C_I = 1"), "{:?}", r.warnings);
+    }
+
+    /// Review of the D4-1 fix: a second half of the lag axis with fewer than four values has no
+    /// tail to take; with one value the correction used to set c_int there to 0, no warning
+    #[test]
+    fn too_short_a_lag_axis_has_no_tail() {
+        let traj = traj_from(40, 3, |t, k| 2.0 + 0.6 * jitter(7 * t + 13 * k));
+        let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(1), ..params() }).unwrap();
+        assert!(r.c_int.iter().all(|v| v.is_nan()) && r.c_int_tail.is_nan(), "{:?}", r.c_int);
+        assert!(r.c_int_raw.iter().all(|v| !v.is_nan()));
+        assert!(r.warnings.len() == 1 && r.warnings[0].contains("1 lag(s)"), "{:?}", r.warnings);
+        let (_, [ii, i1, ..]) = r.taus();
+        assert!(ii.is_nan() && i1.is_nan());
     }
 
     /// Review 2026-11-22 D4-1: two-state Markov bonds (break with probability a per frame,
@@ -550,7 +574,7 @@ mod tests {
         let traj = traj_from(8, 1, |t, _| d[t]);
         let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(3), ..params() }).unwrap();
         // 间歇 lag 3：原点 t∈{0,1,3,4}（t≤4 且成键），两端成键的是 0→3、1→4、3→6、4→7 → 4/4
-        assert!((r.c_int[3] - 1.0).abs() < 1e-12, "C_I(3) = {}", r.c_int[3]);
+        assert!((r.c_int_raw[3] - 1.0).abs() < 1e-12, "C_I(3) = {}", r.c_int_raw[3]);
         // 连续 lag 3：只有 t=3、4 的 [t, t+3] 全程成键 → 2/4
         assert!((r.s_cont[3] - 0.5).abs() < 1e-12, "S_C(3) = {}", r.s_cont[3]);
     }
@@ -591,7 +615,7 @@ mod tests {
         let traj = traj_from(8, 1, |t, _| d[t]);
         let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(3), intermittency: 1, ..params() }).unwrap();
         assert!((r.s_cont[3] - 1.0).abs() < 1e-12, "补上 1 帧缺口后连续型应全程存活");
-        assert!((r.c_int[3] - 1.0).abs() < 1e-12);
+        assert!((r.c_int_raw[3] - 1.0).abs() < 1e-12);
         assert!(r.formed[1..].iter().all(|&v| v == 0.0), "补缺口后没有断后重连事件");
     }
 
@@ -668,7 +692,7 @@ mod tests {
         let (to, [ii, _, ci, _]) = r.taus();
         assert_eq!(to, 2, "integral stops before max_lag = 5");
         assert!((ci - 2.0).abs() < 1e-12, "{ci}");
-        // The second half of the lag axis has no value, so C_I has no tail to take off (D4-1)
+        // The second half of the lag axis has no value, so C_I has no tail to take (D4-1)
         assert!(ii.is_nan() && r.c_int_tail.is_nan() && r.warnings.len() == 1, "{ii} {:?}", r.warnings);
     }
 

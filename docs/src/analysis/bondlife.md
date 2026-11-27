@@ -56,8 +56,8 @@ $$C_I(m) = \frac{C_I^\text{raw}(m) - C_\infty}{1 - C_\infty}$$
 with $C_\infty$ the mean of $C_I^\text{raw}$ over the second half of the lag axis ($m_\max/2 \ldots
 m_\max$), reported per input as `c_int_tail`.  A spread there above $10^{-3}$ (GROMACS's tolerance) is
 a warning: the lag axis has not reached the plateau, and `c_int` and its lifetimes depend on
-`--max-lag`.  When $C_\infty = 1$ (no bond decorrelates), or no lag of the second half has a bonded
-origin, `c_int` is empty, with a warning.
+`--max-lag`.  When $C_\infty = 1$ (no bond decorrelates), or fewer than 4 lags of the second half have
+a bonded origin, `c_int` is empty, with a warning.
 
 Bonds that never break for good — a glass at room temperature — flicker at the threshold: the raw
 function drops within a few frames to a plateau near 1, and `c_int` relaxes in those few frames.
@@ -126,8 +126,14 @@ The lifetimes are in fs (via `--dt`).  **Read them with care:**
 - If `s_cont` has not decayed by `integral_to`, its integral is only a lower bound, and the $1/e$
   lifetime is **empty** — not extrapolated.  In a glass at room temperature this is the normal case:
   bonds outlive the trajectory.
-- `c_int` reaches 0 by construction; its lifetimes are as good as the plateau it was referred to
-  (the warning above), and in a glass they time the flicker (above).
+- `c_int` averages 0 over the second half of the lag axis by construction.  While that half is still
+  decaying it crosses 0 and goes negative there, and the negative area enters `tau_int_integral`; in a
+  glass its lifetimes time the flicker (above).
+- The plateau warning reads the spread of $C_I^\text{raw}$ over the second half against $10^{-3}$, as
+  GROMACS does.  That spread includes statistical noise: with few pairs or long lags it exceeds
+  $10^{-3}$ on a plateau already reached (40 two-state pairs over 6000 frames: 2e-3 to 7e-3).  Near
+  $C_\infty = 1$ the reverse: a drift below $10^{-3}$ is magnified by $1/(1 - C_\infty)$ in `c_int`
+  and passes unwarned.  Compare `tau_int_*` across two `--max-lag` values when it matters.
 - Decay is often not exponential (Yamamoto and Onuki fit a stretched exponential
   $\exp[-(t/\tau_b)^{a'}]$ at low temperature); then the integral and the $1/e$ time differ, and neither
   is "the" lifetime.  Fit the `c_int` / `s_cont` columns yourself if you need a model.
@@ -227,7 +233,7 @@ for m in range(N // 2 + 1):
 | `no X-Y pair within r-bond = R Å in any frame` | `--r-bond` below the bond length, or the element names |
 | `c_int_raw` ≈ 1 throughout, `s_cont` lifetimes empty | bonds outlive the trajectory (normal for a glass); the `s_cont` integral is a lower bound, and `c_int` times the flicker |
 | warning `C_I has no plateau` | the lag axis is too short for $C_I^\text{raw}$ to level off: raise `--max-lag` (up to $N-1$) or run longer |
-| `s_cont` falls much faster than `c_int` | frequent breaking and re-forming — or flicker at the threshold: raise `--r-break` or `--intermittency` and see whether it persists |
+| `s_cont` falls much faster than `c_int_raw` | frequent breaking and re-forming — or flicker at the threshold: raise `--r-break` or `--intermittency` and see whether it persists |
 | results move with `--r-bond` | threshold not in the g(r) minimum between the first two peaks |
 | very many `candidates` | `--r-bond` reaches into the second shell |
 | slow on a large system | a frame without a cell scans every centre–neighbour pair (a periodic frame uses a cell list) |
