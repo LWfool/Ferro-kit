@@ -127,16 +127,48 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 /// Refuses to write over an existing dataset unless told to.
 fn ensure_writable(dest: &Path, overwrite: bool) -> Result<()> {
-    if overwrite {
-        return Ok(());
-    }
-    let occupied = if dest.is_dir() {
-        std::fs::read_dir(dest)?.next().is_some()
-    } else {
-        dest.exists()
-    };
-    if occupied {
+    if !overwrite && occupied(dest)? {
         bail!("{} exists and is not empty (pass --overwrite)", dest.display());
+    }
+    Ok(())
+}
+
+/// A file, or a directory with something in it.
+fn occupied(dest: &Path) -> Result<bool> {
+    Ok(if dest.is_dir() { std::fs::read_dir(dest)?.next().is_some() } else { dest.exists() })
+}
+
+/// Removes a product `write_as` wrote: a DeePMD directory or an extxyz file.
+fn remove_dest(dest: &Path) -> Result<()> {
+    if dest.is_dir() {
+        std::fs::remove_dir_all(dest)
+    } else {
+        std::fs::remove_file(dest)
+    }
+    .with_context(|| format!("cannot remove {}", dest.display()))
+}
+
+/// Checks that writing `base` leaves no split of two draws behind (review 2026-11-22 D5-2).
+/// Run by `write_split`, per system: an occupied destination fails that system alone,
+/// like any write error, so it is not checked before the inputs are read. Split: every part, the ones this draw leaves
+/// empty included, is free or `--overwrite` was given (`write_split` then removes the empty
+/// ones). Unsplit: `x.train` holds every frame, so an old `x.valid` / `x.test` beside it
+/// holds frames of the new train, whatever `--overwrite` says (review of b3d9156).
+fn check_split_dests(base: &Path, split: &Split, ty: OutType, overwrite: bool) -> Result<()> {
+    let targets = split_targets(base, split);
+    for t in &targets {
+        ensure_writable(&dest_of(t, ty), overwrite)?;
+    }
+    let train = &targets[0];
+    if split.is_off() && train.file_name().is_some_and(|n| n.to_string_lossy().ends_with(TRAIN_SUFFIX)) {
+        let stem = without_suffix(train, TRAIN_SUFFIX);
+        for (_, suffix) in &SPLIT_PARTS[1..] {
+            let held = dest_of(&with_suffix(&stem, suffix), ty);
+            if occupied(&held)? {
+                bail!("{} is left from an earlier split, and the unsplit {} would hold its frames; \
+                       remove it or give another -o", held.display(), dest_of(train, ty).display());
+            }
+        }
     }
     Ok(())
 }
@@ -173,7 +205,7 @@ fn write_as(
 fn dest_of(base: &Path, ty: OutType) -> PathBuf {
     match ty.stress_key() {
         None => base.to_path_buf(),
-        // 不用 with_extension:base 常带 .train 这类后缀,那会被它当扩展名换掉
+        // Not with_extension: base often ends in .train, which it would replace as an extension
         Some(_) => PathBuf::from(format!("{}.xyz", base.display())),
     }
 }
@@ -218,18 +250,13 @@ fn write_split(
     set_size: usize,
     overwrite: bool,
 ) -> Result<()> {
+    check_split_dests(base, split, ty, overwrite)?;
     let targets = split_targets(base, split);
     if split.is_off() {
         let dest = write_as(traj, &targets[0], ty, set_size, overwrite)?;
         println!("  -> {}", dest.display());
         return Ok(());
     }
-    // Every part before any is written: an old valid / test next to a new train is a split
-    // of two draws, whose held-out frames may sit in the new train (review 2026-11-22 D5-2)
-    for t in &targets {
-        ensure_writable(&dest_of(t, ty), overwrite)?;
-    }
-
     let base = without_suffix(base, COLLECT_SUFFIX);
     // Seeded per system by its path under -o, without `.db` / `.train`, so neither -o nor the
     // suffix the input came with changes the draw, and a/md and b/md differ (review 2026-11-13,
@@ -241,13 +268,35 @@ fn write_split(
     }
     let parts = split.for_system(system.as_os_str().as_encoded_bytes())
         .parts(traj.n_frames(), &base.display().to_string())?;
+    // A part this draw leaves empty keeps no old one: under --overwrite an old valid beside
+    // the new train is a split of two draws (review of b3d9156; check_split_dests has refused
+    // it without --overwrite)
+    for (idx, t) in targets.iter().enumerate() {
+        let dest = dest_of(t, ty);
+        if parts[idx].is_empty() && dest.exists() {
+            remove_dest(&dest)?;
+        }
+    }
+    // A part that fails takes the parts written before it along: a new train without its
+    // held-out parts is half a split (review of b3d9156)
+    let mut written: Vec<PathBuf> = Vec::new();
     for (idx, (label, _)) in SPLIT_PARTS.iter().enumerate() {
         if parts[idx].is_empty() {
             continue;
         }
         let sub = traj.subset(&parts[idx]);
-        let dest = write_as(&sub, &targets[idx], ty, set_size, overwrite)?;
-        println!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
+        match write_as(&sub, &targets[idx], ty, set_size, overwrite) {
+            Ok(dest) => {
+                println!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
+                written.push(dest);
+            }
+            Err(e) => {
+                for w in &written {
+                    let _ = remove_dest(w);
+                }
+                return Err(e);
+            }
+        }
     }
     Ok(())
 }
@@ -492,20 +541,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// An old held-out part refuses the whole split before the new train is written: a
-    /// train from this draw next to a valid from another leaks frames (review 2026-11-22 D5-2)
+    /// No split of two draws is left behind (review 2026-11-22 D5-2 and the review of b3d9156):
+    /// an old held-out part refuses the split, even one this draw leaves empty; --overwrite
+    /// removes an old part this draw leaves empty; an unsplit train beside an old valid is
+    /// refused whatever --overwrite says; a part that fails takes the parts written before it.
     #[test]
-    fn an_old_held_out_part_refuses_the_split_before_any_part_is_written() {
+    fn no_split_of_two_draws_is_left_behind() {
         let traj = super::test_ids::id_system(&(0..40).collect::<Vec<_>>(), &[0, 1, 2]);
-        let split = Split::parse("8:1:1", DEFAULT_SEED).unwrap();
         let root = std::env::temp_dir().join(format!("ferro_split_stale_{}", std::process::id()));
+        let md = root.join("md");
+        let old_valid = || {
+            std::fs::create_dir_all(root.join("md.valid")).unwrap();
+            std::fs::write(root.join("md.valid/type.raw"), "0\n").unwrap();
+        };
+        let write = |split: &Split, overwrite: bool| {
+            write_split(&traj, &md, Path::new("md"), split, OutType::Deepmd, 5000, overwrite)
+        };
+        let ratio = |spec: &str| Split::parse(spec, DEFAULT_SEED).unwrap();
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("md.valid")).unwrap();
-        std::fs::write(root.join("md.valid/type.raw"), "0\n").unwrap();
-        let err = write_split(&traj, &root.join("md"), Path::new("md"), &split, OutType::Deepmd, 5000, false)
-            .unwrap_err().to_string();
-        assert!(err.contains("md.valid"), "{err}");
-        assert!(!root.join("md.train").exists(), "the new train was written next to the old valid");
+        old_valid();
+        for spec in ["8:1:1", "9:1"] {
+            let err = write(&ratio(spec), false).unwrap_err().to_string();
+            assert!(err.contains("md.valid"), "{spec}: {err}");
+            assert!(!root.join("md.train").exists(), "{spec}: the new train was written next to the old valid");
+        }
+        write(&ratio("9:1"), true).unwrap();
+        assert!(root.join("md.train").is_dir() && root.join("md.test").is_dir());
+        assert!(!root.join("md.valid").exists(), "the old valid stayed beside a 9:1 split");
+
+        let _ = std::fs::remove_dir_all(&root);
+        old_valid();
+        for overwrite in [false, true] {
+            let err = write(&Split::off(DEFAULT_SEED), overwrite).unwrap_err().to_string();
+            assert!(err.contains("earlier split"), "{err}");
+            assert!(!root.join("md.train").exists());
+        }
+
+        // valid cannot be written (a file stands where its directory goes): train goes too
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("md.valid"), "not a directory").unwrap();
+        assert!(write(&ratio("8:1:1"), true).is_err());
+        assert!(!root.join("md.train").exists(), "a train was left without its held-out parts");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -151,6 +151,17 @@ Writing into an existing non-empty directory requires `--overwrite`. Two systems
 that would write the same product — `a`, `a.db` and `a.train` side by side all
 become `a.train` — are an error before anything is read, `--overwrite` or not.
 
+A split is never left mixed with an earlier one, since a valid / test part from another draw shares frames
+with the new train:
+
+- With `--ratio`, every part counts, including one this split leaves empty. Without `--overwrite`,
+  an old `a.valid` refuses `--ratio 9:1`. With `--overwrite`, the old `a.valid` is removed.
+- Without `--ratio`, an old `a.valid` or `a.test` beside `a.train` is an error,
+  `--overwrite` or not: remove it, or give another `-o`.
+- If one part fails to write, the parts already written for that system are removed with it.
+
+`merge --mode shuffle` follows the same rules.
+
 ### What gets written: `--type`
 
 | `--type` | product | stress carried as |
