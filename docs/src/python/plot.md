@@ -50,7 +50,7 @@ key,label,show
 ```
 
 - `label` is what the figure shows (LaTeX allowed); it starts equal to `key`; left
-  empty, the curve has no legend entry
+  empty, the input is drawn without a name
 - `show=0` hides that input
 - **row order is display order**: x axis, legend and colour assignment
 - `key` is an input name (`file` column) or, when several csv are plotted side by
