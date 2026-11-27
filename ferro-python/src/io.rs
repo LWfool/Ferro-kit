@@ -50,37 +50,40 @@ fn parse_atom_style(atom_style: Option<&str>) -> PyResult<Option<AtomStyle>> {
 /// Checks `units` / `atom_style` / `format` as `read` does, for `ferro-py` to call before reading the
 /// first file: a typo is reported at once, not after a long trajectory has been read. With `paths`,
 /// also what `read` checks per file: `type_map` on anything but a dump, a LAMMPS data file without
-/// `atom_style` (review 2026-11-22 D7-5: the third file's mistake waited for two reads).
+/// `atom_style` (review 2026-11-22 D7-5: the third file's mistake waited for two reads). `cli`
+/// words those two as `ferro-py`'s flags, the way the Rust CLI does (review of a38afd8).
 #[pyfunction]
 #[pyo3(name = "_check_read_options",
-       signature = (units = None, atom_style = None, format = None, paths = Vec::new(), type_map = None))]
+       signature = (units = None, atom_style = None, format = None, paths = Vec::new(), type_map = None, cli = false))]
 fn check_read_options(
     units: Option<&str>,
     atom_style: Option<&str>,
     format: Option<&str>,
     paths: Vec<String>,
     type_map: Option<std::collections::BTreeMap<u32, String>>,
+    cli: bool,
 ) -> PyResult<()> {
     parse_units(units)?;
     parse_atom_style(atom_style)?;
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     for path in &paths {
-        check_fits(path, given, type_map.is_some(), atom_style)?;
+        check_fits(path, given, type_map.is_some(), atom_style, cli)?;
     }
     Ok(())
 }
 
 /// The options that do not fit `path`, the format `given` or else the one its name declares;
-/// the Rust CLI's `io_dispatch::check_read_args`, in Python's own words.
-fn check_fits(path: &str, given: Option<Format>, type_map: bool, atom_style: Option<&str>) -> PyResult<()> {
+/// the Rust CLI's `io_dispatch::check_read_args`, in Python's words or, with `cli`, in its own.
+fn check_fits(path: &str, given: Option<Format>, type_map: bool, atom_style: Option<&str>, cli: bool) -> PyResult<()> {
     let by_name = given.or_else(|| Format::from_name(Path::new(path)));
     if type_map && by_name != Some(Format::LammpsDump) {
-        return Err(pyerr(format!("type_map applies to LAMMPS dump input only, not {path}")));
+        let name = if cli { "--type-map" } else { "type_map" };
+        return Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {path}")));
     }
     if atom_style.is_none() && by_name == Some(Format::LammpsData) {
-        return Err(pyerr(format!(
-            "{path} is a LAMMPS data file: pass atom_style='atomic', 'charge' or 'full'"
-        )));
+        let how = if cli { "give its atom style with --atom-style atomic|charge|full" }
+                  else { "pass atom_style='atomic', 'charge' or 'full'" };
+        return Err(pyerr(format!("{path} is a LAMMPS data file: {how}")));
     }
     Ok(())
 }
@@ -128,7 +131,7 @@ fn read(
     let p = Path::new(path);
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     // Checked before reading, in Python's own words: the parameters are what is wrong
-    check_fits(path, given, type_map.is_some(), atom_style)?;
+    check_fits(path, given, type_map.is_some(), atom_style, false)?;
     let options = ReadOptions {
         units: parse_units(units)?,
         atom_style: parse_atom_style(atom_style)?,

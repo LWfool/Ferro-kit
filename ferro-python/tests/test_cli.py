@@ -199,17 +199,29 @@ def test_job_parameter_errors_come_first(tmp_path, job, capsys, extra, message):
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("command", ["job", "conv"])
 @pytest.mark.parametrize("second, extra, message", [
-    ("b.data", [], "is a LAMMPS data file: pass atom_style="),
-    ("b.vasp", ["--type-map", "1=Zr"], "type_map applies to LAMMPS dump input only"),
+    ("b.data", [], "is a LAMMPS data file: give its atom style with --atom-style atomic|charge|full"),
+    ("b.vasp", ["--type-map", "1=Zr"], "--type-map applies to LAMMPS dump input only"),
 ])
-def test_job_read_options_are_checked_against_every_file_first(tmp_path, job, capsys, second, extra, message):
+def test_read_options_are_checked_against_every_file_first(tmp_path, monkeypatch, capsys,
+                                                           command, second, extra, message):
     """Review 2026-11-22 D7-5: the second file's misfit option is reported before the first file
-    is read (the first does not exist, so reading it would fail first), as the Rust CLI does."""
+    is read (the first does not exist, so reading it would fail first), in the CLI's flag names,
+    as the Rust CLI does (review of a38afd8)."""
+    monkeypatch.setenv("FERRO_CONFIG", str(tmp_path / "none.toml"))
+    head = ["-t", "sp"] if command == "job" else ["--scan", "encut=500,600"]
     first = "a.dump" if extra else "a.vasp"
-    assert job("-i", str(tmp_path / first), str(tmp_path / second), "-o", str(tmp_path), *extra) == 1
+    code = cli.main([command, "-s", "vasp", *head, "-i", str(tmp_path / first), str(tmp_path / second),
+                     "-o", str(tmp_path), *extra])
     err = capsys.readouterr().err
-    assert message in err and second in err, err
+    assert code == 1 and message in err and second in err, err
+
+
+def test_an_option_typo_is_named_before_an_empty_glob(tmp_path, job, capsys):
+    """Review of a38afd8: the option checks run before -i is expanded."""
+    assert job("-i", str(tmp_path / "nomatch*.vasp"), "-o", str(tmp_path), "--units", "lj") == 1
+    assert "unknown LAMMPS units 'lj'" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", ["job", "conv"])

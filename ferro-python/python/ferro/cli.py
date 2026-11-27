@@ -361,8 +361,9 @@ def run_job(argv):
     # or pseudopotential is read. The same check, not a copy (review 2026-10-30 A6-M-4)
     generator.check_ensemble(args.ensemble)
     type_map = parse_type_map(args.type_map) if args.type_map else None
+    check_read_args(args)
     files = expand_inputs(args.input)
-    check_read_args(args, files, type_map)
+    check_read_files(args, files, type_map)
     generator = generator(config.load())
     if args.template is None:
         generator.templates_dir()   # a bad [templates] dir fails before any structure is read
@@ -381,11 +382,17 @@ def run_job(argv):
     return 0
 
 
-def check_read_args(args, files, type_map):
-    """The checks of `--units` / `--atom-style` / `--format-in` / `--type-map` against every
-    file, and the frame selection, before the first file is read."""
-    ferro._check_read_options(args.units, args.atom_style, args.format_in, files, type_map)
+def check_read_args(args):
+    """The checks of `--units` / `--atom-style` / `--format-in` and the frame selection, before
+    `-i` is expanded: a typo is named even when the glob matches nothing."""
+    ferro._check_read_options(args.units, args.atom_style, args.format_in)
     ferro._check_selection(args.start, args.end, args.stride, args.number)
+
+
+def check_read_files(args, files, type_map):
+    """`--type-map` / `--atom-style` against every expanded file, before the first is read
+    (review 2026-11-22 D7-5)."""
+    ferro._check_read_options(args.units, args.atom_style, args.format_in, files, type_map, cli=True)
 
 
 def read_structures(files, args, type_map):
@@ -542,8 +549,9 @@ def run_conv(argv):
     if parameter in ("fine-grid", "finer-grid") and args.fine_grid is not None:
         raise UsageError(f"--fine-grid and --scan {parameter} both set the fine grid; give one")
     type_map = parse_type_map(args.type_map) if args.type_map else None
+    check_read_args(args)
     files = expand_inputs(args.input)
-    check_read_args(args, files, type_map)
+    check_read_files(args, files, type_map)
     generator = generator(config.load())
     if args.template is None:
         generator.templates_dir()   # a bad [templates] dir fails before any structure is read
