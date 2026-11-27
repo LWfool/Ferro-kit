@@ -1,12 +1,18 @@
 //! Static element table: atomic number, symbol and atomic mass (amu) of
-//! elements 1-86 (H to Rn).
+//! elements 1-118 (H to Og).
 //!
 //! Masses are CIAAW's *Abridged Standard Atomic Weights 2024* (based on *Atomic
 //! Weights 2021*, Gd / Lu / Zr revised in 2024): five significant figures, the
 //! conventional value where the standard weight is an interval (Li 6.94, B 10.81).
-//! Tc, Pm, Po, At and Rn have no standard atomic weight; they carry the mass number
-//! of their longest-lived isotope (98, 145, 209, 210, 222), the usual convention.
+//! Tc, Pm, Po to Ac and Np to Og have no standard atomic weight; they carry the mass
+//! number of their longest-lived isotope (98, 145, 209, 210, 222, …, 294), the usual
+//! convention, with the isotopes ASE takes from IUPAC 2016 Table 4. Of the actinides
+//! only Th, Pa and U have a standard weight (232.04, 231.04, 238.03).
 //! ASE uses IUPAC 2016 at full precision, so the two agree to the abridged rounding.
+//!
+//! The table runs to Og rather than stopping at the last element anyone simulates:
+//! [`symbol_to_z`] falls back on a symbol's first letter, and `Pu` missing from the
+//! table was read as P (review 2026-11-22 D1-1).
 
 pub struct ElementData {
     pub atomic_number: u8,
@@ -108,6 +114,39 @@ pub static ELEMENTS: &[ElementData] = &[
     ElementData { atomic_number: 84, symbol: "Po",     atomic_mass: 209.00 },
     ElementData { atomic_number: 85, symbol: "At",     atomic_mass: 210.00 },
     ElementData { atomic_number: 86, symbol: "Rn",        atomic_mass: 222.00 },
+    // Period 7
+    ElementData { atomic_number: 87, symbol: "Fr", atomic_mass: 223.00 },
+    ElementData { atomic_number: 88, symbol: "Ra", atomic_mass: 226.00 },
+    ElementData { atomic_number: 89, symbol: "Ac", atomic_mass: 227.00 },
+    ElementData { atomic_number: 90, symbol: "Th", atomic_mass: 232.04 },
+    ElementData { atomic_number: 91, symbol: "Pa", atomic_mass: 231.04 },
+    ElementData { atomic_number: 92, symbol: "U", atomic_mass: 238.03 },
+    ElementData { atomic_number: 93, symbol: "Np", atomic_mass: 237.00 },
+    ElementData { atomic_number: 94, symbol: "Pu", atomic_mass: 244.00 },
+    ElementData { atomic_number: 95, symbol: "Am", atomic_mass: 243.00 },
+    ElementData { atomic_number: 96, symbol: "Cm", atomic_mass: 247.00 },
+    ElementData { atomic_number: 97, symbol: "Bk", atomic_mass: 247.00 },
+    ElementData { atomic_number: 98, symbol: "Cf", atomic_mass: 251.00 },
+    ElementData { atomic_number: 99, symbol: "Es", atomic_mass: 252.00 },
+    ElementData { atomic_number: 100, symbol: "Fm", atomic_mass: 257.00 },
+    ElementData { atomic_number: 101, symbol: "Md", atomic_mass: 258.00 },
+    ElementData { atomic_number: 102, symbol: "No", atomic_mass: 259.00 },
+    ElementData { atomic_number: 103, symbol: "Lr", atomic_mass: 262.00 },
+    ElementData { atomic_number: 104, symbol: "Rf", atomic_mass: 267.00 },
+    ElementData { atomic_number: 105, symbol: "Db", atomic_mass: 268.00 },
+    ElementData { atomic_number: 106, symbol: "Sg", atomic_mass: 271.00 },
+    ElementData { atomic_number: 107, symbol: "Bh", atomic_mass: 270.00 },
+    ElementData { atomic_number: 108, symbol: "Hs", atomic_mass: 269.00 },
+    ElementData { atomic_number: 109, symbol: "Mt", atomic_mass: 278.00 },
+    ElementData { atomic_number: 110, symbol: "Ds", atomic_mass: 281.00 },
+    ElementData { atomic_number: 111, symbol: "Rg", atomic_mass: 281.00 },
+    ElementData { atomic_number: 112, symbol: "Cn", atomic_mass: 285.00 },
+    ElementData { atomic_number: 113, symbol: "Nh", atomic_mass: 286.00 },
+    ElementData { atomic_number: 114, symbol: "Fl", atomic_mass: 289.00 },
+    ElementData { atomic_number: 115, symbol: "Mc", atomic_mass: 289.00 },
+    ElementData { atomic_number: 116, symbol: "Lv", atomic_mass: 293.00 },
+    ElementData { atomic_number: 117, symbol: "Ts", atomic_mass: 293.00 },
+    ElementData { atomic_number: 118, symbol: "Og", atomic_mass: 294.00 },
 ];
 
 /// 按元素符号查找，O(n)
@@ -185,6 +224,27 @@ mod tests {
     fn test_masses_follow_ciaaw_2024_abridged() {
         for (sym, mass) in [("Li", 6.94), ("B", 10.81), ("Si", 28.085), ("Ar", 39.95), ("Zr", 91.222), ("Yb", 173.05)] {
             assert_eq!(by_symbol(sym).unwrap().atomic_mass, mass, "{sym}");
+        }
+    }
+
+    /// Review 2026-11-22 D1-1 / D1-3: the table runs to Og. Th, Pa and U have standard
+    /// weights; the rest carry the mass number of their longest-lived isotope
+    #[test]
+    fn test_the_table_runs_to_oganesson() {
+        assert_eq!(ELEMENTS.len(), 118);
+        assert_eq!(by_number(118).unwrap().symbol, "Og");
+        for (sym, mass) in [("Th", 232.04), ("Pa", 231.04), ("U", 238.03), ("Pu", 244.0), ("Og", 294.0)] {
+            assert_eq!(by_symbol(sym).unwrap().atomic_mass, mass, "{sym}");
+        }
+    }
+
+    /// A real symbol is never read through its first letter (`Pu` used to be P); a site
+    /// label that is no symbol still is (`Ow` is O, `Fe1` is Fe)
+    #[test]
+    fn test_symbol_to_z_takes_a_real_symbol_whole() {
+        for (sym, z) in [("Pu", 94), ("Np", 93), ("Cm", 96), ("Pa", 91), ("Fr", 87), ("Cf", 98), ("Bk", 97), ("No", 102),
+                         ("Ow", 8), ("Fe1", 26)] {
+            assert_eq!(symbol_to_z(sym), z, "{sym}");
         }
     }
 

@@ -520,6 +520,24 @@ mod tests {
         assert!(sq_res.warnings.is_empty(), "{:?}", sq_res.warnings);
     }
 
+    /// Review 2026-11-22 D1-1: the element table stopped at Rn, so `Pu` matched no symbol
+    /// and fell back on its first letter, P: PuO2 came out as PO2, weighted with phosphorus
+    /// and with no warning. The scattering tables run to Cf, so Pu has data of its own
+    #[test]
+    fn test_an_actinide_is_weighted_as_itself_not_its_first_letter() {
+        let sq_of = |elems: &[&str]| {
+            let gr = calc_gr(&Trajectory::from_frame(sc_crystal(3, 2.87, elems)), &GrParams {
+                r_min: 0.0, r_max: 3.9, dr: 0.01, ..Default::default()
+            }).unwrap();
+            calc_sq_from_gr(&gr, &SqParams { q_min: 1.0, q_max: 10.0, dq: 0.5, weighting: SqWeighting::Both }).unwrap()
+        };
+        assert_eq!(elem_z_local("Pu"), 94);
+        let (pu, p) = (sq_of(&["Pu", "O"]), sq_of(&["P", "O"]));
+        assert!(pu.warnings.is_empty(), "{:?}", pu.warnings);
+        assert_ne!(pu.total_xrd, p.total_xrd, "PuO2 weighted as PO2");
+        assert_ne!(pu.total_neutron, p.total_neutron, "PuO2 weighted as PO2");
+    }
+
     /// A placeholder element (`X1` from a dump without an element column) has no
     /// scattering factor; the result says so instead of the library printing it.
     #[test]
