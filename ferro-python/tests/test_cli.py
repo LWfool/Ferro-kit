@@ -498,6 +498,16 @@ def test_plot_gr_angle_msd_refuse_before_writing_labels(tmp_path, capsys):
 
 
 @pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+def test_labels_saved_by_excel_with_a_bom_are_read(tmp_path):
+    """Review 2026-11-22 D7-6: Excel's "CSV UTF-8" starts with a BOM, and the first column
+    read as '\\ufeffkey' (KeyError: 'key')."""
+    from ferro.plot import common
+    path = tmp_path / "labels.csv"
+    path.write_bytes(b"\xef\xbb\xbfkey,label,show\na,A glass,0\n")
+    assert common.load_labels(path, ["a"]) == [("a", "A glass", False)]
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
 def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
     header = ("# ferro msd\n# [inputs]\n"
               "# file  status  t_lo  t_hi  slope  intercept  d_ang2_per_fs  d_err  r2\n"

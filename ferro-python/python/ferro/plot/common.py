@@ -279,7 +279,9 @@ def load_labels(path, keys):
     """
     table = []
     if path.exists():
-        with open(path, newline="", encoding="utf-8") as fh:
+        # utf-8-sig: Excel's "CSV UTF-8" starts the file with a BOM, which made the first
+        # column `\ufeffkey` (review 2026-11-22 D7-6)
+        with open(path, newline="", encoding="utf-8-sig") as fh:
             for rec in csv.DictReader(fh):
                 show = str(rec.get("show", "1")).strip()
                 if show not in ("0", "1"):
