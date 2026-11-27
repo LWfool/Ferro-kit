@@ -176,7 +176,12 @@ def plot(inputs, outdir=None, suffix=None, components=False, loglog=False):
     """
     with common.style():
         frames = common.read_all(inputs)
+        # Before the context and the figure: a refused input writes no labels.csv and leaves
+        # no open figure behind (review 2026-11-22 D7-3). The header too, which build_panel
+        # reads for the fits: a csv saved from pandas without its # block (review of 4dd7093)
         common.require(frames, {"file", "time", "msd", *(CFG["comp_styles"] if components else ())}, "msd")
+        for path, _ in frames:
+            common.read_header(path)
         ctx = common.context(frames, outdir)
         fig = build_figure(frames, ctx, components, loglog)
         return common.save(fig, common.product_name("msd", suffix), outdir, ctx)

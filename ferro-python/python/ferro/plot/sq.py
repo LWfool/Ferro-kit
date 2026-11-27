@@ -73,7 +73,8 @@ def plot(inputs, outdir=None, suffix=None):
     with common.style():
         frames = common.read_all(inputs)
         # Before the context and the figure: a refused input writes no labels.csv and leaves
-        # no open figure behind (review of 753f240)
+        # no open figure behind (review of 753f240). common.require's check, kept apart for
+        # the --weighting hint
         for path, df in frames:
             for col, _ in CFG["panels"]:
                 if col not in df.columns:

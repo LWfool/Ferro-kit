@@ -124,7 +124,8 @@ def read_all(paths):
 def require(frames, columns, figure):
     """Refuses a product without a column the figure reads, before ``labels.csv`` is written or a
     figure opened: the wrong table names itself instead of surfacing as a bare KeyError (review
-    2026-11-22 D7-3; net checks its tables the same way, with ``NEEDS``)."""
+    2026-11-22 D7-3). net's ``NEEDS`` and sq's ``--weighting`` check are the same check, kept
+    apart for their messages: net names the table, sq says which run option left a column out."""
     for path, df in frames:
         missing = set(columns) - set(df.columns)
         if missing:

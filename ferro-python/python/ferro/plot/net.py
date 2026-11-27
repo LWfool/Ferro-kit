@@ -562,7 +562,8 @@ def run_linkmap(frames, ctx, elements):
 RUN = {"qn": run_qn, "cn": run_cn, "bridge": run_bridge, "linkmap": run_linkmap}
 
 # Columns each figure reads; checked up front so the wrong table names itself
-# instead of surfacing as a bare KeyError deep inside a plot
+# instead of surfacing as a bare KeyError deep inside a plot. common.require does the same
+# for gr / angle / msd; kept apart because this message names the ferro net table
 NEEDS = {
     "qn": {"file", "former", "qn", "count"},
     "cn": {"file", "element", "cn", "count"},

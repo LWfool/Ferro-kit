@@ -500,9 +500,14 @@ def test_plot_gr_angle_msd_refuse_before_writing_labels(tmp_path, capsys):
     import matplotlib.pyplot as plt
     (tmp_path / "gr_all.csv").write_text(GR_CSV.replace("b,1.5,P,O", "b,1.5,Si,O"))
     (tmp_path / "sq.csv").write_text(SQ_CSV)
+    # msd: no components to draw with --components; no # block, whose [inputs] holds the fits
+    (tmp_path / "msd_bare.csv").write_text("file,time,msd\na,1,1\na,2,2\n")
+    msd = str(tmp_path / "msd_bare.csv")
     cases = [(["gr", "-i", str(tmp_path / "gr_all.csv")], "holds 2 pairs")] + [
         ([fig, "-i", str(tmp_path / "sq.csv")], f"the {fig} figure needs column(s)")
-        for fig in ("gr", "angle", "msd")]
+        for fig in ("gr", "angle", "msd")] + [
+        (["msd", "-i", msd, "--components"], "needs column(s) msd_x, msd_y, msd_z"),
+        (["msd", "-i", msd], "[inputs]")]
     for args, want in cases:
         open_before = plt.get_fignums()
         code, out, err = plot_run(tmp_path, args, capsys)
