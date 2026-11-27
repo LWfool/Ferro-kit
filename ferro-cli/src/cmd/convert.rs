@@ -90,9 +90,10 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     let by_ext = dir.extension()
         .is_some_and(|e| ferro_io::Format::from_name(Path::new(&format!("x.{}", e.to_string_lossy()))).is_some());
     // An existing file is no directory to write into: said before a long trajectory is read,
-    // not after (review 2026-11-22 D6-4)
+    // not after (review 2026-11-22 D6-4), in `outpath::ensure_dir`'s words. A -o under a file
+    // (`notes.txt/out`) or a dangling link still waits for ensure_dir (review of 9147a33)
     if dir.exists() && !dir.is_dir() {
-        bail!("-o is the output directory, and {} is a file", dir.display());
+        bail!("-o '{}' exists and is not a directory", dir.display());
     }
     if !dir.exists() && (poscar || by_ext) {
         bail!(
@@ -540,7 +541,9 @@ mod tests {
     }
 
     /// A missing input is reported as such and leaves no -o directory; a -o yet to be
-    /// made that reads like a file name (`out.extxyz`) is refused with the directory form
+    /// made that reads like a file name (`out.extxyz`) is refused with the directory form;
+    /// a -o that is an existing file is refused before the input is opened (D6-4); a directory
+    /// name that only starts like a POSCAR is used
     #[test]
     fn a_missing_input_or_a_file_like_output_makes_no_directory() {
         let root = std::env::temp_dir().join(format!("ferro_convert_nodir_{}", std::process::id()));
@@ -556,7 +559,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("taken"), "").unwrap();
         let err = format!("{:#}", run(&cmd(Some("no_such_input.dump"), root.join("taken").to_str())).unwrap_err());
-        assert!(err.contains("is a file"), "{err}");
+        assert!(err.contains("exists and is not a directory"), "{err}");
         // A directory name that only starts like a POSCAR is used as one
         for name in ["poscars", "POSCAR_frames"] {
             let mut c = cmd(fixture().to_str(), root.join(name).to_str());
