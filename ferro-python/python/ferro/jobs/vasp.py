@@ -320,14 +320,17 @@ class VaspGenerator(Generator):
                          "in the SCF (give --multiplicity to fix it)")
         notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
         # Arrays over the POSCAR's species (LDAU*, RWIGS, LANGEVIN_GAMMA, POMASS, ROPT, VCA, QUAD_EFG,
-        # NGYROMAG) or atoms (MAGMOM, M_CONSTR) follow an order the INCAR does not record, and the
+        # NGYROMAG, VDW_C6, VDW_R0), a species number (CLNT) or arrays over the atoms (MAGMOM,
+        # M_CONSTR) follow an order the INCAR does not record, and the
         # atoms are sorted by element: commented out as NELECT above, as pymatgen drops them from an
         # old INCAR (review 2026-11-22 D7-1)
         arrays = [k for k in ("MAGMOM", "M_CONSTR", "LDAUU", "LDAUL", "LDAUJ", "RWIGS", "LANGEVIN_GAMMA",
-                              "POMASS", "ROPT", "VCA", "QUAD_EFG", "NGYROMAG") if k in incar]
+                              "POMASS", "ROPT", "VCA", "QUAD_EFG", "NGYROMAG", "VDW_C6", "VDW_R0", "CLNT")
+                  if k in incar]
         # A switch left on without the array it reads runs with VASP's defaults under its own label
         # (LDAU as plain DFT; MDALGO = 3 with every LANGEVIN_GAMMA 0, i.e. NVE; I_CONSTRAINED_M
-        # with M_CONSTR 0, pulling every moment to zero): it goes with them (review of 2134a6f)
+        # with M_CONSTR 0, pulling every moment to zero; ICORELEVEL = 2 with the hole on another
+        # species): it goes with them (review of 2134a6f)
         lost = []
         if any(k.startswith("LDAU") for k in arrays):
             arrays += [k for k in ("LDAU", "LDAUTYPE") if k in incar]
@@ -338,6 +341,9 @@ class VaspGenerator(Generator):
         if "M_CONSTR" in arrays:
             arrays += [k for k in ("I_CONSTRAINED_M", "LAMBDA") if k in incar]
             lost.append("constrained moments")
+        if "CLNT" in arrays and incar.get("ICORELEVEL", "").strip() == "2":
+            arrays.append("ICORELEVEL")
+            lost.append("core hole")
         for key in arrays:
             incar.comment_out(key)
         if arrays:

@@ -154,6 +154,24 @@ def test_switches_go_with_the_arrays_they_read(cfg, nvt, tmp_path):
     assert Incar.from_str(VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl).files["INCAR"])["MDALGO"] == "2"
 
 
+def test_d2_and_core_hole_species_are_commented_out(cfg, nvt, tmp_path):
+    # VDW_C6 / VDW_R0 are per species, CLNT names one: kept, they land on another element after
+    # the sort (review of 2134a6f). ICORELEVEL = 2 goes with CLNT, or the hole goes elsewhere
+    tpl = tmp_path / "INCAR"
+    tpl.write_text("IVDW = 1\nVDW_C6 = 10.8 7.84 0.7\nVDW_R0 = 1.56 1.70 1.34\nICORELEVEL = 2\nCLNT = 1\n"
+                   "CLN = 2\nCLL = 1\nCLZ = 1\nKSPACING = 0.5\n")
+    s = VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    incar = Incar.from_str(s.files["INCAR"])
+    for key in ("VDW_C6", "VDW_R0", "CLNT", "ICORELEVEL"):
+        assert key not in incar, key
+    assert incar["IVDW"] == "1", "D2 itself stays, with VASP's per-element defaults"
+    assert any("VDW_C6, VDW_R0, CLNT, ICORELEVEL commented out" in n and "no core hole until then" in n
+               for n in s.notes)
+    # ICORELEVEL = 1 (initial state) reads no CLNT and stays
+    tpl.write_text("ICORELEVEL = 1\nCLNT = 1\nKSPACING = 0.5\n")
+    assert Incar.from_str(VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl).files["INCAR"])["ICORELEVEL"] == "1"
+
+
 def test_incar_comment_out():
     incar = Incar.from_str("NELECT = 96  ! old system\nISPIN = 2; NUPDOWN = 2\n")
     incar.comment_out("nelect")
