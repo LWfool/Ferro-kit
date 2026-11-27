@@ -307,6 +307,15 @@ fn an_overwritten_product_is_noted_by_every_command() {
     let conv = ["convert", "-i", NPT, "-o", o, "--format-out", "xyz"];
     assert!(!text(&ferro(&conv).stderr).contains("overwrote"));
     assert!(text(&ferro(&conv).stderr).contains("overwrote 1 existing file(s)"));
+    // Review of the D6-1 fix: a product overwriting a file spelt in another case is noted too,
+    // where the file system ignores case (macOS, Windows); elsewhere they are two files
+    let upper = d.join("upper");
+    std::fs::create_dir_all(&upper).unwrap();
+    std::fs::write(upper.join("43Z43P15A_NPT_5.XYZ"), "x").unwrap();
+    if upper.join("43Z43P15A_NPT_5.xyz").exists() {
+        let conv = ["convert", "-i", NPT, "-o", upper.to_str().unwrap(), "--format-out", "xyz"];
+        assert!(text(&ferro(&conv).stderr).contains("overwrote 1 existing file(s)"));
+    }
 
     // Without -o the reports go next to the input, and that is where they are replaced
     let chg = d.join("run1/CHGCAR_2atoms");

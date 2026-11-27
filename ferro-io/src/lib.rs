@@ -13,7 +13,7 @@ mod writers;
 const SAME_MASS_TOL: f64 = 1e-6;
 
 pub use format::{
-    is_deepmd_system, read, read_as, read_charge_grid, write, write_numbered, Format, ReadOptions, ReadReport,
+    is_deepmd_system, read, read_as, read_charge_grid, write, write_numbered, numbered_paths, Format, ReadOptions, ReadReport,
     WriteOptions, WriteReport,
 };
 

@@ -435,12 +435,9 @@ pub fn write_numbered(
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
     }
     assert_eq!(numbers.len(), traj.n_frames(), "one number per frame");
-    // More than one frame here, and one number per frame
-    let width = index_width(numbers.iter().copied().max().expect("several frames"));
     let mut written = Vec::with_capacity(numbers.len());
-    for (&n, frame) in numbers.iter().zip(&traj.frames) {
+    for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(numbered_paths(path, format, numbers)) {
         let one = Trajectory { frames: vec![frame.clone()], metadata: traj.metadata.clone() };
-        let file = indexed_path(path, n, width);
         if let Err(e) = write_one(&one, &file, format, opts) {
             // A refusal leaves nothing behind, as a single-file write does: the frames
             // already written go too (review R2-3)
@@ -452,6 +449,18 @@ pub fn write_numbered(
         written.push(file);
     }
     Ok(WriteReport { files: written, warnings })
+}
+
+/// The files [`write_numbered`] writes frames numbered `numbers` to: `path` itself when
+/// `format` holds several frames or there is one frame, else one per frame, numbered
+/// before the extension (`out_0010.vasp`). Known before writing, so a caller can check
+/// none of them is its input (review 2026-11-22, review of the D6-1 fix)
+pub fn numbered_paths(path: &Path, format: Format, numbers: &[usize]) -> Vec<PathBuf> {
+    if format.multi_frame() || numbers.len() <= 1 {
+        return vec![path.to_path_buf()];
+    }
+    let width = index_width(numbers.iter().copied().max().expect("several frames"));
+    numbers.iter().map(|&n| indexed_path(path, n, width)).collect()
 }
 
 fn write_one(traj: &Trajectory, path: &Path, format: Format, opts: &WriteOptions) -> Result<()> {

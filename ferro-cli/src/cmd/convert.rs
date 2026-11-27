@@ -98,6 +98,8 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // A name without an extension (POSCAR) is the name as a whole, and so is a DeePMD
     // directory: DP-GEN's data.000 / data.001 must not both become `data`. `-i .` and
     // `-i ..` name the directory they stand for. The same rule as the batch labels
+    // metadata first: its error carries the OS reason (permission denied, no such file)
+    std::fs::metadata(input).with_context(|| format!("cannot open {}", input.display()))?;
     let real = file_id(input).with_context(|| format!("cannot open {}", input.display()))?;
     let name = crate::batch::input_name(input)
         .with_context(|| format!("{}: no name to give the product", input.display()))?;
@@ -128,8 +130,9 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // Compared as files now that -o exists: `-o .`, `-o sub/..` or a just-made
     // `-o new/..` for `-i x.extxyz --format-out extxyz` is the input itself, and so is
     // `-i T.EXTXYZ` on a case-insensitive file system; writing it truncates the input.
-    // Only when one file is written: split per frame, the products are x_NNNN.EXT, never the input
-    if (format.multi_frame() || indices.len() == 1) && file_id(output).as_ref() == Some(&real) {
+    // Split per frame too: x_NNNN.EXT is never the input by name, but may be a link to it
+    let targets = ferro_io::numbered_paths(output, format, &indices);
+    if targets.iter().any(|p| file_id(p).as_ref() == Some(&real)) {
         bail!("input and output paths are identical");
     }
     // Same-named inputs from different runs (OUTCAR, vasprun.xml) share a product name;
@@ -157,7 +160,8 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     let report = ferro_io::write_numbered(&picked, output, format, &opts, &indices)?;
     crate::report::notices(output, &report.warnings);
     let written = report.files;
-    // The per-frame file names are known only once written, so the listing taken before
+    // The per-frame file names are known only once written, so the listing taken before.
+    // A file replaced under another case keeps its stored name: the note names the typed one
     for p in written.iter().filter(|p| file_id(p).is_some_and(|id| before.contains(&id))) {
         crate::outpath::claim(p);
     }
@@ -186,10 +190,12 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     Ok(())
 }
 
-/// What makes two paths one file. Path text cannot: `canonicalize` keeps the case as typed,
-/// so `T.extxyz` and `T.EXTXYZ` differ as text yet are one file on a case-insensitive file
-/// system (macOS, Windows) (review 2026-11-22 D6-1). The writers truncate in place
-/// (`File::create`), so an overwritten file keeps its identity
+/// What makes two paths one file, compared without resolving either: `T.extxyz` and
+/// `T.EXTXYZ` differ as text yet are one file on a case-insensitive file system (macOS,
+/// Windows), and resolving only `-o` with the product's name joined on as typed missed it
+/// (review 2026-11-22 D6-1). The writers truncate in place (`File::create`), so an
+/// overwritten file keeps its identity. On a network or FUSE mount whose inode numbers are
+/// not unique two files can pass for one: the convert is then refused, never an input lost
 #[cfg(unix)]
 fn file_id(p: &Path) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
@@ -260,6 +266,27 @@ mod tests {
             assert!(err.contains("identical"), "{err}");
             assert_eq!(std::fs::read_to_string(&input).unwrap(), text, "the input was rewritten");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review of the D6-1 fix: split per frame, a product is never the input by name, but
+    /// one can be a link to it, and writing frame 0 through the link truncated the input
+    #[cfg(unix)]
+    #[test]
+    fn a_per_frame_product_linked_to_the_input_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ferro_convert_link_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("x.xyz");
+        let text = "1\n\nO 0 0 0\n1\n\nO 1 0 0\n";
+        std::fs::write(&input, text).unwrap();
+        let first = ferro_io::numbered_paths(&dir.join("x.vasp"), ferro_io::Format::Poscar, &[0, 1]).remove(0);
+        std::os::unix::fs::symlink(&input, &first).unwrap();
+        let mut c = cmd(Some(input.to_str().unwrap()), Some(dir.to_str().unwrap()));
+        c.format_out = Some("vasp".into());
+        let err = run(&c).unwrap_err().to_string();
+        assert!(err.contains("identical"), "{err}");
+        assert_eq!(std::fs::read_to_string(&input).unwrap(), text, "the input was rewritten");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
