@@ -130,6 +130,14 @@ command line alike; regenerate it rather than migrating it.
 - A QE input named `.qein` is recognised, as `.in` and `.qe` are.
 - `ferro-py job` and `ferro-py conv` take `--format-in FMT` too, with the same names.
 
+### Code review fixes (2026-11-22)
+
+- `ferro convert`: on a case-insensitive file system (macOS, Windows), `-i T.EXTXYZ -o .
+  --format-out extxyz` wrote over its own input, since `T.extxyz` and `T.EXTXYZ` are one file
+  there; it is now refused as `input and output paths are identical`, like `-o .` for
+  `-i T.extxyz`. A product overwriting an existing file spelt in another case is now reported
+  as overwritten.
+
 ### Code review fixes (2026-11-13)
 
 - CP2K single point: the force unit is read from the force table header. A run with

@@ -98,7 +98,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // A name without an extension (POSCAR) is the name as a whole, and so is a DeePMD
     // directory: DP-GEN's data.000 / data.001 must not both become `data`. `-i .` and
     // `-i ..` name the directory they stand for. The same rule as the batch labels
-    let real = input.canonicalize().with_context(|| format!("cannot open {}", input.display()))?;
+    let real = file_id(input).with_context(|| format!("cannot open {}", input.display()))?;
     let name = crate::batch::input_name(input)
         .with_context(|| format!("{}: no name to give the product", input.display()))?;
     let product = crate::batch::product_name(&[&name], args.suffix.as_deref(), &ext);
@@ -125,21 +125,19 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // nothing leaves no empty directory behind. convert writes into this one directory,
     // typed out by the user: no need to ask
     crate::outpath::ensure_dir(dir, true)?;
-    // Compared as resolved paths now that -o exists: `-o .`, `-o sub/..` or a just-made
-    // `-o new/..` for `-i x.extxyz --format-out extxyz` is the input itself, and writing it
-    // truncates the input. Only when one file is written: split per frame, the products
-    // are x_NNNN.EXT, never the input
-    if format.multi_frame() || indices.len() == 1 {
-        let target = dir.canonicalize().with_context(|| format!("-o {}", dir.display()))?.join(&product);
-        if target == real {
-            bail!("input and output paths are identical");
-        }
+    // Compared as files now that -o exists: `-o .`, `-o sub/..` or a just-made
+    // `-o new/..` for `-i x.extxyz --format-out extxyz` is the input itself, and so is
+    // `-i T.EXTXYZ` on a case-insensitive file system; writing it truncates the input.
+    // Only when one file is written: split per frame, the products are x_NNNN.EXT, never the input
+    if (format.multi_frame() || indices.len() == 1) && file_id(output).as_ref() == Some(&real) {
+        bail!("input and output paths are identical");
     }
     // Same-named inputs from different runs (OUTCAR, vasprun.xml) share a product name;
     // overwriting is said out loud (`outpath::report_overwritten`), with -s as the way to keep both
-    let before: std::collections::HashSet<PathBuf> = std::fs::read_dir(dir)
+    // Kept as file identities: `T.extxyz` overwrites `T.EXTXYZ` on a case-insensitive file system
+    let before: std::collections::HashSet<_> = std::fs::read_dir(dir)
         .with_context(|| format!("-o {}", dir.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter_map(|e| file_id(&e.ok()?.path()))
         .collect();
 
     // Every product has its atoms in (Z, symbol) order, one block per element in
@@ -160,7 +158,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     crate::report::notices(output, &report.warnings);
     let written = report.files;
     // The per-frame file names are known only once written, so the listing taken before
-    for p in written.iter().filter(|p| before.contains(*p)) {
+    for p in written.iter().filter(|p| file_id(p).is_some_and(|id| before.contains(&id))) {
         crate::outpath::claim(p);
     }
     if written.len() == 1 {
@@ -186,6 +184,22 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// What makes two paths one file. Path text cannot: `canonicalize` keeps the case as typed,
+/// so `T.extxyz` and `T.EXTXYZ` differ as text yet are one file on a case-insensitive file
+/// system (macOS, Windows) (review 2026-11-22 D6-1). The writers truncate in place
+/// (`File::create`), so an overwritten file keeps its identity
+#[cfg(unix)]
+fn file_id(p: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// No stable file identity off Unix: the resolved path, as before D6-1
+#[cfg(not(unix))]
+fn file_id(p: &Path) -> Option<PathBuf> {
+    p.canonicalize().ok()
 }
 
 #[cfg(test)]
@@ -224,6 +238,28 @@ mod tests {
             assert!(err.contains("identical"), "{}: {err}", out.display());
         }
         assert_eq!(std::fs::read_to_string(&input).unwrap(), text, "the input was rewritten");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review 2026-11-22 D6-1: on a case-insensitive file system (macOS, Windows) the
+    /// product `T.extxyz` of the input `T.EXTXYZ` is the input, though no path text says so
+    /// (`canonicalize` keeps the case as typed). On a case-sensitive one they are two files
+    /// and the run is allowed, so the test only bites where the clash can happen
+    #[test]
+    fn the_same_file_in_another_case_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ferro_convert_case_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("T.EXTXYZ");
+        let text = "1\nProperties=species:S:1:pos:R:3\nO 0 0 0\n1\nProperties=species:S:1:pos:R:3\nO 1 0 0\n";
+        std::fs::write(&input, text).unwrap();
+        if dir.join("T.extxyz").exists() {
+            let mut c = cmd(Some(input.to_str().unwrap()), Some(dir.to_str().unwrap()));
+            c.end = Some(0);
+            let err = run(&c).unwrap_err().to_string();
+            assert!(err.contains("identical"), "{err}");
+            assert_eq!(std::fs::read_to_string(&input).unwrap(), text, "the input was rewritten");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
