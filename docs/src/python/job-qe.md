@@ -41,6 +41,7 @@ The functional is the one of the UPF files: the template does not set
 | `&SYSTEM` | `tot_magnetization` | `--multiplicity 1` given and the template has `nspin = 2` | 0 |
 | `&SYSTEM` | `tot_magnetization` | multiplicity 1, `--multiplicity` not given, and the template sets it | removed, with a note naming the old value: it belongs to the system the template was tested on |
 | cards | `ATOMIC_SPECIES` | always | element, mass, UPF file |
+| `&SYSTEM`, `&IONS`, `&RISM` | species-indexed keys (`starting_magnetization(i)`, …) | the template sets them | renumbered to the species order written (see below) |
 | cards | `CELL_PARAMETERS {angstrom}` | always | the cell |
 | cards | `ATOMIC_POSITIONS {angstrom}` | always | Cartesian positions |
 | cards | `K_POINTS automatic` | `--kspacing`, or the template has no `K_POINTS` | `N1 N2 N3  0 0 0` (Γ-centred) |
@@ -55,6 +56,26 @@ A result with `nspin = 2` but neither `tot_magnetization` nor any
 stops on it with "some starting_magnetization MUST be set" (`PW/src/input.f90`).
 Give `--multiplicity` (1 fixes the moment at 0), or set `starting_magnetization`
 in the template.
+
+The species are written one per element, sorted by atomic number, so keys that
+count the species of `ATOMIC_SPECIES` are renumbered: `starting_charge`,
+`starting_magnetization`, `Hubbard_occ`, `Hubbard_beta`, `starting_ns_eigenvalue`,
+`angle1`, `angle2`, `london_c6`, `london_rvdw` in `&SYSTEM`, `nhgrp` and `fnhscl` in
+`&IONS`, and `solute_lj`, `solute_epsilon` and `solute_sigma` in `&RISM` (pw.x 7.5).
+ferro-py reads the old order from the template's own `ATOMIC_SPECIES` card. For
+example, `starting_magnetization(1)` with `Zn` as the first species of the card
+becomes `starting_magnetization(3)` when O, P and Zn are written. Left as written,
+the moment would fall on O. The generation is refused when:
+
+- the template has such a key but no `ATOMIC_SPECIES` card;
+- the indexed species is not an element of the structure, such as `Fe1` / `Fe2` for
+  two magnetic sublattices: ferro-py writes one species per element;
+- the index is past the end of the card;
+- one key gives several species at once (`angle1(1) = 0, 90`, `2*0.5`, or no index).
+
+An element missing from the template's card keeps pw.x's defaults for these keys,
+and a note names it. The `HUBBARD` card names species by label and is kept as
+written.
 
 The cell always comes from `CELL_PARAMETERS`, which is why `ibrav` is forced to
 0: with any other `ibrav`, pw.x builds the cell from `celldm` and ignores the

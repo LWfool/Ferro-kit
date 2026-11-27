@@ -30,6 +30,9 @@ UPF_V1 = """\
 """
 
 
+SPECIES_O = "ATOMIC_SPECIES\n  O 15.999 o.UPF\n"   # a template naming its species, as indexed keys need
+
+
 @pytest.fixture
 def cfg(tmp_path):
     pp = tmp_path / "upf"
@@ -91,7 +94,8 @@ def test_explicit_singlet_with_spin_polarised_template(cfg, nvt, tmp_path):
     with pytest.raises(JobError, match="starting_magnetization"):
         QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
     seeded = tmp_path / "seeded.in"
-    seeded.write_text(tpl.read_text().replace("  nspin = 2\n", "  nspin = 2\n  starting_magnetization(1) = 0.5\n"))
+    seeded.write_text(tpl.read_text().replace("  nspin = 2\n", "  nspin = 2\n  starting_magnetization(1) = 0.5\n")
+                      + SPECIES_O)
     free = QeInput.from_str(QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), seeded).files["pw.in"])
     assert (free.get("system", "nspin"), free.get("system", "tot_magnetization")) == ("2", None)
 
@@ -101,7 +105,8 @@ def test_template_tot_magnetization_is_removed_at_multiplicity_1(cfg, nvt, tmp_p
     # note reports multiplicity 1 (review 2026-10-30 H7). Removed as VASP comments out NUPDOWN
     tpl = tmp_path / "pw.in"
     tpl.write_text(QeGenerator.builtin_template("sp").replace(
-        "  ibrav = 0\n", "  ibrav = 0\n  nspin = 2\n  tot_magnetization = 2\n  starting_magnetization(1) = 0.5\n"))
+        "  ibrav = 0\n", "  ibrav = 0\n  nspin = 2\n  tot_magnetization = 2\n  starting_magnetization(1) = 0.5\n")
+        + SPECIES_O)
     s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
     qe = QeInput.from_str(s.files["pw.in"])
     assert (qe.get("system", "nspin"), qe.get("system", "tot_magnetization")) == ("2", None)
@@ -114,6 +119,39 @@ def test_template_tot_magnetization_is_removed_at_multiplicity_1(cfg, nvt, tmp_p
     # A given multiplicity still overwrites it in place
     s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp", multiplicity=3), bare)
     assert QeInput.from_str(s.files["pw.in"]).get("system", "tot_magnetization") == "2"
+
+
+def test_species_indexed_keys_follow_the_written_species_order(cfg, nvt, tmp_path):
+    # The species are written sorted (O P Zn); the template's starting_magnetization(1) meant its
+    # own first species, Zn, and used to land on O (review 2026-11-22 D7-1)
+    tpl = tmp_path / "pw.in"
+    tpl.write_text(QeGenerator.builtin_template("sp").replace("  ibrav = 0\n", (
+        "  ibrav = 0\n  nspin = 2\n  starting_magnetization(1) = 0.5\n"
+        "  starting_ns_eigenvalue(1,2,2) = 0.1\n  hubbard_occ(1,1) = 9\n"))
+        + "ATOMIC_SPECIES\n  ! tested on zinc phosphate\n  Zn 65.38 zn.UPF\n  P 30.974 p.UPF\n")
+    s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    qe = QeInput.from_str(s.files["pw.in"])
+    assert [line.split()[0] for line in qe.card("ATOMIC_SPECIES").splitlines()[1:4]] == ["O", "P", "Zn"]
+    system = qe.namelists["system"]
+    assert system["starting_magnetization(3)"] == "0.5" and "starting_magnetization(1)" not in system
+    assert system["starting_ns_eigenvalue(1,2,2)"] == "0.1", "the species is the third index; P stays second"
+    assert system["hubbard_occ(3,1)"] == "9", "the species is the first index"
+    assert any("renumbered" in n and "O P Zn" in n for n in s.notes)
+    assert any("O: not in the template's ATOMIC_SPECIES" in n for n in s.notes)
+
+
+@pytest.mark.parametrize("key, card, match", [
+    ("starting_magnetization(1) = 0.5", "", "no ATOMIC_SPECIES card"),
+    ("starting_magnetization(1) = 0.5", "ATOMIC_SPECIES\n  Zn1 65.38 zn.UPF\n", "Zn1, not an element of this structure"),
+    ("starting_magnetization(2) = 0.5", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "species 2 .* 1 species"),
+    ("angle1(1) = 0, 90", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "one value per species"),
+    ("starting_magnetization = 0.5", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "one value per species"),
+])
+def test_species_indexed_keys_that_cannot_be_renumbered(cfg, nvt, tmp_path, key, card, match):
+    tpl = tmp_path / "pw.in"
+    tpl.write_text(QeGenerator.builtin_template("sp").replace("  ibrav = 0\n", f"  ibrav = 0\n  {key}\n") + card)
+    with pytest.raises(JobError, match=match):
+        QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
 
 
 def test_vary_cell_and_kpoints(cfg, nvt, tmp_path):

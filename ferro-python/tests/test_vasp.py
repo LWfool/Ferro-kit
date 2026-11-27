@@ -115,6 +115,23 @@ def test_template_electron_count_and_spin_are_commented_out(cfg, nvt, tmp_path):
     assert any("NUPDOWN = 0 for --multiplicity 1" in n for n in s.notes)
 
 
+def test_species_and_atom_arrays_are_commented_out(cfg, nvt, tmp_path):
+    # The atoms are written sorted by element (O P Zn); an INCAR does not say which order its
+    # arrays were written for, so they are commented out, as pymatgen drops them when it takes
+    # an old INCAR (review 2026-11-22 D7-1)
+    tpl = tmp_path / "INCAR"
+    tpl.write_text("ISPIN = 2\nMAGMOM = 3*5 \\\n  100*0\nLDAU = .TRUE.\nLDAUU = 4 0 0\n"
+                   "LDAUL = 2 -1 -1\nLDAUJ = 0 0 0\nKSPACING = 0.5\n")
+    s = VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    incar = Incar.from_str(s.files["INCAR"])
+    for key in ("MAGMOM", "LDAUU", "LDAUL", "LDAUJ"):
+        assert key not in incar, key
+    lines = s.files["INCAR"].splitlines()
+    assert "# LDAUU = 4 0 0" in lines and "# MAGMOM = 3*5    100*0" in lines, "commented out, not deleted"
+    assert incar["LDAU"] == ".TRUE." and incar["ISPIN"] == "2"
+    assert any("MAGMOM, LDAUU, LDAUL, LDAUJ" in n and "O P Zn" in n for n in s.notes)
+
+
 def test_incar_comment_out():
     incar = Incar.from_str("NELECT = 96  ! old system\nISPIN = 2; NUPDOWN = 2\n")
     incar.comment_out("nelect")

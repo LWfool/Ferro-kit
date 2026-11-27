@@ -24,6 +24,17 @@ CARDS = (
 )
 
 
+# Namelist arrays over the species of ATOMIC_SPECIES, with the position of the species among
+# their indices (INPUT_PW of pw.x 7.5; Hubbard_U / J0 / alpha have moved to the HUBBARD card,
+# which names species by label and needs no renumbering)
+SPECIES_INDEXED = {
+    "system": {"starting_charge": 0, "starting_magnetization": 0, "hubbard_occ": 0, "hubbard_beta": 0,
+               "starting_ns_eigenvalue": 2, "angle1": 0, "angle2": 0, "london_c6": 0, "london_rvdw": 0},
+    "ions": {"nhgrp": 0, "fnhscl": 0},
+    "rism": {"solute_lj": 0, "solute_epsilon": 0, "solute_sigma": 0},
+}
+
+
 class QeInputError(ValueError):
     pass
 
@@ -163,6 +174,60 @@ def _upf_kind(pseudo_type):
     return {"NC": "NC", "SL": "NC", "US": "US", "USPP": "US", "PAW": "PAW"}.get(t, "")
 
 
+def _renumber_species(qe, elements):
+    """Renumber the template's species-indexed keys (``SPECIES_INDEXED``) from the order of its
+    own ATOMIC_SPECIES card to ``elements``, the order ferro-py writes the species in; returns notes.
+
+    The atoms are sorted by (Z, symbol), so a template's ``starting_magnetization(1)`` would
+    otherwise fall on whatever element comes first (review 2026-11-22 D7-1).
+    """
+    keys = [(nl, key) for nl, names in SPECIES_INDEXED.items()
+            for key in qe.namelists.get(nl, {}) if key.split("(")[0] in names]
+    if not keys:
+        return []
+    card = qe.card("ATOMIC_SPECIES")
+    if card is None:
+        raise JobError(f"{keys[0][1]} counts the species of ATOMIC_SPECIES, and the template has "
+                       "no ATOMIC_SPECIES card: write the card the key was written for, ferro-py "
+                       "renumbers the key to the species order it writes")
+    old = [line.split()[0] for line in card.splitlines()[1:]
+           if line.split() and not line.lstrip().startswith(("!", "#"))]
+    for nl, names in SPECIES_INDEXED.items():
+        entries = qe.namelists.get(nl)
+        if not entries:
+            continue
+        renumbered = {}
+        for key, value in entries.items():
+            name, _, index = key.partition("(")
+            if name not in names:
+                renumbered[key] = value
+                continue
+            # A whole array or a list from one index on (`angle1(1) = 0, 90`, `2*0.5`) spans species
+            words = re.split(r"[\s,]+", re.sub(r"'[^']*'|\"[^\"]*\"", "s", value).strip())
+            if not index or len(words) > 1 or "*" in value:
+                raise JobError(f"&{nl.upper()} {key} = {value}: write one value per species index, "
+                               f"as {name}(1) = ...; ferro-py renumbers each to the species order it writes")
+            index = index.rstrip(")").split(",")
+            i = int(index[names[name]])
+            if not 1 <= i <= len(old):
+                raise JobError(f"&{nl.upper()} {key}: species {i} of a template ATOMIC_SPECIES card "
+                               f"with {len(old)} species")
+            if old[i - 1] not in elements:
+                raise JobError(f"&{nl.upper()} {key}: species {i} of the template is {old[i - 1]}, "
+                               f"not an element of this structure ({' '.join(elements)}); ferro-py "
+                               "writes one species per element, named by its symbol")
+            index[names[name]] = str(elements.index(old[i - 1]) + 1)
+            renumbered[f"{name}({','.join(index)})"] = value
+        qe.namelists[nl] = renumbered
+    notes = [f"{', '.join(k for _, k in keys)}: renumbered from the template's species order "
+             f"({' '.join(old)}) to {' '.join(elements)}"]
+    missing = [e for e in elements if e not in old]
+    if missing:
+        notes.append(f"{', '.join(missing)}: not in the template's ATOMIC_SPECIES, its species-indexed "
+                     "keys are left to pw.x's defaults")
+    return notes
+
+
 class QeGenerator(Generator):
     program = "qe"
     template_name = "pw.in"
@@ -216,6 +281,7 @@ class QeGenerator(Generator):
         notes = []
         elements = one.elements()
         symbols = one.symbols(0)
+        notes += _renumber_species(qe, elements)
         root, chosen = self.pseudos(elements)
         notes.append("UPF: " + ", ".join(f"{e} {p[0]}" for e, p in chosen.items()))
 
