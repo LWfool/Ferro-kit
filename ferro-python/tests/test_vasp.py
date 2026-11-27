@@ -137,6 +137,23 @@ def test_species_and_atom_arrays_are_commented_out(cfg, nvt, tmp_path):
     assert Incar.from_str(VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl).files["INCAR"])["LDAU"] == ".TRUE."
 
 
+def test_switches_go_with_the_arrays_they_read(cfg, nvt, tmp_path):
+    # Left on without its array, a switch runs with VASP's zero defaults under its own label:
+    # MDALGO = 3 as NVE, I_CONSTRAINED_M with every moment pulled to zero (review of 2134a6f)
+    tpl = tmp_path / "INCAR"
+    tpl.write_text("IBRION = 0\nMDALGO = 3\nLANGEVIN_GAMMA = 10 10 10\nISPIN = 2\nI_CONSTRAINED_M = 1\n"
+                   "LAMBDA = 10\nM_CONSTR = 300*0\nKSPACING = 0.5\n")
+    s = VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+    incar = Incar.from_str(s.files["INCAR"])
+    for key in ("MDALGO", "LANGEVIN_GAMMA", "I_CONSTRAINED_M", "LAMBDA", "M_CONSTR"):
+        assert key not in incar, key
+    assert "# MDALGO = 3" in s.files["INCAR"].splitlines()
+    assert any("no Langevin thermostat, no constrained moments until then" in n for n in s.notes)
+    # Another thermostat does not read LANGEVIN_GAMMA and stays
+    tpl.write_text("IBRION = 0\nMDALGO = 2\nLANGEVIN_GAMMA = 10 10 10\nKSPACING = 0.5\n")
+    assert Incar.from_str(VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl).files["INCAR"])["MDALGO"] == "2"
+
+
 def test_incar_comment_out():
     incar = Incar.from_str("NELECT = 96  ! old system\nISPIN = 2; NUPDOWN = 2\n")
     incar.comment_out("nelect")

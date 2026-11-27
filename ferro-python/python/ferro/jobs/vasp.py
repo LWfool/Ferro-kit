@@ -325,16 +325,26 @@ class VaspGenerator(Generator):
         # old INCAR (review 2026-11-22 D7-1)
         arrays = [k for k in ("MAGMOM", "M_CONSTR", "LDAUU", "LDAUL", "LDAUJ", "RWIGS", "LANGEVIN_GAMMA",
                               "POMASS", "ROPT", "VCA", "QUAD_EFG", "NGYROMAG") if k in incar]
-        # Without its U values LDAU = .TRUE. would run as plain DFT under a +U label: it goes with them
+        # A switch left on without the array it reads runs with VASP's defaults under its own label
+        # (LDAU as plain DFT; MDALGO = 3 with every LANGEVIN_GAMMA 0, i.e. NVE; I_CONSTRAINED_M
+        # with M_CONSTR 0, pulling every moment to zero): it goes with them (review of 2134a6f)
+        lost = []
         if any(k.startswith("LDAU") for k in arrays):
             arrays += [k for k in ("LDAU", "LDAUTYPE") if k in incar]
+            lost.append("+U")
+        if "LANGEVIN_GAMMA" in arrays and incar.get("MDALGO", "").strip() == "3":
+            arrays.append("MDALGO")
+            lost.append("Langevin thermostat")
+        if "M_CONSTR" in arrays:
+            arrays += [k for k in ("I_CONSTRAINED_M", "LAMBDA") if k in incar]
+            lost.append("constrained moments")
         for key in arrays:
             incar.comment_out(key)
         if arrays:
             notes.append(f"template {', '.join(arrays)} commented out: written for an element order the "
                          f"INCAR does not record; write them again for this POSCAR's order {' '.join(elements)} "
                          "(MAGMOM and M_CONSTR per atom, in that order)"
-                         + ("; no +U until then" if "LDAU" in arrays else ""))
+                         + (f"; no {', no '.join(lost)} until then" if lost else ""))
 
         if options.kspacing is not None:
             incar["KSPACING"] = options.kspacing
