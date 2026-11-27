@@ -68,13 +68,16 @@ becomes `starting_magnetization(3)` when O, P and Zn are written. Left as writte
 the moment would fall on O. The generation is refused when:
 
 - the template has such a key but no `ATOMIC_SPECIES` card;
-- the indexed species is not an element of the structure, such as `Fe1` / `Fe2` for
-  two magnetic sublattices: ferro-py writes one species per element;
-- the index is past the end of the card;
-- one key gives several species at once (`angle1(1) = 0, 90`, `2*0.5`, or no index).
+- the indexed species is a label that is not an element symbol, such as `Fe1` /
+  `Fe2` for two magnetic sublattices: ferro-py writes one species per element;
+- the index is past the end of the card, or the subscripts are not whole numbers
+  in the documented count;
+- one key gives several species at once (`angle1(1) = 0, 90`, `2*0.5`, or no index);
+- two keys become the same entry (`starting_magnetization(1)` and `(01)`).
 
-An element missing from the template's card keeps pw.x's defaults for these keys,
-and a note names it. The `HUBBARD` card names species by label and is kept as
+A key for an element this structure does not have (Fe in the card of an Fe-free
+glass) is removed with a note. An element missing from the template's card keeps
+pw.x's defaults for these keys, and a note names it. The `HUBBARD` card names species by label and is kept as
 written.
 
 The cell always comes from `CELL_PARAMETERS`, which is why `ibrav` is forced to

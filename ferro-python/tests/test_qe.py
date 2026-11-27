@@ -138,6 +138,14 @@ def test_species_indexed_keys_follow_the_written_species_order(cfg, nvt, tmp_pat
     assert system["hubbard_occ(3,1)"] == "9", "the species is the first index"
     assert any("renumbered" in n and "O P Zn" in n for n in s.notes)
     assert any("O: not in the template's ATOMIC_SPECIES" in n for n in s.notes)
+    # An element this structure lacks has nothing to apply to: the key goes, with a note
+    fe = tmp_path / "fe.in"
+    fe.write_text(tpl.read_text().replace("  Zn 65.38", "  Fe 55.845 fe.UPF\n  Zn 65.38").replace(
+        "starting_magnetization(1) = 0.5", "starting_magnetization(1) = 0.5\n  starting_magnetization(2) = 0.3"))
+    s = QeGenerator(cfg).generate(nvt, 0, JobOptions("sp"), fe)
+    system = QeInput.from_str(s.files["pw.in"]).namelists["system"]
+    assert system["starting_magnetization(3)"] == "0.3" and "starting_magnetization(1)" not in system
+    assert any(n.startswith("starting_magnetization(1), hubbard_occ(1,1): removed") for n in s.notes)
 
 
 @pytest.mark.parametrize("key, card, match", [
@@ -146,6 +154,10 @@ def test_species_indexed_keys_follow_the_written_species_order(cfg, nvt, tmp_pat
     ("starting_magnetization(2) = 0.5", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "species 2 .* 1 species"),
     ("angle1(1) = 0, 90", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "one value per species"),
     ("starting_magnetization = 0.5", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "one value per species"),
+    ("starting_ns_eigenvalue(1) = 0.1", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "takes 3 whole-number"),
+    ("starting_magnetization(1:1) = 0.5", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n", "takes 1 whole-number"),
+    ("starting_magnetization(1) = 0.5\n  starting_magnetization(01) = 0.2", "ATOMIC_SPECIES\n  Zn 65.38 zn.UPF\n",
+     "second entry for starting_magnetization\\(3\\)"),
 ])
 def test_species_indexed_keys_that_cannot_be_renumbered(cfg, nvt, tmp_path, key, card, match):
     tpl = tmp_path / "pw.in"

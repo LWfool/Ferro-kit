@@ -24,14 +24,15 @@ CARDS = (
 )
 
 
-# Namelist arrays over the species of ATOMIC_SPECIES, with the position of the species among
-# their indices (INPUT_PW of pw.x 7.5; Hubbard_U / J0 / alpha have moved to the HUBBARD card,
-# which names species by label and needs no renumbering)
+# Namelist arrays over the species of ATOMIC_SPECIES, as (position of the species among the
+# subscripts, number of subscripts) (INPUT_PW of pw.x 7.5; Hubbard_U / J0 / alpha have moved
+# to the HUBBARD card, which names species by label and needs no renumbering)
 SPECIES_INDEXED = {
-    "system": {"starting_charge": 0, "starting_magnetization": 0, "hubbard_occ": 0, "hubbard_beta": 0,
-               "starting_ns_eigenvalue": 2, "angle1": 0, "angle2": 0, "london_c6": 0, "london_rvdw": 0},
-    "ions": {"nhgrp": 0, "fnhscl": 0},
-    "rism": {"solute_lj": 0, "solute_epsilon": 0, "solute_sigma": 0},
+    "system": {"starting_charge": (0, 1), "starting_magnetization": (0, 1), "hubbard_occ": (0, 2),
+               "hubbard_beta": (0, 1), "starting_ns_eigenvalue": (2, 3), "angle1": (0, 1),
+               "angle2": (0, 1), "london_c6": (0, 1), "london_rvdw": (0, 1)},
+    "ions": {"nhgrp": (0, 1), "fnhscl": (0, 1)},
+    "rism": {"solute_lj": (0, 1), "solute_epsilon": (0, 1), "solute_sigma": (0, 1)},
 }
 
 
@@ -192,6 +193,7 @@ def _renumber_species(qe, elements):
                        "renumbers the key to the species order it writes")
     old = [line.split()[0] for line in card.splitlines()[1:]
            if line.split() and not line.lstrip().startswith(("!", "#"))]
+    dropped = []
     for nl, names in SPECIES_INDEXED.items():
         entries = qe.namelists.get(nl)
         if not entries:
@@ -207,20 +209,37 @@ def _renumber_species(qe, elements):
             if not index or len(words) > 1 or "*" in value:
                 raise JobError(f"&{nl.upper()} {key} = {value}: write one value per species index, "
                                f"as {name}(1) = ...; ferro-py renumbers each to the species order it writes")
-            index = index.rstrip(")").split(",")
-            i = int(index[names[name]])
+            at, count = names[name]
+            if not re.fullmatch(r"\d+(,\d+)*\)", index) or index.count(",") + 1 != count:
+                raise JobError(f"&{nl.upper()} {key}: {name} takes {count} whole-number subscript(s)")
+            # Subscripts as numbers, so `(1)` and `(01)` are found to be the same entry below
+            index = [str(int(x)) for x in index.rstrip(")").split(",")]
+            i = int(index[at])
             if not 1 <= i <= len(old):
                 raise JobError(f"&{nl.upper()} {key}: species {i} of a template ATOMIC_SPECIES card "
                                f"with {len(old)} species")
-            if old[i - 1] not in elements:
-                raise JobError(f"&{nl.upper()} {key}: species {i} of the template is {old[i - 1]}, "
+            label = old[i - 1]
+            if label not in elements:
+                # An element this structure lacks has nothing to apply to (one Fe-O template for
+                # an Fe-free glass); a label that is not an element symbol (Fe1 / Fe2 sublattices)
+                # cannot be told apart from one ferro-py writes for one species per element
+                if re.fullmatch(r"[A-Z][a-z]?", label):
+                    dropped.append(key)
+                    continue
+                raise JobError(f"&{nl.upper()} {key}: species {i} of the template is {label}, "
                                f"not an element of this structure ({' '.join(elements)}); ferro-py "
                                "writes one species per element, named by its symbol")
-            index[names[name]] = str(elements.index(old[i - 1]) + 1)
-            renumbered[f"{name}({','.join(index)})"] = value
+            index[at] = str(elements.index(label) + 1)
+            new = f"{name}({','.join(index)})"
+            if new in renumbered:
+                raise JobError(f"&{nl.upper()} {key}: a second entry for {new} after renumbering")
+            renumbered[new] = value
         qe.namelists[nl] = renumbered
     notes = [f"{', '.join(k for _, k in keys)}: renumbered from the template's species order "
              f"({' '.join(old)}) to {' '.join(elements)}"]
+    if dropped:
+        notes.append(f"{', '.join(dropped)}: removed, for an element of the template this structure "
+                     "does not have")
     missing = [e for e in elements if e not in old]
     if missing:
         notes.append(f"{', '.join(missing)}: not in the template's ATOMIC_SPECIES, its species-indexed "
@@ -356,7 +375,8 @@ class QeGenerator(Generator):
                 and unquote(qe.get("system", "occupations", "")).lower() != "from_input"):
             raise JobError("nspin = 2 with no tot_magnetization and no starting_magnetization: pw.x stops "
                            "(\"some starting_magnetization MUST be set\"). Give --multiplicity (1 fixes the "
-                           "moment at 0), or set starting_magnetization in the template")
+                           "moment at 0), or set starting_magnetization(i) in the template with the "
+                           "ATOMIC_SPECIES card that numbers its species")
         notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
 
         for name, card in ferro.qe_structure_cards(one, {e: p[0] for e, p in chosen.items()}):

@@ -5,6 +5,8 @@
 #   above 1), KSPACING (--kspacing; a value written here is kept when --kspacing is
 #   not given). With METAGGA set, ALGO = All, ISEARCH = 1 and
 #   NGXF/NGYF/NGZF = 2 x NGX/NGY/NGZ (--fine-grid; kept when written here).
+#   Arrays per element or per atom (MAGMOM, LDAU*, POMASS, ...) are commented out: the
+#   atoms are sorted by element; write them again in the order the note gives.
 #   Everything else is used as written.
 # Not set here on purpose: parallel settings (NCORE, NPAR, KPAR) -- add your machine's.
 

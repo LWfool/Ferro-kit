@@ -319,17 +319,22 @@ class VaspGenerator(Generator):
             notes.append(f"template NUPDOWN = {old} commented out: multiplicity 1, the moment relaxes "
                          "in the SCF (give --multiplicity to fix it)")
         notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
-        # Arrays over the POSCAR's species (LDAU*, RWIGS, LANGEVIN_GAMMA) or atoms (MAGMOM,
-        # M_CONSTR) follow an order the INCAR does not record, and the atoms are sorted by element:
-        # commented out as NELECT above, as pymatgen drops them from an old INCAR (review 2026-11-22 D7-1)
-        arrays = [k for k in ("MAGMOM", "M_CONSTR", "LDAUU", "LDAUL", "LDAUJ", "RWIGS", "LANGEVIN_GAMMA")
-                  if k in incar]
+        # Arrays over the POSCAR's species (LDAU*, RWIGS, LANGEVIN_GAMMA, POMASS, ROPT, VCA, QUAD_EFG,
+        # NGYROMAG) or atoms (MAGMOM, M_CONSTR) follow an order the INCAR does not record, and the
+        # atoms are sorted by element: commented out as NELECT above, as pymatgen drops them from an
+        # old INCAR (review 2026-11-22 D7-1)
+        arrays = [k for k in ("MAGMOM", "M_CONSTR", "LDAUU", "LDAUL", "LDAUJ", "RWIGS", "LANGEVIN_GAMMA",
+                              "POMASS", "ROPT", "VCA", "QUAD_EFG", "NGYROMAG") if k in incar]
+        # Without its U values LDAU = .TRUE. would run as plain DFT under a +U label: it goes with them
+        if any(k.startswith("LDAU") for k in arrays):
+            arrays += [k for k in ("LDAU", "LDAUTYPE") if k in incar]
         for key in arrays:
             incar.comment_out(key)
         if arrays:
             notes.append(f"template {', '.join(arrays)} commented out: written for an element order the "
                          f"INCAR does not record; write them again for this POSCAR's order {' '.join(elements)} "
-                         "(MAGMOM and M_CONSTR per atom, in that order)")
+                         "(MAGMOM and M_CONSTR per atom, in that order)"
+                         + ("; no +U until then" if "LDAU" in arrays else ""))
 
         if options.kspacing is not None:
             incar["KSPACING"] = options.kspacing

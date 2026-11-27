@@ -6,6 +6,8 @@
 ! when --multiplicity 1 is given and nspin = 2 is written here) and K_POINTS
 ! (--kspacing; a K_POINTS card written here is kept when --kspacing is not given).
 ! ecutwfc / ecutrho: when not written here, the largest suggestion in the UPF headers.
+! Keys indexed by species (starting_magnetization(i), ...) are renumbered to the species
+! order written, read off an ATOMIC_SPECIES card written here; without the card they are refused.
 ! Everything else is used as written. The functional comes from the UPF files.
 ! Comments inside the namelists are not carried into the generated pw.in.
 !

@@ -48,7 +48,8 @@ of that element that do exist (`Zn`, `Zn_pv`, `Zn_sv_GW`, …), to pick one in
 | `NUPDOWN` | `--multiplicity 1` given and the template has `ISPIN = 2` | 0 |
 | `# NELECT` | the template has `NELECT` and `--charge` is 0 | commented out: VASP counts the electrons |
 | `# NUPDOWN` | the template has `NUPDOWN`, multiplicity 1 and none of the above | commented out: no fixed moment |
-| `# MAGMOM`, `# M_CONSTR`, `# LDAUU`, `# LDAUL`, `# LDAUJ`, `# RWIGS`, `# LANGEVIN_GAMMA` | the template has them | commented out (see below) |
+| `# MAGMOM`, `# M_CONSTR`, `# LDAUU`, `# LDAUL`, `# LDAUJ`, `# RWIGS`, `# LANGEVIN_GAMMA`, `# POMASS`, `# ROPT`, `# VCA`, `# QUAD_EFG`, `# NGYROMAG` | the template has them | commented out (see below) |
+| `# LDAU`, `# LDAUTYPE` | `LDAUU`, `LDAUL` or `LDAUJ` were commented out | commented out: no +U without its values |
 | `KSPACING` | always | `--kspacing`, else the template's, else 0.5 |
 | `ISIF` | `opt --vary-cell` | 3 |
 | `TEBEG` (and `TEEND` if present) | `aimd --temperature` | the temperature |
@@ -125,7 +126,9 @@ may need $F = 3$ (a note says so). Which $F$ is enough is a question for
 grid first at a fixed `ENCUT`, then `ENCUT` at the chosen grid.
 
 Array tags tied to the species or atom order are commented out: per species
-`LDAUU`, `LDAUL`, `LDAUJ`, `RWIGS`, `LANGEVIN_GAMMA`, per atom `MAGMOM`, `M_CONSTR`.
+`LDAUU`, `LDAUL`, `LDAUJ`, `RWIGS`, `LANGEVIN_GAMMA`, `POMASS`, `ROPT`, `VCA`,
+`QUAD_EFG`, `NGYROMAG`, per atom `MAGMOM`, `M_CONSTR`. `LDAU` and `LDAUTYPE` go
+with the `LDAU*` arrays: left on alone, the job would run plain DFT under a +U label.
 The atoms are sorted by element, and an INCAR does not record which element
 order its arrays were written for, so a kept `LDAUU = 4 0 0` could put the $U$ on
 another element without any error. The note names the POSCAR's element order;
