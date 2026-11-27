@@ -199,6 +199,19 @@ def test_job_parameter_errors_come_first(tmp_path, job, capsys, extra, message):
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("second, extra, message", [
+    ("b.data", [], "is a LAMMPS data file: pass atom_style="),
+    ("b.vasp", ["--type-map", "1=Zr"], "type_map applies to LAMMPS dump input only"),
+])
+def test_job_read_options_are_checked_against_every_file_first(tmp_path, job, capsys, second, extra, message):
+    """Review 2026-11-22 D7-5: the second file's misfit option is reported before the first file
+    is read (the first does not exist, so reading it would fail first), as the Rust CLI does."""
+    first = "a.dump" if extra else "a.vasp"
+    assert job("-i", str(tmp_path / first), str(tmp_path / second), "-o", str(tmp_path), *extra) == 1
+    err = capsys.readouterr().err
+    assert message in err and second in err, err
+
+
 @pytest.mark.parametrize("command", ["job", "conv"])
 @pytest.mark.parametrize("option", ["--start", "--end", "--stride", "--number"])
 def test_negative_frame_selection_is_a_usage_error(tmp_path, monkeypatch, capsys, command, option):
