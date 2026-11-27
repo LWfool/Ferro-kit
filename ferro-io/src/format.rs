@@ -420,7 +420,7 @@ pub fn write_numbered(
         if left > 0 {
             warnings.push(Notice::warning(None, format!(
                 "{left} of {} frames have a left-handed cell; {why}, \
-                 so they are written as their mirror image", traj.n_frames())));
+                 so those frames are written as their mirror image", traj.n_frames())));
         }
     }
     // XYZ is the one written format without a cell: a supercell or a slab written to it
@@ -669,7 +669,7 @@ mod tests {
     /// right-handed by construction, and lengths and angles read back right-handed. The
     /// write says so; a right-handed cell and other formats say nothing.
     #[test]
-    fn a_left_handed_cell_written_to_lammps_is_mirrored_with_a_warning() {
+    fn a_left_handed_cell_stored_as_lengths_and_angles_is_mirrored_with_a_warning() {
         let mut traj = one_atom_traj();
         let f = &mut traj.frames[0];
         f.add_atom(Atom::new("O", Vector3::new(1.0, 2.0, 3.0)));
@@ -686,9 +686,12 @@ mod tests {
             assert_eq!(made.warnings.len(), 1, "{name}");
             assert!(made.warnings[0].message.contains("1 of 1 frames have a left-handed cell"), "{name}");
         }
-        let back = read_plain(&dir.join("l.dump")).unwrap();
-        let p = back.frames[0].positions()[1];
-        assert!((p - Vector3::new(1.0, 2.0, -3.0)).norm() < 1e-9, "same fractional coordinates, z flipped: {p}");
+        // PDB keeps 3 decimals
+        for name in ["l.dump", "l.cif", "l.pdb"] {
+            let back = read_plain(&dir.join(name)).unwrap();
+            let p = back.frames[0].positions()[1];
+            assert!((p - Vector3::new(1.0, 2.0, -3.0)).norm() < 1e-3, "{name}: same fractional coordinates, z flipped: {p}");
+        }
         for name in ["l.extxyz", "POSCAR"] {
             let kept = write(&traj, &dir.join(name), &WriteOptions::default()).unwrap();
             assert!(kept.warnings.is_empty(), "{name}: {:?}", kept.warnings);
