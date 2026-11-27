@@ -165,7 +165,7 @@ fn parse_atom_record(line: &str, last: bool) -> Result<Option<Atom>> {
         bail!("invalid or missing coordinates in columns 31-54");
     };
     // Columns 77-78 are the standard element field; RCSB writes it upper-case (`FE`) — made `Fe`,
-    // not checked further (the element table stops at Rn, a check would refuse U and the like).
+    // not checked against the element table: the analyses do, and an element past Cf would fail.
     // When blank, the atom name gives it
     let sym = col(line, 76, 78).trim();
     let element = if sym.is_empty() { element_from_atom_name(col(line, 12, 16))? } else { capitalize_symbol(sym) };
@@ -184,9 +184,12 @@ fn element_from_atom_name(name: &str) -> Result<String> {
         Some(_) => vec![col(name, 0, 2).to_string(), col(name, 0, 1).to_string()],
         None => vec![],
     };
+    // Two letters name an element only up to Rn, as before the table went on to Cf
+    // (review of 2026-11-22 D1-1): `PA` / `PB` / `PG`, the phosphates of a nucleotide, are P,
+    // not protactinium; an actinide comes with columns 77-78
     candidates.into_iter()
         .map(|c| capitalize_symbol(&c))
-        .find(|c| by_symbol(c).is_some())
+        .find(|c| by_symbol(c).is_some_and(|e| c.len() == 1 || e.atomic_number <= 86))
         .with_context(|| format!(
             "no element in columns 77-78 and atom name {name:?} does not give one; \
              write the element symbol in columns 77-78"))
@@ -241,6 +244,9 @@ ENDMDL
         assert_eq!(element_of(&atom_line(" CA", "")), "C", "13 列空格：α 碳");
         assert_eq!(element_of(&atom_line("CA", "")), "Ca", "13 列起：钙");
         assert_eq!(element_of(&atom_line("HD21", "")), "H", "两字母非元素，退单字母");
+        // Review of 2026-11-22 D1-1: two letters past Rn are no element (nucleotide phosphate PA)
+        assert_eq!(element_of(&atom_line("PA  ", "")), "P", "PA is a phosphorus, not protactinium");
+        assert_eq!(element_of(&atom_line("U   ", "")), "U", "one letter may be an actinide");
         assert_eq!(element_of(&atom_line("1HB", "")), "H", "13 列数字");
         // 行短于 77 列（packmol 等）同样从原子名推
         assert_eq!(element_of(&atom_line(" CA", "")[..66]), "C");

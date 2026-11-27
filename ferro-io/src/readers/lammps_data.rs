@@ -136,16 +136,23 @@ fn parse_lammps_data(content: &str, style: AtomStyle) -> Result<(Trajectory, Vec
             // (`# oxygen`, `# Ow`) used to become the element name; the mass decides instead, with a warning
             let comment = raw.find('#')
                 .and_then(|p| raw[p+1..].split_whitespace().next());
+            // Past Rn a symbol is also a word (`# th`, `# am`, `# pa`): it wins only with its own
+            // mass, else the mass decides (review of 2026-11-22 D1-1, which took the table to Cf)
             let from_comment = comment
-                .and_then(|c| by_symbol(&super::util::capitalize_symbol(c)).map(|e| e.symbol.to_string()));
+                .and_then(|c| by_symbol(&super::util::capitalize_symbol(c)))
+                .filter(|e| e.atomic_number <= 86 || (e.atomic_mass - mass).abs() < 0.5)
+                .map(|e| e.symbol.to_string());
             let elem = match (from_comment, comment) {
                 (Some(e), _) => e,
                 (None, c) => {
-                    let Some(e) = element_from_mass(mass) else {
-                        bail!("line {}: atom type {tid} has mass {mass}, which matches no element \
-                               within 0.5 amu; name the element in a comment: '{tid} {mass} # Fe'", k + 1);
+                    let e = match elements_from_mass(mass)[..] {
+                        [e] => e.to_string(),
+                        [] => bail!("line {}: atom type {tid} has mass {mass}, which matches no element \
+                                     within 0.5 amu; name the element in a comment: '{tid} {mass} # Fe'", k + 1),
+                        ref tied => bail!("line {}: atom type {tid} has mass {mass}, shared by {}; \
+                                           name the element in a comment: '{tid} {mass} # {}'",
+                                          k + 1, tied.join(" and "), tied[0]),
                     };
-                    let e = e.to_string();
                     if let Some(c) = c {
                         warnings.push(Notice::warning(Some(k + 1), format!(
                             "Masses comment {c:?} is not an element symbol; \
@@ -259,13 +266,17 @@ fn is_section_header(line: &str) -> bool {
 }
 
 
-fn element_from_mass(mass: f64) -> Option<&'static str> {
-    ferro_core::data::elements::ELEMENTS
+/// The elements nearest `mass` within 0.5 amu: none, one, or several when they share a mass
+/// number (Cm and Bk at 247), which the mass cannot tell apart; the first used to win silently
+/// (review of 2026-11-22 D1-1)
+fn elements_from_mass(mass: f64) -> Vec<&'static str> {
+    // The filter admits finite differences only (a NaN mass passes nothing)
+    let near: Vec<_> = ferro_core::data::elements::ELEMENTS
         .iter()
         .filter(|e| (e.atomic_mass - mass).abs() < 0.5)
-        // The filter above admits finite differences only (a NaN mass passes nothing)
-        .min_by(|a, b| (a.atomic_mass - mass).abs().total_cmp(&(b.atomic_mass - mass).abs()))
-        .map(|e| e.symbol)
+        .collect();
+    let best = near.iter().map(|e| (e.atomic_mass - mass).abs()).fold(f64::INFINITY, f64::min);
+    near.into_iter().filter(|e| (e.atomic_mass - mass).abs() == best).map(|e| e.symbol).collect()
 }
 
 #[cfg(test)]
@@ -546,6 +557,20 @@ Atoms # full
         assert_eq!(f.atom(0).element, "O", "falls back to the mass");
         assert_eq!(f.atom(1).element, "H", "case is normalised");
         assert!(w.len() == 1 && w[0].message.contains("\"oxygen\"") && w[0].message.contains("atom type 1"), "{w:?}");
+    }
+
+    /// Review of 2026-11-22 D1-1: with the table at Cf, `# am` is a word unless the mass is
+    /// the element's, and Cm / Bk share 247, which the mass cannot settle
+    #[test]
+    fn test_actinide_symbols_in_masses() {
+        let text = data_with("1 15.999  # am\n2 238.03  # U\n", "1 1 0 0 0\n2 2 1 0 0\n", "atomic");
+        let (traj, w) = parse_lammps_data(&text, AtomStyle::Atomic).unwrap();
+        assert_eq!(traj.frames[0].atom(0).element, "O", "a word, decided by the mass");
+        assert_eq!(traj.frames[0].atom(1).element, "U");
+        assert!(w.len() == 1 && w[0].message.contains("\"am\""), "{w:?}");
+        let text = data_with("1 247.0\n2 1.008\n", "1 1 0 0 0\n2 2 1 0 0\n", "atomic");
+        let err = parse_lammps_data(&text, AtomStyle::Atomic).unwrap_err().to_string();
+        assert!(err.contains("shared by Cm and Bk"), "{err}");
     }
 
     /// A charge of 0 is a value: it used to read as no charge at all.

@@ -132,12 +132,16 @@ command line alike; regenerate it rather than migrating it.
 
 ### Code review fixes (2026-11-22)
 
-- The element table runs to Og (it stopped at Rn). `ferro traj sq` read Pu, Np, Cm, Pa, Fr, Cf,
-  Bk and No through their first letter and weighted PuO$_2$ as PO$_2$, with exit code 0;
-  regenerate S(q) of systems with elements past Rn. Th, Pa and U now have their standard
-  atomic weights (they used to be an error where a mass is needed), the other elements past Rn
-  the mass number of their longest-lived isotope; these elements also sort by their own
-  atomic number in partial column order and DeePMD `type_map`.
+- The element table runs to Cf (it stopped at Rn), as far as the scattering tables go.
+  `ferro traj sq` read Pu, Np, Cm, Pa, Fr and Cf through their first letter and weighted
+  $PuO_2$ as $PO_2$, with exit code 0; regenerate S(q) of systems with elements past Rn. Th, Pa
+  and U now have their standard atomic weights (they used to be an error where a mass is
+  needed), the other elements past Rn the mass number of their longest-lived isotope; these
+  elements also sort by their own atomic number in partial column order and DeePMD `type_map`.
+- LAMMPS data: a Masses mass shared by two elements (Cm and Bk at 247) is an error asking for
+  the element in a comment; a comment word that spells an element past Rn (`# am`) counts only
+  when the mass is that element's, otherwise the mass decides, with a warning. PDB: a two-letter
+  atom name still names an element only up to Rn (`PA` is a phosphorus).
 - `ferro convert`: on a case-insensitive file system (macOS, Windows), `-i T.EXTXYZ -o .
   --format-out extxyz` wrote over its own input, since `T.extxyz` and `T.EXTXYZ` are one file
   there; it is now refused as `input and output paths are identical`, like `-o .` for
