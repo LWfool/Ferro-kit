@@ -151,16 +151,14 @@ fn write_as(
     set_size: usize,
     overwrite: bool,
 ) -> Result<PathBuf> {
+    let path = dest_of(base, ty);
+    ensure_writable(&path, overwrite)?;
     match ty.stress_key() {
         None => {
-            ensure_writable(base, overwrite)?;
-            write_deepmd_npy_sets(traj, base, set_size)?;
-            Ok(base.to_path_buf())
+            write_deepmd_npy_sets(traj, &path, set_size)?;
+            Ok(path)
         }
         Some(key) => {
-            // 不用 with_extension:base 常带 .train 这类后缀,那会被它当扩展名换掉
-            let path = PathBuf::from(format!("{}.xyz", base.display()));
-            ensure_writable(&path, overwrite)?;
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)
                     .with_context(|| format!("cannot create {}", parent.display()))?;
@@ -168,6 +166,15 @@ fn write_as(
             write_extxyz_with(traj, &path, key, false)?;
             Ok(path)
         }
+    }
+}
+
+/// The path `write_as` writes for `base`: the DeePMD system directory itself, or `base.xyz`.
+fn dest_of(base: &Path, ty: OutType) -> PathBuf {
+    match ty.stress_key() {
+        None => base.to_path_buf(),
+        // 不用 with_extension:base 常带 .train 这类后缀,那会被它当扩展名换掉
+        Some(_) => PathBuf::from(format!("{}.xyz", base.display())),
     }
 }
 
@@ -216,6 +223,11 @@ fn write_split(
         let dest = write_as(traj, &targets[0], ty, set_size, overwrite)?;
         println!("  -> {}", dest.display());
         return Ok(());
+    }
+    // Every part before any is written: an old valid / test next to a new train is a split
+    // of two draws, whose held-out frames may sit in the new train (review 2026-11-22 D5-2)
+    for t in &targets {
+        ensure_writable(&dest_of(t, ty), overwrite)?;
     }
 
     let base = without_suffix(base, COLLECT_SUFFIX);
@@ -477,6 +489,23 @@ mod tests {
         assert_eq!(a.len(), 4);
         assert_ne!(a, test_energies("b/md.db", "b/md"), "a/md and b/md drew the same test frames");
         assert_eq!(a, test_energies("a/md.train", "a/md"), "the input's suffix changed the draw");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// An old held-out part refuses the whole split before the new train is written: a
+    /// train from this draw next to a valid from another leaks frames (review 2026-11-22 D5-2)
+    #[test]
+    fn an_old_held_out_part_refuses_the_split_before_any_part_is_written() {
+        let traj = super::test_ids::id_system(&(0..40).collect::<Vec<_>>(), &[0, 1, 2]);
+        let split = Split::parse("8:1:1", DEFAULT_SEED).unwrap();
+        let root = std::env::temp_dir().join(format!("ferro_split_stale_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("md.valid")).unwrap();
+        std::fs::write(root.join("md.valid/type.raw"), "0\n").unwrap();
+        let err = write_split(&traj, &root.join("md"), Path::new("md"), &split, OutType::Deepmd, 5000, false)
+            .unwrap_err().to_string();
+        assert!(err.contains("md.valid"), "{err}");
+        assert!(!root.join("md.train").exists(), "the new train was written next to the old valid");
         let _ = std::fs::remove_dir_all(&root);
     }
 
