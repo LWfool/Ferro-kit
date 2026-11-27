@@ -37,14 +37,32 @@ and $h(0) = [\,r(0) \le r_\text{bond}\,]$.
 Both average over **all** pairs and **all** time origins, lag $m = 0 \ldots m_\max$
 (`--max-lag`, default $N/2$; see [MSD](msd.md#time-origins-and-the-lag-axis) for the lag conventions).
 
-### Intermittent: $C_I(t)$ — `c_int`
+### Intermittent: $C_I(t)$ — `c_int`, `c_int_raw`
 
-$$C_I(m) = \frac{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)\,h(t+m)}{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)}$$
+$$C_I^\text{raw}(m) = \frac{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)\,h(t+m)}{\sum_\text{pairs} \sum_{t=0}^{N-1-m} h(t)}$$
 
 The fraction of bonds present at $t$ that are present again at $t+m$ — **whether or not they broke in
 between**.  This is the hydrogen-bond correlation of Luzar and Chandler (1996) and the `gmx hbond -ac`
 function ("autocorrelations of the existence functions").  It decays when partners separate for good,
-so it measures how long a pair stays a pair.  Computed by FFT autocorrelation of $h$.
+so it measures how long a pair stays a pair.  Computed by FFT autocorrelation of $h$; this is the
+`c_int_raw` column.
+
+It does not decay to 0: a pair bonded a fraction $p$ of the time keeps $C_I^\text{raw} \to
+\sum p^2 / \sum p$ at long lags, so its integral grows with `--max-lag`.  `c_int` takes that plateau
+off, as `gmx hbond -ac` does:
+
+$$C_I(m) = \frac{C_I^\text{raw}(m) - C_\infty}{1 - C_\infty}$$
+
+with $C_\infty$ the mean of $C_I^\text{raw}$ over the second half of the lag axis ($m_\max/2 \ldots
+m_\max$), reported per input as `c_int_tail`.  A spread there above $10^{-3}$ (GROMACS's tolerance) is
+a warning: the lag axis has not reached the plateau, and `c_int` and its lifetimes depend on
+`--max-lag`.  When $C_\infty = 1$ (no bond decorrelates), or no lag of the second half has a bonded
+origin, `c_int` is empty, with a warning.
+
+Bonds that never break for good — a glass at room temperature — flicker at the threshold: the raw
+function drops within a few frames to a plateau near 1, and `c_int` relaxes in those few frames.
+`tau_int_*` is then the relaxation time of the flicker, not a bond lifetime; read `c_int_raw` and
+`s_cont` there.
 
 ### Continuous: $S_C(t)$ — `s_cont`
 
@@ -54,9 +72,9 @@ The fraction of bonds present at $t$ that stay present **without a break** throu
 (1983) continuous lifetime, and MDAnalysis' survival-probability `autocorrelation`.  It measures how long
 one uninterrupted bonding episode lasts.  $h_\text{fill}$ is $h$ with the short breaks of `--intermittency`
 filled (below), numerator and denominator alike.  With `--intermittency 0` it is $h$, and $S_C$ is always
-$\le C_I$; with `--intermittency k > 0` only $S_C$ has its short breaks filled, so it can exceed $C_I$
-(the series
-`1 1 0 1 1 0 1 1 1` with $k = 1$ gives $C_I = 0.67$ at lag 1 and $0.60$ at lag 2, and $S_C = 1$ at every
+$\le C_I^\text{raw}$; with `--intermittency k > 0` only $S_C$ has its short breaks filled, so it can exceed
+$C_I^\text{raw}$ (the series
+`1 1 0 1 1 0 1 1 1` with $k = 1$ gives $C_I^\text{raw} = 0.67$ at lag 1 and $0.60$ at lag 2, and $S_C = 1$ at every
 lag).
 
 The averaging differs from MDAnalysis: it takes the mean over origins of each origin's surviving fraction,
@@ -98,15 +116,18 @@ Each input's `[inputs]` row carries two estimates for each function, and the lag
 
 | Column | Definition |
 |---|---|
-| `tau_int_integral`, `tau_cont_integral` | trapezoidal integral of the function up to `integral_to` — the integral lifetime $\langle\tau\rangle = \int_0^\infty C\,dt$ used for H-bond lifetimes |
+| `tau_int_integral`, `tau_cont_integral` | trapezoidal integral of `c_int` (tail-corrected) and `s_cont` up to `integral_to` — the integral lifetime $\langle\tau\rangle = \int_0^\infty C\,dt$ used for H-bond lifetimes |
 | `integral_to` | the longest lag with a value [frames, as `max_lag`], where both integrals end. A lag where no origin has the bond is empty in the csv (in both functions at once) and skipped; when the last lags are empty, `integral_to` is below `max_lag` |
 | `tau_int_1e`, `tau_cont_1e` | first lag at which the function falls below $1/e$, linearly interpolated — the $\tau_b$ of Yamamoto and Onuki, $N_\text{bond}(\tau_b) = N_\text{bond}(0)/e$ |
+| `c_int_tail` | $C_\infty$, the plateau taken off `c_int_raw` (above) |
 
 The lifetimes are in fs (via `--dt`).  **Read them with care:**
 
-- If the function has not decayed by `integral_to`, the integral is only a lower bound, and the $1/e$
+- If `s_cont` has not decayed by `integral_to`, its integral is only a lower bound, and the $1/e$
   lifetime is **empty** — not extrapolated.  In a glass at room temperature this is the normal case:
   bonds outlive the trajectory.
+- `c_int` reaches 0 by construction; its lifetimes are as good as the plateau it was referred to
+  (the warning above), and in a glass they time the flicker (above).
 - Decay is often not exponential (Yamamoto and Onuki fit a stretched exponential
   $\exp[-(t/\tau_b)^{a'}]$ at low temperature); then the integral and the $1/e$ time differ, and neither
   is "the" lifetime.  Fit the `c_int` / `s_cont` columns yourself if you need a model.
@@ -153,10 +174,10 @@ pub struct BondLifeParams {
 
 ## Output
 
-- `bondlife_<C>-<N>[_<suffix>].csv`: `file, time, c_int, s_cont`
+- `bondlife_<C>-<N>[_<suffix>].csv`: `file, time, c_int, c_int_raw, s_cont`
 - `bondlife_events_<C>-<N>[_<suffix>].csv`: `file, time, n_bonds, formed, broken`
 - `[inputs]`: `frames`, `atoms` (centres), `candidates`, `mean_bonds`, `max_lag`, `min_origins`,
-  `integral_to`, and the four lifetimes above.
+  `integral_to`, `c_int_tail`, and the four lifetimes above.
 
 Empty fields (NaN) mean "not defined", never zero: a lag with no bonded origin, a lifetime that did not
 occur within the lag axis, the events of the first frame.
@@ -175,7 +196,10 @@ ferro traj bondlife -i run.dump --center O --neighbor H --r-bond 1.25 --r-break 
 
 Checked against counting every origin directly (to $10^{-12}$), and on an example glass (Zn–O, single
 threshold and hysteresis with intermittency) against an independent numpy implementation ($5\times10^{-8}$,
-the csv precision of the time; events identical frame by frame).
+the csv precision of the time; events identical frame by frame).  The tail correction is checked on two-state
+Markov bonds, whose corrected $C_I$ is $\lambda^m$: `tau_int_integral` stays within 25% of
+$(1 + \lambda) / (2(1 - \lambda))$ for `--max-lag` 200, 1000 and 2000 (19.7, 20.3, 17.4 frames against 19.5), where the raw integral grew
+from 92 to 820 frames.
 
 The numpy reference, for distances `D` of shape (frames, candidate pairs):
 
@@ -185,7 +209,9 @@ N, P = D.shape
 h = np.zeros_like(D, bool); on = np.zeros(P, bool)
 for t in range(N):                                  # hysteresis
     on = np.where(on, D[t] <= r_break, D[t] <= r_bond); h[t] = on
-c_int = [(h[:N-m] & h[m:]).sum() / h[:N-m].sum() for m in range(N // 2 + 1)]
+c_int_raw = np.array([(h[:N-m] & h[m:]).sum() / h[:N-m].sum() for m in range(N // 2 + 1)])
+tail = np.nanmean(c_int_raw[len(c_int_raw) // 2:])
+c_int = (c_int_raw - tail) / (1 - tail)
 hf = h.copy()                                       # fill gaps here for --intermittency > 0
 s_cont = []
 for m in range(N // 2 + 1):
@@ -199,7 +225,8 @@ for m in range(N // 2 + 1):
 | Symptom | First thing to check |
 |---|---|
 | `no X-Y pair within r-bond = R Å in any frame` | `--r-bond` below the bond length, or the element names |
-| `c_int` ≈ 1 throughout, lifetimes empty | bonds outlive the trajectory (normal for a glass); the integral is a lower bound |
+| `c_int_raw` ≈ 1 throughout, `s_cont` lifetimes empty | bonds outlive the trajectory (normal for a glass); the `s_cont` integral is a lower bound, and `c_int` times the flicker |
+| warning `C_I has no plateau` | the lag axis is too short for $C_I^\text{raw}$ to level off: raise `--max-lag` (up to $N-1$) or run longer |
 | `s_cont` falls much faster than `c_int` | frequent breaking and re-forming — or flicker at the threshold: raise `--r-break` or `--intermittency` and see whether it persists |
 | results move with `--r-bond` | threshold not in the g(r) minimum between the first two peaks |
 | very many `candidates` | `--r-bond` reaches into the second shell |
@@ -214,3 +241,5 @@ Not computed: angle (hydrogen-bond) criteria and the Luzar–Chandler rate const
 - H. Yamamoto and A. Onuki, *Phys. Rev. E* **58**, 3515 (1998) — bond breakage with two thresholds,
   $\tau_b$ at $1/e$ (eqs 3.9–3.14).
 - GROMACS `gmx hbond -ac -contact`; MDAnalysis `lib.correlations.autocorrelation` with `intermittency`.
+- GROMACS `do_hbac` (`src/gromacs/gmxana/gmx_hbond.cpp`, release-2023) — the tail correction
+  $(C - C_\infty)/(1 - C_\infty)$, $C_\infty$ the mean over the second half of the lag axis.

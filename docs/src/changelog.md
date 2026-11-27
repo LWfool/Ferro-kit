@@ -132,6 +132,15 @@ command line alike; regenerate it rather than migrating it.
 
 ### Code review fixes (2026-11-22)
 
+- `ferro traj bondlife`: `c_int` is tail-corrected as in `gmx hbond -ac`,
+  $(C_I - C_\infty)/(1 - C_\infty)$ with $C_\infty$ the mean over the second half of the lag axis.
+  The uncorrected function, which levels off above 0 and whose integral grew with `--max-lag`,
+  is the new column `c_int_raw`; `[inputs]` gains `c_int_tail` ($C_\infty$), and `tau_int_*` are
+  now taken from the corrected `c_int`. **Regenerate** bondlife results: `tau_int_integral` used
+  to be too large by roughly $C_\infty \times$ `max_lag`. A tail that has not levelled off (spread
+  above $10^{-3}$) is a warning; when no bond decorrelates, `c_int` and `tau_int_*` are empty, with a
+  warning. In a glass, `c_int` now relaxes within a few frames: `tau_int_*` then time the flicker at
+  the threshold, not the bonds.
 - The element table runs to Cf (it stopped at Rn), as far as the scattering tables go.
   `ferro traj sq` read Pu, Np, Cm, Pa, Fr and Cf through their first letter and weighted
   $PuO_2$ as $PO_2$, with exit code 0; regenerate S(q) of systems with elements past Rn. Th, Pa

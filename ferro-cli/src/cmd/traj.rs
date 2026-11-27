@@ -661,15 +661,18 @@ fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
 
     let tables = batch::stack(&results, |r: &BondLifeResult| Ok(r.to_tables()))?;
     let mut summary = Summary::new(&[
-        "candidates", "mean_bonds", "max_lag", "min_origins", "integral_to",
+        "candidates", "mean_bonds", "max_lag", "min_origins", "integral_to", "c_int_tail",
         "tau_int_integral", "tau_int_1e", "tau_cont_integral", "tau_cont_1e",
     ]);
     for (input, r) in &results {
         let (to, [ii, i1, ci, c1]) = r.taus();
         summary.ok(input.label.clone(), r.n_frames, r.n_centers, &[
             r.n_candidates as f64, r.mean_bonds(), (r.time.len() - 1) as f64, r.min_origins as f64,
-            to as f64, ii, i1, ci, c1,
+            to as f64, r.c_int_tail, ii, i1, ci, c1,
         ]);
+        for w in &r.warnings {
+            crate::report::warn(input.path.display(), w);
+        }
     }
     summary.failed(&failures);
 

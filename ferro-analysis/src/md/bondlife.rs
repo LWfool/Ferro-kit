@@ -8,7 +8,9 @@
 //! criterion of `gmx hbond -contact`).
 //!
 //! - Intermittent (Luzar–Chandler; `gmx hbond -ac`):
-//!   `C_I(m) = Σ h(t)h(t+m) / Σ h(t)`, sums over all pairs and all origins `t ≤ N−1−m`.
+//!   `C_I(m) = Σ h(t)h(t+m) / Σ h(t)`, sums over all pairs and all origins `t ≤ N−1−m`,
+//!   then tail-corrected as `gmx hbond` does: `(C_I − tail) / (1 − tail)`, the tail being
+//!   the mean of `C_I` over the second half of the lag axis (see `tail_corrected`).
 //! - Continuous (Rapaport; MDAnalysis `autocorrelation`):
 //!   `S_C(m)` = the same ratio with the numerator counting only origins whose bond
 //!   exists at **every** frame of `[t, t+m]`. Gaps of at most `intermittency` frames
@@ -90,8 +92,15 @@ impl Default for BondLifeParams {
 pub struct BondLifeResult {
     /// Lag-time axis \[fs\], `m = 0 ..= max_lag`
     pub time: Vec<f64>,
-    /// Intermittent bond correlation `C_I` (NaN at a lag with no bonded origin)
+    /// Intermittent bond correlation, tail-corrected: `(c_int_raw − tail) / (1 − tail)`
+    /// (NaN at a lag with no bonded origin, and throughout when the tail is 1)
     pub c_int: Vec<f64>,
+    /// `C_I` before the tail correction (GROMACS `cct`; NaN at a lag with no bonded origin)
+    pub c_int_raw: Vec<f64>,
+    /// The tail subtracted: mean of `c_int_raw` over the second half of the lag axis
+    pub c_int_tail: f64,
+    /// For the caller to report: no plateau in the tail, or no decorrelation at all
+    pub warnings: Vec<String>,
     /// Continuous bond correlation `S_C`
     pub s_cont: Vec<f64>,
     /// Frame times \[fs\], all frames
@@ -145,6 +154,33 @@ fn existence(d: &[f64], r_bond: f64, r_break: f64) -> Vec<bool> {
         on = if on { r <= r_break } else { r <= r_bond };
         on
     }).collect()
+}
+
+/// `(c_int, tail, warnings)`: the tail correction of `gmx hbond -ac` (`do_hbac` in GROMACS
+/// gmx_hbond.cpp). `C_I` does not decay to 0 but to a plateau, `Σp²/Σp` for pairs bonded a
+/// fraction p of the time, so its integral grew with `--max-lag` (review 2026-11-22 D4-1). The
+/// plateau is the mean over the second half of the lag axis, as in GROMACS; a spread there
+/// above GROMACS's 1e-3 means the lag axis has not reached it. A tail of 1 (no bond ever broke
+/// within the lag axis), or none at all (no lag of the second half has a bonded origin), leaves
+/// nothing to correct: `c_int` is NaN throughout
+fn tail_corrected(raw: &[f64]) -> (Vec<f64>, f64, Vec<String>) {
+    let half: Vec<f64> = raw[raw.len() / 2..].iter().copied().filter(|v| !v.is_nan()).collect();
+    let n = half.len() as f64;
+    let tail = half.iter().sum::<f64>() / n;
+    let sd = (half.iter().map(|v| (v - tail).powi(2)).sum::<f64>() / n).sqrt();
+    let mut warnings = Vec::new();
+    if tail.is_nan() || tail >= 1.0 - 1e-12 {
+        warnings.push("C_I has no tail to take off (no bond decorrelates within the lag axis, or none \
+                       has an origin in its second half): c_int and tau_int_* are empty; read c_int_raw \
+                       and s_cont".to_string());
+        return (vec![f64::NAN; raw.len()], tail, warnings);
+    }
+    if sd > 1e-3 {
+        warnings.push(format!(
+            "C_I has no plateau over the second half of the lag axis (tail {tail:.4}, sd {sd:.1e} > 1e-3): \
+             the tail correction and tau_int_* depend on --max-lag"));
+    }
+    (raw.iter().map(|v| (v - tail) / (1.0 - tail)).collect(), tail, warnings)
 }
 
 /// `(integral, integral_to, cross)`: the running trapezoidal integral at the last lag
@@ -284,7 +320,8 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
             if b < 0.5 { f64::NAN } else { a / b }
         }).collect()
     };
-    let c_int = ratio(&num_i, &den_i, true);
+    let c_int_raw = ratio(&num_i, &den_i, true);
+    let (c_int, c_int_tail, warnings) = tail_corrected(&c_int_raw);
     let s_cont = ratio(&num_c, &den_c, false);
 
     // 事件：补缺口后的 h 上逐帧计数
@@ -304,7 +341,7 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
 
     Ok(BondLifeResult {
         time: (0..=max_lag).map(|m| m as f64 * params.dt).collect(),
-        c_int, s_cont,
+        c_int, c_int_raw, c_int_tail, warnings, s_cont,
         frame_time: (0..n_frames).map(|k| k as f64 * params.dt).collect(),
         n_bonds, formed, broken,
         n_frames,
@@ -318,12 +355,13 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
 // ─── 输出函数 ────────────────────────────────────────────────────────────────
 
 impl BondLifeResult {
-    /// Two tables: `bondlife` (`time, c_int, s_cont`) and `events`
+    /// Two tables: `bondlife` (`time, c_int, c_int_raw, s_cont`) and `events`
     /// (`time, n_bonds, formed, broken`, one row per frame).
     pub fn to_tables(&self) -> Vec<(String, Table)> {
         let mut c = Table::new();
         c.push_num("time", self.time.clone())
             .push_num("c_int", self.c_int.clone())
+            .push_num("c_int_raw", self.c_int_raw.clone())
             .push_num("s_cont", self.s_cont.clone());
         // Counts are integers (`465`, not `4.650000e2`); NaN at frame 0 is an empty field
         let ints = |v: &[f64]| -> Vec<String> {
@@ -341,10 +379,16 @@ impl BondLifeResult {
     /// the last lag the integrals reach \[frames\] and the lifetimes \[fs\] — see `lifetimes`.
     /// One `integral_to` serves both: a lag has an origin with the gap-filled bond exactly when
     /// it has one with the raw bond (a filled frame always has a raw bonded frame before it),
-    /// so C_I and S_C are NaN at the same lags.
+    /// so C_I and S_C are NaN at the same lags. The tail-corrected `c_int` is NaN at those lags
+    /// too, or throughout when its tail is 1: then the C_I lifetimes are empty.
     pub fn taus(&self) -> (usize, [f64; 4]) {
-        let (ii, to, i1) = lifetimes(&self.c_int, self.params.dt);
-        let (ci, _, c1) = lifetimes(&self.s_cont, self.params.dt);
+        let (ci, to, c1) = lifetimes(&self.s_cont, self.params.dt);
+        let (ii, i1) = if self.c_int[0].is_nan() {
+            (f64::NAN, f64::NAN)
+        } else {
+            let (ii, _, i1) = lifetimes(&self.c_int, self.params.dt);
+            (ii, i1)
+        };
         (to, [ii, i1, ci, c1])
     }
 
@@ -369,7 +413,9 @@ impl BondLifeResult {
                 None => "max lag      = half of each input's frames (see [inputs])".to_string(),
             },
             format!("dt           = {} fs", p.dt),
-            "c_int        = sum h(t)h(t+m) / sum h(t), all origins (Luzar-Chandler, intermittent)".to_string(),
+            "c_int_raw    = sum h(t)h(t+m) / sum h(t), all origins (Luzar-Chandler, intermittent)".to_string(),
+            "c_int        = (c_int_raw - tail) / (1 - tail), tail = mean c_int_raw over the second half \
+             of the lag axis (gmx hbond -ac; tail per input in [inputs] c_int_tail)".to_string(),
             "s_cont       = bonded at every frame of [t, t+m] / bonded at t (Rapaport, continuous)".to_string(),
             "tau_*_integral = trapezoidal integral to max lag; tau_*_1e = first crossing of 1/e".to_string(),
         ]
@@ -443,7 +489,7 @@ mod tests {
         let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(39), ..params() }).unwrap();
         let h: Vec<Vec<bool>> = (0..no)
             .map(|k| (0..n).map(|t| 2.0 + 0.6 * jitter(7 * t + 13 * k) <= 2.0).collect()).collect();
-        for (m, (&ci, &sc)) in r.c_int.iter().zip(&r.s_cont).enumerate() {
+        for (m, (&ci, &sc)) in r.c_int_raw.iter().zip(&r.s_cont).enumerate() {
             let (wi, wc) = (brute(&h, 39, false)[m], brute(&h, 39, true)[m]);
             assert!((ci - wi).abs() < 1e-12 || (ci.is_nan() && wi.is_nan()), "C_I lag {m}: {ci} vs {wi}");
             assert!((sc - wc).abs() < 1e-12 || (sc.is_nan() && wc.is_nan()), "S_C lag {m}: {sc} vs {wc}");
@@ -454,10 +500,47 @@ mod tests {
     fn test_permanent_bond_is_one() {
         let traj = traj_from(10, 1, |_, _| 1.6);
         let r = calc_bondlife(&traj, &params()).unwrap();
-        assert!(r.c_int.iter().chain(&r.s_cont).all(|&v| (v - 1.0).abs() < 1e-12));
+        assert!(r.c_int_raw.iter().chain(&r.s_cont).all(|&v| (v - 1.0).abs() < 1e-12));
         // A bond that never breaks does not fall to 1/e within the lag axis: the crossing
         // stays empty, not extrapolated
-        assert!(lifetimes(&r.c_int, 1.0).2.is_nan());
+        assert!(lifetimes(&r.s_cont, 1.0).2.is_nan());
+        // Its tail is 1: nothing decorrelates, so the corrected C_I and its lifetimes are empty
+        assert_eq!(r.c_int_tail, 1.0);
+        assert!(r.c_int.iter().all(|v| v.is_nan()));
+        let (_, [ii, i1, ..]) = r.taus();
+        assert!(ii.is_nan() && i1.is_nan());
+        assert!(r.warnings.len() == 1 && r.warnings[0].contains("no tail to take off"), "{:?}", r.warnings);
+    }
+
+    /// Review 2026-11-22 D4-1: two-state Markov bonds (break with probability a per frame,
+    /// re-form with b) have C_I(m) = p + (1 − p)·λ^m, λ = 1 − a − b, a plateau at
+    /// p = b / (a + b), and its integral grew linearly with --max-lag. Tail-corrected, C_I is
+    /// λ^m whatever the lag axis, its trapezoidal integral (1 + λ) / (2(1 − λ))
+    #[test]
+    fn test_tail_corrected_lifetime_does_not_grow_with_max_lag() {
+        let (n, pairs, a, b) = (6000, 40, 0.03, 0.02);
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut u = || {
+            state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut h = vec![vec![false; pairs]; n];
+        for k in 0..pairs {
+            let mut on = u() < 0.4;
+            for row in h.iter_mut() {
+                row[k] = on;
+                let x = u();
+                on = if on { x >= a } else { x < b };
+            }
+        }
+        let traj = traj_from(n, pairs, |t, k| if h[t][k] { 1.6 } else { 2.5 });
+        let want = (1.0 + 0.95) / (2.0 * 0.05);
+        for max_lag in [200, 1000, 2000] {
+            let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(max_lag), ..params() }).unwrap();
+            let (_, [ii, ..]) = r.taus();
+            assert!((ii - want).abs() < 0.25 * want, "max_lag {max_lag}: tau_int_integral {ii}, want {want}");
+            assert!((r.c_int_tail - 0.4).abs() < 0.05, "max_lag {max_lag}: tail {}", r.c_int_tail);
+        }
     }
 
     #[test]
@@ -581,10 +664,12 @@ mod tests {
         // 10 frames, bonded from frame 7: lag m has origins t <= 9 - m, a bonded one for m <= 2
         let traj = traj_from(10, 1, |t, _| if t >= 7 { 1.6 } else { 3.0 });
         let r = calc_bondlife(&traj, &BondLifeParams { max_lag: Some(5), ..params() }).unwrap();
-        assert!(r.c_int[3..].iter().chain(&r.s_cont[3..]).all(|v| v.is_nan()), "{:?}", r.c_int);
+        assert!(r.c_int_raw[3..].iter().chain(&r.s_cont[3..]).all(|v| v.is_nan()), "{:?}", r.c_int_raw);
         let (to, [ii, _, ci, _]) = r.taus();
         assert_eq!(to, 2, "integral stops before max_lag = 5");
-        assert!((ii - 2.0).abs() < 1e-12 && (ci - 2.0).abs() < 1e-12, "{ii} {ci}");
+        assert!((ci - 2.0).abs() < 1e-12, "{ci}");
+        // The second half of the lag axis has no value, so C_I has no tail to take off (D4-1)
+        assert!(ii.is_nan() && r.c_int_tail.is_nan() && r.warnings.len() == 1, "{ii} {:?}", r.warnings);
     }
 
     #[test]
@@ -601,7 +686,7 @@ mod tests {
         let traj = traj_from(6, 1, |_, _| 1.6);
         let r = calc_bondlife(&traj, &params()).unwrap();
         let t = r.to_tables();
-        assert_eq!(t[0].1.names(), vec!["time", "c_int", "s_cont"]);
+        assert_eq!(t[0].1.names(), vec!["time", "c_int", "c_int_raw", "s_cont"]);
         assert_eq!(t[1].0, "events");
         assert_eq!(t[1].1.names(), vec!["time", "n_bonds", "formed", "broken"]);
         assert_eq!(t[1].1.n_rows(), 6);
