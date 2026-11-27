@@ -89,6 +89,11 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
     let by_ext = dir.extension()
         .is_some_and(|e| ferro_io::Format::from_name(Path::new(&format!("x.{}", e.to_string_lossy()))).is_some());
+    // An existing file is no directory to write into: said before a long trajectory is read,
+    // not after (review 2026-11-22 D6-4)
+    if dir.exists() && !dir.is_dir() {
+        bail!("-o is the output directory, and {} is a file", dir.display());
+    }
     if !dir.exists() && (poscar || by_ext) {
         bail!(
             "-o is the output directory, and '{}' looks like a file name; products are named \
@@ -547,6 +552,11 @@ mod tests {
             assert!(err.contains("looks like a file name"), "{name}: {err}");
         }
         assert!(!root.exists(), "neither may create a directory");
+        // An existing file as -o is refused before the input is opened
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("taken"), "").unwrap();
+        let err = format!("{:#}", run(&cmd(Some("no_such_input.dump"), root.join("taken").to_str())).unwrap_err());
+        assert!(err.contains("is a file"), "{err}");
         // A directory name that only starts like a POSCAR is used as one
         for name in ["poscars", "POSCAR_frames"] {
             let mut c = cmd(fixture().to_str(), root.join(name).to_str());
