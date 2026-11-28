@@ -408,6 +408,7 @@ fn parse_frame(
                 (s.to_string(), None)
             }
         };
+        super::util::check_symbol_case(&element).map_err(|e| FrameError::Invalid(e.to_string()))?;
         site_map.entry(raw).or_insert_with(|| element.clone());
 
         let pos = if scaled {
@@ -719,7 +720,7 @@ ITEM: BOX BOUNDS pp pp pp
 0 10.0
 0 10.0
 ITEM: ATOMS id type element x y z
-1 1 foo_bar 0.0 0.0 0.0
+1 1 Foo_bar 0.0 0.0 0.0
 2 2 O       1.5 0.0 0.0
 ";
 
@@ -754,7 +755,7 @@ ITEM: ATOMS id type element x y z
         let traj = read_lammps_dump(&tmp("bad.dump", DUMP_BAD_LABEL), Some(LammpsUnits::Real)).unwrap().0;
         let f = traj.first().unwrap();
         // Unknown prefix: the whole string is the element, label is None (the reader warns)
-        assert_eq!(f.atom(0).element, "foo_bar");
+        assert_eq!(f.atom(0).element, "Foo_bar");
         assert!(f.atom(0).label.is_none());
         assert_eq!(f.atom(1).element, "O");
     }

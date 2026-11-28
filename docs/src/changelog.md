@@ -162,6 +162,10 @@ command line alike; regenerate it rather than migrating it.
   `box.npy`. The zero box has to hold for every frame of the system or none; an all-zero box
   without `nopbc` is an error. A `virial.npy` next to it is dropped with a warning when all
   zeros, and an error otherwise, as there is no volume to divide by.
+- **An element out of symbol case is an error** in xyz, extxyz, POSCAR / CONTCAR, LAMMPS dump and
+  DeePMD `type_map.raw`: `FE`, `fe` and `OW` used to read as elements of their own, so `FE` and
+  `Fe` were two elements and `info` did not say so. A file that read before may now be refused;
+  write `Fe`. Labels in symbol case (`Ow`, `Fe1`, `O_b`) read as before.
 
 ### Code review fixes (2026-11-13)
 

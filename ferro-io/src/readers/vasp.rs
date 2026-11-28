@@ -3,7 +3,7 @@ use crate::Notice;
 use ferro_core::{Atom, Cell, Frame, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 use anyhow::{bail, ensure, Context, Result};
-use super::util::floats;
+use super::util::{check_symbol_case, floats};
 
 /// Reads a POSCAR / CONTCAR, returning what the reader noticed alongside it
 /// (a velocity block shorter than the atom count, which is dropped).
@@ -96,6 +96,9 @@ pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(St
     // versions such as 5.4.4 write `Na`. One rule takes the element from both: before `/`, then
     // before `_` (as ASE vasp.py does). The CHGCAR header goes through this same function
     let elements: Vec<String> = line5.split_whitespace().map(potcar_symbol).collect();
+    for e in &elements {
+        check_symbol_case(e).context("POSCAR element line")?;
+    }
     let counts: Vec<usize> = next("atom counts")?
         .split_whitespace()
         .map(|s| s.parse().context("invalid count"))

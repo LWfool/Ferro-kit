@@ -62,8 +62,22 @@ pub(crate) fn species_element(token: &str) -> Result<String> {
         Ok(z) => Ok(ferro_core::data::elements::by_number(z)
             .ok_or_else(|| anyhow!("no element has atomic number {z}"))?
             .symbol.to_string()),
-        Err(_) => Ok(token.to_string()),
+        Err(_) => {
+            check_symbol_case(token)?;
+            Ok(token.to_string())
+        }
     }
+}
+
+/// Refuses an element written out of symbol case (`FE`, `fe`): the formats that keep the
+/// element as written would read `FE` and `Fe` as two elements. Only the leading letters are
+/// looked at, so a label such as `Ow` or `Fe1` passes; no lookup in the element table.
+/// Shared by the xyz / extxyz, POSCAR, LAMMPS dump and DeePMD readers (review 2026-11-22 D2-2)
+pub(crate) fn check_symbol_case(element: &str) -> Result<()> {
+    let letters: String = element.chars().take_while(|c| c.is_alphabetic()).collect();
+    let want = capitalize_symbol(&letters);
+    ensure!(letters == want, "element {element:?} is not written in symbol case ({want:?})");
+    Ok(())
 }
 
 /// The element a site label names: its leading letters, capitalised as a symbol
@@ -78,7 +92,7 @@ pub(crate) fn element_from_label(label: &str) -> String {
 }
 
 /// An element symbol in the case the element table uses: `FE` / `fe` → `Fe`. Shared by
-/// [`element_from_label`] and the PDB and LAMMPS data readers (scan B, one case rule).
+/// [`element_from_label`], [`check_symbol_case`] and the PDB and LAMMPS data readers (scan B, one case rule).
 pub(crate) fn capitalize_symbol(s: &str) -> String {
     let mut ch = s.chars();
     match ch.next() {
@@ -170,6 +184,42 @@ pub(crate) fn parse_fortran_float(tok: &str) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `FE` / `fe` would be a second element next to `Fe` in the formats that keep the element
+    /// as written; labels in symbol case still pass (review 2026-11-22 D2-2)
+    #[test]
+    fn an_element_out_of_symbol_case_is_refused_by_every_reader_that_keeps_it() {
+        use crate::testutil::{tmp_path, write_tmp};
+        for ok in ["Fe", "O", "Ow", "Fe1", "X", "X3", "O_b_P_P"] {
+            check_symbol_case(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
+        }
+        for bad in ["FE", "fe", "OW", "fE2"] {
+            assert!(check_symbol_case(bad).is_err(), "{bad}");
+        }
+
+        let errs = [
+            crate::readers::read_xyz(&write_tmp("case.xyz", "1\n\nFE 0 0 0\n")).unwrap_err(),
+            crate::readers::read_extxyz(&write_tmp("case.extxyz",
+                "1\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3\nfe 0 0 0\n")).unwrap_err(),
+            crate::readers::read_poscar(&write_tmp("case_POSCAR",
+                "x\n1.0\n5 0 0\n0 5 0\n0 0 5\nFE\n1\nDirect\n0 0 0\n")).unwrap_err(),
+            crate::readers::read_lammps_dump(&write_tmp("case.dump",
+                "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n1\nITEM: BOX BOUNDS pp pp pp\n0 5\n0 5\n0 5\n\
+                 ITEM: ATOMS id type element x y z\n1 1 FE 0 0 0\n"), Some(crate::LammpsUnits::Metal)).unwrap_err(),
+            {
+                let d = tmp_path("case_deepmd");
+                let _ = std::fs::remove_dir_all(&d);
+                std::fs::create_dir_all(d.join("set.000")).unwrap();
+                std::fs::write(d.join("type.raw"), "0\n").unwrap();
+                std::fs::write(d.join("type_map.raw"), "FE\n").unwrap();
+                ndarray_npy::write_npy(d.join("set.000/coord.npy"), &ndarray::Array2::<f64>::zeros((1, 3))).unwrap();
+                crate::readers::read_deepmd_npy(&d).unwrap_err()
+            },
+        ];
+        for e in errs {
+            assert!(format!("{e:#}").contains("not written in symbol case"), "{e:#}");
+        }
+    }
 
     /// One bad byte is an error at its own line and column, from both the whole-file
     /// and the line-by-line path; good text reads unchanged, `\r\n` included.

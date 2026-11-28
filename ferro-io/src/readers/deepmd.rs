@@ -60,6 +60,9 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     }
     let type_map: Vec<String> =
         super::util::read_text(&map_path)?.split_whitespace().map(str::to_string).collect();
+    for e in &type_map {
+        super::util::check_symbol_case(e).with_context(|| map_path.display().to_string())?;
+    }
     let natoms = types.len();
     if natoms == 0 {
         bail!("{}: type.raw is empty", dir.display());
