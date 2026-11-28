@@ -466,18 +466,24 @@ pub fn write_numbered(
     }
     // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
     // `O1`) is written as its element and lost, which the manual promises to say (review
-    // 2026-11-22 D3-4)
+    // 2026-11-22 D3-4). A label that is its element in another case (`zn`) loses nothing. A
+    // CIF can name dozens of sites: the first few are named, the rest counted
     if format == Format::LammpsDump {
         let lost: std::collections::BTreeSet<&str> = traj.frames.iter()
             .flat_map(|f| f.atoms())
-            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::dump_name(a) == a.element))
+            .filter_map(|a| a.label.filter(|l| !l.eq_ignore_ascii_case(a.element) && crate::dump_name(a) == a.element))
             .collect();
         if !lost.is_empty() {
-            let names: Vec<&str> = lost.into_iter().collect();
+            const SHOWN: usize = 5;
+            let names: Vec<&str> = lost.iter().copied().take(SHOWN).collect();
+            let more = match lost.len().saturating_sub(SHOWN) {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
             warnings.push(Notice::note(None, format!(
-                "site label(s) {} are not of the form <element>_<suffix>, so the dump's one name \
+                "{} site label(s) not of the form <element>_<suffix> ({}{more}): the dump's one name \
                  column holds their element and the labels are dropped; write extxyz to keep them",
-                names.join(", "))));
+                lost.len(), names.join(", "))));
         }
     }
     if format.multi_frame() || traj.n_frames() <= 1 {
@@ -721,9 +727,22 @@ mod tests {
         let made = write(&traj, &tmp_dir("dump_label").join("l.dump"), &WriteOptions::default()).unwrap();
         assert_eq!(made.warnings.len(), 1, "{:?}", made.warnings);
         let m = &made.warnings[0].message;
-        assert!(m.starts_with("site label(s) O1 are not"), "folded Si_3 and Zn = element are not lost: {m}");
+        assert!(m.starts_with("1 site label(s) not of the form <element>_<suffix> (O1):"),
+            "folded Si_3 and Zn = element are not lost: {m}");
         let kept = write(&traj, &tmp_dir("dump_label").join("l.extxyz"), &WriteOptions::default()).unwrap();
         assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
+
+        // The element in another case loses nothing; past five labels the rest are counted
+        let mut many = one_atom_traj();
+        let f = &mut many.frames[0];
+        f.sites_mut()[0].label = Some("si".into());
+        for k in 1..=7 {
+            f.add_atom(Atom::new("O", Vector3::new(k as f64, 0.0, 0.0)));
+            f.sites_mut()[k].label = Some(format!("O{k}"));
+        }
+        let made = write(&many, &tmp_dir("dump_label").join("m.dump"), &WriteOptions::default()).unwrap();
+        let m = &made.warnings[0].message;
+        assert!(m.starts_with("7 site label(s) not of the form <element>_<suffix> (O1, O2, O3, O4, O5 and 2 more):"), "{m}");
     }
 
     /// POSCAR, CIF, PDB and LAMMPS data store no pbc and read back T T T: a slab written to

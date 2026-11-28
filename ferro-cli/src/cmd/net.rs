@@ -20,7 +20,7 @@ use ferro_analysis::{first_shell_cutoffs, ShellCutoff};
 use ferro_analysis::{calc_network, calc_network_typed, AtomType, NetworkResult, TypeParams};
 use ferro_core::Trajectory;
 use std::path::Path;
-use ferro_io::{dump_name, write_numbered, Format, LammpsUnits, WriteOptions};
+use ferro_io::{write_numbered, Format, LammpsUnits, WriteOptions};
 use ferro_structure::apply_type_labels;
 use std::collections::BTreeMap;
 
@@ -267,9 +267,9 @@ fn fmt_means<T>(
 /// product, like `ferro map`'s cubes — a fixed output path would make the second
 /// input overwrite the first.
 ///
-/// The labels live in `Atom::label` throughout; only the LAMMPS-dump branch folds
-/// them into the element column, and only here — `ferro convert` keeps writing
-/// clean element symbols.
+/// The labels live in `Atom::label` throughout; the LAMMPS dump writer folds the
+/// `<element>_<suffix>` ones into its element column (`dump_name`), on every write path,
+/// and names in a note the labels it has to drop.
 fn export_labelled(
     traj: &Trajectory,
     per_frame: &[Vec<AtomType>],
@@ -278,20 +278,10 @@ fn export_labelled(
     fmt: ExportFormat,
     units: Option<LammpsUnits>,
 ) -> Result<()> {
-
-    let mut skipped = 0usize;
     let frames = traj.frames.iter().zip(per_frame)
         .map(|(frame, types)| {
             let labels: Vec<String> = types.iter().map(|t| t.label()).collect();
-            let labelled = apply_type_labels(frame, &labels)?;
-            // The dump writer folds `<element>_<suffix>` labels into its element column
-            // (`dump_name`); count the labels it has to leave out
-            if fmt == ExportFormat::Lammpstrj {
-                skipped += labelled.atoms()
-                    .filter(|a| a.label.is_some_and(|l| l != a.element) && dump_name(*a) == a.element)
-                    .count();
-            }
-            Ok(labelled)
+            Ok(apply_type_labels(frame, &labels)?)
         })
         .collect::<Result<_>>()?;
     let out_traj = Trajectory { frames, metadata: traj.metadata.clone() };
@@ -302,12 +292,8 @@ fn export_labelled(
     let numbers: Vec<usize> = (0..out_traj.n_frames()).collect();
     crate::outpath::claim(&path);
     let report = write_numbered(&out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, &numbers)?;
+    // The dump writer names the labels it drops (review of 634b50e: net counted them a second time)
     crate::report::notices(&path, &report.warnings);
-    if skipped > 0 {
-        crate::report::note(path.display(), format!(
-            "{skipped} label(s) not of the form <element>_<suffix>; wrote the element instead"
-        ));
-    }
     outln!("        traj -> {}", path.display());
     Ok(())
 }

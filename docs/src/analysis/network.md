@@ -467,9 +467,9 @@ coordination number of a modifier is 3–6, and measured on the reference trajec
 | downstream compatibility | no new column, existing tools parse it as before | one new column |
 
 The dump folds because it has only one name column to put a second name in; the columns of extxyz are
-self-describing and need no such compromise.  **Only `ferro net --export-traj` folds** — `ferro convert`
-writes clean element symbols whatever the labels are.  The fold also has a guard: a label not of the form
-`<element>_…` is not folded, and those occurrences are counted and warned about (a CIF `O1` or a CP2K `Fe1` folded in and read back would be a non-existent element `O1`).
+self-describing and need no such compromise.  The fold is the dump writer's, so every dump write does it
+(`ferro convert` of an extxyz carrying `P_3` labels too).  It has a guard: a label not of the form
+`<element>_…` is not folded, and one note names those labels (a CIF `O1` or a CP2K `Fe1` folded in and read back would be a non-existent element `O1`).
 
 ### Downstream type selection
 

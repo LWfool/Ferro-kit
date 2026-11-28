@@ -39,9 +39,10 @@ command line alike; regenerate it rather than migrating it.
   searched (silently when g there was below 0.5), and a lower point past a real trough won over it.
   **A g(r) that never comes back to 1 is now an error**: give the cutoff as a number. On the test
   systems the cutoffs are unchanged.
-- Writing a LAMMPS dump names, in a note, the site labels it drops: those not of the form
-  `<element>_<suffix>` (a CIF `O1`), which the dump writes by element. The manual said so; the
-  write was silent.
+- Every LAMMPS dump write (`convert`, `build`, `net --export-traj`, `dataset collect`, ferro-py
+  `write`) names, in a note, the site labels it drops: those not of the form `<element>_<suffix>`
+  (a CIF `O1`), which the dump writes by element; past five, the rest are counted. Only `ferro net`
+  used to say anything, and only how many: its count note is gone.
 - Writing a frame that is not periodic along all three axes (a slab, a molecule in a box) to POSCAR,
   CIF, PDB or LAMMPS data gives a note: they store no `pbc` and read back periodic along all three.
   `dataset collect` gives it too for the `.data` it writes, and a dump label note for its
