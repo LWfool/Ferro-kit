@@ -1003,7 +1003,8 @@ pub fn print_build_merge() {
 Parameters:
   -i, --input  A B        The two structures, bottom first; one frame each
       --axis X            Lattice vector to stack along: x, y, z           [z]
-      --gap LEN           Gap between the blocks [Å]; 0 allowed
+      --gap LEN           Gap between the blocks [Å]; 0 allowed. Above B too
+                          when A is periodic along --axis
 {OUT_OPTS}
       --format-out EXT    Output format: vasp, cif, extxyz, data...      [A's]
 {READ_OPTS}

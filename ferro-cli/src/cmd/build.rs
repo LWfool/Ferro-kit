@@ -150,7 +150,8 @@ pub struct MergeCmd {
     #[arg(long, default_value = "z", value_parser = clap::builder::PossibleValuesParser::new(AXES))]
     pub axis: String,
 
-    /// Gap between the two blocks [Å], measured along the interface normal
+    /// Gap between the two blocks [Å], measured along the interface normal; above B too
+    /// when A is periodic along --axis
     #[arg(long, value_name = "LEN")]
     pub gap: Option<f64>,
 
@@ -377,7 +378,10 @@ fn run_merge(c: &MergeCmd) -> Result<()> {
     let one = |p: &Path, r: &ReadArgs| -> Result<Frame> { Ok(read_structure(p, r, "merge")?.frames.remove(0)) };
     let (fa, fb) = (one(a, &read_a)?, one(b, &read_b)?);
     let merged = merge_frames(&fa, &fb, &c.axis, gap)?;
-    let note = format!("{} + {} atoms along {}, gap {gap} Å", fa.n_atoms(), fb.n_atoms(), c.axis);
+    // A periodic along the join puts the gap above B as well (merge_frames)
+    let periodic = fa.pbc[AXES.iter().position(|x| *x == c.axis).unwrap()];
+    let sides = if periodic { " on both sides of B" } else { "" };
+    let note = format!("{} + {} atoms along {}, gap {gap} Å{sides}", fa.n_atoms(), fb.n_atoms(), c.axis);
     let line = write_product(&c.out, &["merge", &labels[0], &labels[1]], &ext, &Trajectory::from_frame(merged), c.read.units)?;
     outln!("Merged {note} -> {line}");
     Ok(())

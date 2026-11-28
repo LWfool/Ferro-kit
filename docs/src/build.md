@@ -115,7 +115,7 @@ Stacks two structures along one lattice vector, with a gap between them.
 |---|---|---|
 | `-i <A> <B>` | | the two structures, bottom first, one frame each |
 | `--axis <X>` | z | the lattice vector to stack along |
-| `--gap <LEN>` | | gap between the two blocks in Å, measured along the interface normal; 0 is allowed |
+| `--gap <LEN>` | | gap between the two blocks in Å, measured along the interface normal, and above B too when A is periodic along `--axis`; 0 is allowed |
 
 **Neither block is strained.** Both are moved rigidly, and in the interface plane
 each is centred on the merged cell. The merged cell keeps the directions of A's
@@ -123,7 +123,9 @@ lattice vectors; each in-plane vector is as long as the longer of the two blocks
 and the stacking vector is stretched until the height along the interface normal is
 $h_A + \text{gap} + h_B$, with $h$ each block's interplanar spacing. When A is periodic
 along `--axis`, B's top faces A's periodic image, so it gets the gap too and the height is
-$h_A + h_B + 2\,\text{gap}$; both interfaces are then `--gap` wide. This makes a padded
+$h_A + h_B + 2\,\text{gap}$; both interfaces are then `--gap` wide. POSCAR, CIF, PDB and LAMMPS
+data store no `pbc` and always read as periodic along all three axes, so A read from them always
+gets the two gaps; to have one, read A from extxyz with `pbc` false along `--axis`. This makes a padded
 starting box, not a coherent interface: ASE `stack` and pymatgen
 `Interface.from_slabs` strain B onto A's lattice instead, which is impossible when
 the in-plane sizes differ a lot.

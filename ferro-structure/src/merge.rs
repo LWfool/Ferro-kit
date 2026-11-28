@@ -104,7 +104,8 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
         )));
     }
 
-    // ── 新胞：沿 A 的方向；面内取两块中较长者，拼接矢量拉到法向高度 H ──────────
+    // ── New cell: A's directions; in plane the longer of the two blocks, the join vector
+    //    stretched to the normal height H ──────────────────────────────────────────
     // Periodic along the join: B's top meets A's image, so it gets the gap as well
     let gaps = if frame_a.pbc[join] { 2.0 } else { 1.0 };
     let height = h_a + h_b + gap * gaps;
@@ -251,7 +252,7 @@ mod tests {
         assert!((la - 26.0).abs() < 1e-10);
         assert!((lb - 10.0).abs() < 1e-10);
         assert!((lc - 10.0).abs() < 1e-10);
-        // frame_b 原子 x 平移 10 + 3 = 13
+        // frame_b's atom moves by 10 + 3 = 13 along x
         let pos_b = out.positions()[1];
         assert!((pos_b.x - 13.0).abs() < 1e-10);
     }
@@ -392,8 +393,8 @@ mod tests {
         assert!((pb.x + 1.5).abs() < 1e-10 && pb.y.abs() < 1e-10, "B 应按胞中心居中，实际 {pb:?}");
     }
 
-    /// 审查 D-M2 ③：gap 曾沿晶格矢量量，倾斜拼接轴下真实间隙变小；
-    /// 改为与 add_vacuum 相同的面间距口径
+    /// Review D-M2 ③: the gap used to be measured along the lattice vector, so a tilted join
+    /// axis gave a smaller real gap; it is now the interplanar spacing, as in add_vacuum
     #[test]
     fn test_gap_is_measured_along_the_normal() {
         let rows = [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 3.0, 0.0, 10.0];
@@ -404,7 +405,7 @@ mod tests {
         let c = out.cell.as_ref().unwrap().matrix.row(2).transpose();
         assert!((c - Vector3::new(7.2, 0.0, 24.0)).norm() < 1e-10, "got {c:?}");
         let pb = out.positions()[1];
-        assert!((pb.z - 12.0).abs() < 1e-10, "实际 {pb:?}");
+        assert!((pb.z - 12.0).abs() < 1e-10, "got {pb:?}");
     }
 
     /// 两块的界面不平行时「沿法向的 gap」无定义
