@@ -8,11 +8,13 @@
 ///
 /// `println!` / `eprintln!` panic when the reader of the stream has gone (`ferro info a.xyz |
 /// head -1`, also `2>&1 | head`): exit code 101 before the products are written. The screen
-/// text is a log, and the products are what the run is for, so a closed pipe (EPIPE) only
+/// text is a log, and the products are what the run is for, so a reader that has gone only
 /// stops the output on that stream; the run goes on, and later writes to it are skipped
-/// before anything is formatted. Any other write error (a full disk under `> info.txt`)
-/// still panics, as `println!` did: stdout may be the result there, and a cut-short file
-/// must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml` bans the std macros.
+/// before anything is formatted. Gone is a closed pipe (EPIPE) or a terminal hung up under
+/// a run left going after the ssh session closed (EIO, ENXIO). Any other write error (a full
+/// disk under `> info.txt`) still panics, as `println!` did: stdout may be the result there,
+/// and a cut-short file must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml`
+/// bans the std macros.
 #[doc(hidden)]
 pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
     use std::io::Write as _;
@@ -29,7 +31,10 @@ pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
     };
     match written {
         Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => closed.store(true, Ordering::Relaxed),
+        // EIO 5 and ENXIO 6 have these numbers on Linux and macOS alike
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe || matches!(e.raw_os_error(), Some(5 | 6)) => {
+            closed.store(true, Ordering::Relaxed)
+        }
         Err(e) => panic!("failed printing to {}: {e}", if to_stderr { "stderr" } else { "stdout" }),
     }
 }

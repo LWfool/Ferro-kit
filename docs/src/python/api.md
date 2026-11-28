@@ -113,7 +113,9 @@ and `POSCAR` gives `POSCAR_0000`, … (indices padded to at least four digits).
 cell is dropped.
 `cif`, `vasp`, `pdb` and `data` store a cell but no `pbc` and read back periodic along all
 three axes: a frame that is not (a slab, a molecule in a box) gets a `FerroNote` when written to
-them; `extxyz` and the dump keep `pbc`.
+them; `extxyz` and the dump keep `pbc`. A 1 × 1 × 1 Å cubic cell written to `pdb` is
+`CRYST1 1 1 1 90 90 90`, which reads back as no cell: a periodic frame with one gets its own
+`FerroNote`.
 
 A charge or magnetic-moment column that only some atoms of a frame carry (a structure merged
 from a charged and an uncharged one) is an error: the missing values are never written as 0.

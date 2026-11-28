@@ -335,7 +335,7 @@ mod tests {
         for (i, f) in traj.frames.iter().enumerate() {
             let t = f.temperature.expect("temperature should be derived");
             assert!(t > 0.0 && t < 20000.0, "frame {i}: implausible T = {t}");
-            // 反解回动能,确认用的是 3N
+            // Back to the kinetic energy, to check that 3N is used
             let ek = t * 3.0 * n * ferro_core::units::BOLTZMANN_EV_K / 2.0;
             assert!(ek > 0.0, "frame {i}: E_kin = {ek}");
         }

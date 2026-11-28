@@ -442,16 +442,23 @@ pub fn write_numbered(
     // These store a cell but no pbc, and read back periodic along all three axes: a slab
     // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3).
     // A PDB cell written as `CRYST1 1 1 1 90 90 90` reads back as the placeholder for no cell
-    // (readers/pdb.rs), not as periodic: left out. extxyz alone is suggested, since a dump with
-    // forces or velocities also needs its units
+    // (readers/pdb.rs), not as periodic: it gets a note of its own when any axis is periodic, as
+    // the whole cell is lost. extxyz alone is suggested, since a dump with forces or velocities
+    // also needs its units
     if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
-        let placeholder = |c: &ferro_core::Cell| {
+        let placeholder = |f: &Frame| format == Format::Pdb && f.cell.as_ref().is_some_and(|c| {
             c.lengths().iter().all(|&l| format!("{l:.3}") == "1.000")
                 && c.angles().iter().all(|&g| format!("{g:.2}") == "90.00")
-        };
+        });
+        let lost = traj.frames.iter().filter(|f| placeholder(f) && f.pbc.contains(&true)).count();
+        if lost > 0 {
+            warnings.push(Notice::note(None, format!(
+                "{lost} of {} frames have a 1 x 1 x 1 cubic cell, written as CRYST1 1 1 1 90 90 90, \
+                 which PDB reads back as the placeholder for no cell; write extxyz to keep it",
+                traj.n_frames())));
+        }
         let partial: Vec<&Frame> = traj.frames.iter()
-            .filter(|f| f.pbc != [true; 3])
-            .filter(|f| f.cell.as_ref().is_some_and(|c| !(format == Format::Pdb && placeholder(c))))
+            .filter(|f| f.pbc != [true; 3] && f.cell.is_some() && !placeholder(f))
             .collect();
         if let Some(first) = partial.first() {
             let pbc = first.pbc.map(|p| if p { "T" } else { "F" }).join(" ");
@@ -466,13 +473,18 @@ pub fn write_numbered(
     }
     // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
     // `O1`) is written as its element and lost, which the manual promises to say (review
-    // 2026-11-22 D3-4). A label that is its element in another case (`zn`) loses nothing. A
-    // CIF can name dozens of sites: the first few are named, the rest counted
+    // 2026-11-22 D3-4). A CIF can name dozens of sites: the first few met are named, the rest
+    // counted
     if format == Format::LammpsDump {
-        let lost: std::collections::BTreeSet<&str> = traj.frames.iter()
+        let mut lost: Vec<&str> = Vec::new();
+        for l in traj.frames.iter()
             .flat_map(|f| f.atoms())
-            .filter_map(|a| a.label.filter(|l| !l.eq_ignore_ascii_case(a.element) && crate::dump_name(a) == a.element))
-            .collect();
+            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::dump_name(a) == a.element))
+        {
+            if !lost.contains(&l) {
+                lost.push(l);
+            }
+        }
         if !lost.is_empty() {
             const SHOWN: usize = 5;
             let names: Vec<&str> = lost.iter().copied().take(SHOWN).collect();
@@ -732,17 +744,18 @@ mod tests {
         let kept = write(&traj, &tmp_dir("dump_label").join("l.extxyz"), &WriteOptions::default()).unwrap();
         assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
 
-        // The element in another case loses nothing; past five labels the rest are counted
+        // The element in another case is a label too; past five labels the rest are counted,
+        // the first met named (O1 to O4 before O10, not string order)
         let mut many = one_atom_traj();
         let f = &mut many.frames[0];
         f.sites_mut()[0].label = Some("si".into());
-        for k in 1..=7 {
+        for k in 1..=11 {
             f.add_atom(Atom::new("O", Vector3::new(k as f64, 0.0, 0.0)));
             f.sites_mut()[k].label = Some(format!("O{k}"));
         }
         let made = write(&many, &tmp_dir("dump_label").join("m.dump"), &WriteOptions::default()).unwrap();
         let m = &made.warnings[0].message;
-        assert!(m.starts_with("7 site label(s) not of the form <element>_<suffix> (O1, O2, O3, O4, O5 and 2 more):"), "{m}");
+        assert!(m.starts_with("12 site label(s) not of the form <element>_<suffix> (si, O1, O2, O3, O4 and 7 more):"), "{m}");
     }
 
     /// POSCAR, CIF, PDB and LAMMPS data store no pbc and read back T T T: a slab written to
@@ -769,12 +782,16 @@ mod tests {
         }
 
         // A 1 x 1 x 1 cubic PDB cell is the placeholder for no cell: it reads back F F F, not
-        // T T T, so it gets no note
+        // T T T. A molecule (F F F) loses nothing; a periodic frame loses its whole cell
         let mut molecule = one_atom_traj();
         molecule.frames[0].pbc = [false; 3];
         molecule.frames[0].cell = Some(Cell::from_lengths_angles(1.0, 1.0, 1.0, 90.0, 90.0, 90.0).unwrap());
         let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
         assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+        molecule.frames[0].pbc = [true, true, false];
+        let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
+        assert_eq!(made.warnings.len(), 1, "{:?}", made.warnings);
+        assert!(made.warnings[0].message.contains("placeholder for no cell"), "{:?}", made.warnings);
         // A slab written to XYZ is not pointed at POSCAR, which loses its pbc
         let made = write(&traj, &dir.join("s.xyz"), &WriteOptions::default()).unwrap();
         assert!(made.warnings[0].message.ends_with("write extxyz to keep it"), "{:?}", made.warnings);

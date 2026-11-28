@@ -42,22 +42,23 @@ pub fn write_all(
         .with_context(|| format!("cannot create {}", dir.display()))?;
 
     // Through write_numbered, as convert writes: its notes (a dropped site label, a slab's pbc
-    // lost in LAMMPS data) reach the user here too (review of e06563d)
-    let write = |t: &Trajectory, path: &Path, units| -> Result<()> {
+    // lost in LAMMPS data) reach the user here too (review of e06563d). The format is given, not
+    // taken from the name: a run directory named `poscar_300K` would make the name a POSCAR one
+    let write = |t: &Trajectory, path: &Path, format, units| -> Result<()> {
         let opts = WriteOptions { units, drop_partial: false };
-        crate::report::notices(path, &write_numbered(t, path, Format::from_name(path).unwrap(), &opts, &[])?.warnings);
+        crate::report::notices(path, &write_numbered(t, path, format, &opts, &[])?.warnings);
         Ok(())
     };
     let trj = dir.join(format!("{name}.lammpstrj"));
-    write(traj, &trj, Some(LammpsUnits::Metal))?;
+    write(traj, &trj, Format::LammpsDump, Some(LammpsUnits::Metal))?;
 
-    // 末帧而不是第 0 帧：第 0 帧是喂进 CP2K 的初始构型，用户手上本来就有；
-    // 末帧才是这次 AIMD 产出的新东西，接着跑或做下一步 DFT 用的是它
+    // The last frame, not frame 0: frame 0 is the starting structure fed to CP2K, which the
+    // user already has; the last one is what this AIMD made, the one to go on from
     let data = dir.join(format!("{name}.data"));
     let last = Trajectory::from_frame(
         traj.last().context("the trajectory has no frame")?.clone(),
     );
-    write(&last, &data, None)?;
+    write(&last, &data, Format::LammpsData, None)?;
 
     let info = dir.join(format!("{name}_info.csv"));
     let (table, n_errors) = info_table(traj, format, sources, &info);
