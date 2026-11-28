@@ -21,7 +21,10 @@ use ferro_core::Frame;
 /// The merged cell keeps the directions of `frame_a`'s lattice vectors:
 /// - each in-plane vector is as long as the longer of the two blocks';
 /// - the join vector is stretched until the cell's height along the interface
-///   normal is `h_a + gap + h_b`, with `h` each block's interplanar spacing.
+///   normal is `h_a + gap + h_b`, with `h` each block's interplanar spacing, plus a
+///   second `gap` above `frame_b` when `frame_a` is periodic along `axis`: B's top
+///   faces A's periodic image there, which used to touch it (O-Si 0.12 Å, review
+///   2026-11-22 D1-2).
 ///
 /// `frame_a`'s bottom face sits at height 0 and `frame_b`'s at `h_a + gap`. In the
 /// interface plane both blocks are centred: each cell's centre is moved onto the
@@ -102,7 +105,9 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
     }
 
     // ── 新胞：沿 A 的方向；面内取两块中较长者，拼接矢量拉到法向高度 H ──────────
-    let height = h_a + gap + h_b;
+    // Periodic along the join: B's top meets A's image, so it gets the gap as well
+    let gaps = if frame_a.pbc[join] { 2.0 } else { 1.0 };
+    let height = h_a + h_b + gap * gaps;
     let mut new_rows = ra;
     for i in [p, q] {
         let (la, lb) = (ra[i].norm(), rb[i].norm());
@@ -188,8 +193,8 @@ mod tests {
         let [la, lb, lc] = out.cell.as_ref().unwrap().lengths();
         assert!((la - 10.0).abs() < 1e-10);
         assert!((lb - 10.0).abs() < 1e-10);
-        // z = 10 + 2 + 10 = 22
-        assert!((lc - 22.0).abs() < 1e-10);
+        // z = 10 + 2 + 10 + 2 = 24: periodic along z, so the gap is above B too
+        assert!((lc - 24.0).abs() < 1e-10);
     }
 
     #[test]
@@ -219,13 +224,31 @@ mod tests {
         assert!((pos_b.z - 10.0).abs() < 1e-10);
     }
 
+    /// Periodic along the join, B's top faces A's periodic image: it gets the gap too,
+    /// so the nearest pair across either interface is the gap. Not periodic, one gap
+    /// (review 2026-11-22 D1-2: O-Si 0.12 Å across the wrap)
+    #[test]
+    fn the_gap_is_on_both_sides_when_periodic_along_the_join() {
+        let a = cubic_frame(10.0, vec![("Si", 5.0, 5.0, 0.0)]);
+        let b = cubic_frame(10.0, vec![("O", 5.0, 5.0, 9.88)]);
+        let out = merge_frames(&a, &b, "z", 2.0).unwrap();
+        let pc = ferro_core::PeriodicCell::of(&out).unwrap();
+        let d = pc.minimum_image(out.positions()[1] - out.positions()[0]).norm();
+        assert!((d - 2.12).abs() < 1e-9, "across the wrap: {d}");
+
+        let mut a = a;
+        a.pbc = [true, true, false];
+        let lc = merge_frames(&a, &b, "z", 2.0).unwrap().cell.unwrap().lengths()[2];
+        assert!((lc - 22.0).abs() < 1e-10, "{lc}");
+    }
+
     #[test]
     fn test_merge_x_axis() {
         let a = cubic_frame(10.0, vec![("Fe", 0.0, 0.0, 0.0)]);
         let b = cubic_frame(10.0, vec![("O", 0.0, 0.0, 0.0)]);
         let out = merge_frames(&a, &b, "x", 3.0).unwrap();
         let [la, lb, lc] = out.cell.as_ref().unwrap().lengths();
-        assert!((la - 23.0).abs() < 1e-10);
+        assert!((la - 26.0).abs() < 1e-10);
         assert!((lb - 10.0).abs() < 1e-10);
         assert!((lc - 10.0).abs() < 1e-10);
         // frame_b 原子 x 平移 10 + 3 = 13
@@ -325,9 +348,9 @@ mod tests {
         let out = merge_frames(&a, &b, "z", 1.0).unwrap();
         let cell = out.cell.as_ref().unwrap();
         let lengths = cell.lengths();
-        // z：法向高度 = h_a + 1 + h_b（gap 沿法向，同 add_vacuum）
+        // z: normal height = h_a + 1 + h_b + 1 (gap along the normal, as add_vacuum; on both sides, periodic)
         let h = cell.interplanar_spacings().unwrap()[2];
-        assert!((h - (h_a + 1.0 + h_b)).abs() < 1e-10, "实际 {h}");
+        assert!((h - (h_a + 2.0 + h_b)).abs() < 1e-10, "got {h}");
         // x: max(5, 4) = 5
         assert!((lengths[0] - 5.0).abs() < 1e-10);
         // y: max(6, 5) = 6
@@ -376,10 +399,10 @@ mod tests {
         let rows = [10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 3.0, 0.0, 10.0];
         let out = merge_frames(&frame_rows(rows, "Fe"), &frame_rows(rows, "O"), "z", 2.0).unwrap();
         let h = out.cell.as_ref().unwrap().interplanar_spacings().unwrap()[2];
-        assert!((h - 22.0).abs() < 1e-10, "法向高度应为 10 + 2 + 10，实际 {h}");
-        // 拼接矢量沿 A 的方向
+        assert!((h - 24.0).abs() < 1e-10, "normal height should be 10 + 2 + 10 + 2, got {h}");
+        // The join vector keeps A's direction
         let c = out.cell.as_ref().unwrap().matrix.row(2).transpose();
-        assert!((c - Vector3::new(6.6, 0.0, 22.0)).norm() < 1e-10, "实际 {c:?}");
+        assert!((c - Vector3::new(7.2, 0.0, 24.0)).norm() < 1e-10, "got {c:?}");
         let pb = out.positions()[1];
         assert!((pb.z - 12.0).abs() < 1e-10, "实际 {pb:?}");
     }

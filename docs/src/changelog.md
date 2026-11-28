@@ -26,6 +26,9 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- `ferro build merge` (and ferro-py `merge`) puts `--gap` above B as well when A is periodic along
+  `--axis`: B's top used to touch A's periodic image (0.12 Å seen). The merged cell is one gap
+  taller than before; a non-periodic axis keeps one gap.
 - `ferro dataset filter --ratio` and `merge --ratio` draw each system's split from `--seed`
   mixed with the system's path under `-o` (without `.db` / `.train`), so systems of equal frame
   count, nested ones of one name included, no longer get the same frame numbers in valid / test. **A split made before this changes with the same `--seed`**; keep the

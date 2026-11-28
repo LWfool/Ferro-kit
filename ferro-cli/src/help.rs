@@ -995,7 +995,8 @@ pub fn print_build_merge() {
         r#"ferro build merge — Stack two structures along one lattice vector
 
   Puts B on top of A along --axis with a gap of --gap between them, measured
-  along the interface normal. Neither block is strained: both are moved
+  along the interface normal, and another above B when A is periodic along
+  --axis. Neither block is strained: both are moved
   rigidly and centred in the interface plane, and the in-plane vectors are
   the longer of the two. The interfaces must be parallel.
 
