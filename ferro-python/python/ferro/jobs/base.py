@@ -100,6 +100,17 @@ def write_batch(jobs, out_dir):
     duplicated = sorted({n for n in names if names.count(n) > 1})
     if duplicated:
         raise JobError(f"two inputs would both write {out_dir / duplicated[0]}; rename one of them")
+    # A job directory holding files this batch does not write is an earlier run (OUTCAR, pw.out,
+    # WAVECAR): new inputs beside them would let `conv analyze` read the old output as the new
+    # result. Checked for every job before anything is written (review 2026-11-22 D7-4)
+    for name, s in jobs:
+        d = out_dir / name
+        if d.is_dir():
+            other = sorted(p.name for p in d.iterdir() if p.name not in s.files)
+            if other:
+                raise JobError(f"{d} already holds {', '.join(other[:3])}"
+                               f"{f' and {len(other) - 3} more' if len(other) > 3 else ''} "
+                               f"from an earlier job; give a new -o or empty that directory")
     shared = {}
     for name, s in jobs:
         for f in s.shared:

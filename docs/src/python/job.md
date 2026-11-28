@@ -140,6 +140,10 @@ DIR/traj_0000/POTCAR -> ../POTCAR      … linked from each job
   POTCAR serves them all. Different compositions go to different `-o`
   directories; mixing them in one call is an error, and so is generating into a
   `DIR` that already holds the POTCAR of another composition.
+- A job directory that already holds files this call does not write (`OUTCAR`,
+  `pw.out`, `WAVECAR`, your own job script) is an error, before anything is written:
+  new inputs beside an earlier run's output would let `conv analyze` read the old
+  result as the new one. Give a new `-o` or empty those directories.
 - The links are relative (`../POTCAR`), so the whole directory can be moved or
   copied with `rsync -a` to the cluster.
 
