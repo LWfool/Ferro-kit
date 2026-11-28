@@ -537,10 +537,14 @@ How the minimum is found:
    for the shell.  A spike tall enough to survive the average still wins, and so does a second shell
    taller than the first (a low-coordination first shell, a single crystalline frame): check the printed
    peak position.
-3. The minimum is searched within 3 Å behind the peak, on the same moving average.  If g(r) is still
-   falling where the search ends (3 Å out, or the end of g(r) in a small box), there is no trough and
-   `auto` is an error: give the cutoff as a number.  When the
-   minimum is an empty gap (g = 0 over a range), the cutoff is the **midpoint of the longest such gap**.
+3. The cutoff is the lowest point between the first peak and the second, on the same moving average
+   (MDSuite takes the minimum between two peaks of its smoothed g(r) the same way).  The second peak
+   starts where g, having fallen below 1 behind the first, is back at 1, the uncorrelated level: a first
+   shell split into two humps by the noise of a few frames dips without falling below 1, and is not cut
+   in its dip.  If g(r) never comes back to 1 (still falling, or flat, where it ends: a small box, or a
+   hot liquid whose second shell stays below 1), there is no trough and `auto` is an error: give the
+   cutoff as a number.  An empty gap reaching the end of g(r) is the one exception: it is a clean gap.
+   When the minimum is an empty gap (g = 0 over a range), the cutoff is the **midpoint of the longest such gap**.
    Inside a true gap every cutoff gives the same coordination numbers; the midpoint keeps away from both
    shells.
 

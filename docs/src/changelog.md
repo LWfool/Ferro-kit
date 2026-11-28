@@ -26,10 +26,12 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
-- `--<Former>-<Ligand>=auto` (`ferro net`) and bare `--al6` (`dataset filter`) are an error when g(r)
-  is still falling where the minimum search ends (3 Å past the peak, or the end of g(r) in a small
-  box): the last bin searched used to be taken as the cutoff, silently when g there was below 0.5.
-  Give the cutoff as a number.
+- `--<Former>-<Ligand>=auto` (`ferro net`) and bare `--al6` (`dataset filter`) take the lowest point
+  between the first and the second peak of g(r), the second starting where g is back at 1. They used
+  to take the lowest point within 3 Å of the peak: while g was still falling that was the last bin
+  searched (silently when g there was below 0.5), and a lower point past a real trough won over it.
+  **A g(r) that never comes back to 1 is now an error**: give the cutoff as a number. On the test
+  systems the cutoffs are unchanged.
 - Writing a LAMMPS dump names, in a note, the site labels it drops: those not of the form
   `<element>_<suffix>` (a CIF `O1`), which the dump writes by element. The manual said so; the
   write was silent.

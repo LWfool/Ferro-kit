@@ -37,8 +37,8 @@ pub struct ShellCutoff {
 ///
 /// One g(r) pass serves every pair: `calc_gr` computes all element pairs anyway, and
 /// it is the expensive part. `None` for a pair the trajectory does not contain, whose
-/// g(r) never rises above 1, or whose g(r) is still falling at the end of the search (3 Å
-/// past the peak, or the end of g(r)): no trough there, so no shell edge to cut at.
+/// g(r) never rises above 1, or that has no second peak in range: g(r) still falling, or
+/// flat, where it ends, so no trough to cut at.
 ///
 /// Uses a coarse bin of about 0.02 Å on purpose: the default 0.002 Å of `GrParams`
 /// gives a noisy curve whose local minima are sampling artefacts rather than
@@ -104,23 +104,47 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
         }
     }
     let peak_g = g[ip];
-    let window = ((3.0 / dr) as usize).max(1);
-    let hi = (ip + window).min(g.len());
-    if ip + 1 >= hi {
-        return None;
-    }
-    let mut im = ip + 1;
-    for i in ip + 1..hi {
+    // The trough is the lowest point between the first peak and the second (as MDSuite takes
+    // the minimum between two peaks of its smoothed g(r)). The second peak starts where g,
+    // having fallen below 1 behind the first, is back at 1, the uncorrelated level: a first
+    // shell split by the noise of a few frames dips and rises again above 1, and is not cut
+    // there (5Al_0003_1500K_f394 Al-O, one frame: a dip to 1.64 between humps of 9.2 and 8.3;
+    // a rise of 0.05 as the criterion put the cutoff in it at 1.771 Å, CN 1.7 for 5.0).
+    // Without that return to 1 there is no second peak in range and no trough: g(r) still
+    // falling, or flat, where it ends. It used to be the lowest point within 3 Å of the peak,
+    // which took the last bin searched while g was still falling, silently when g there was
+    // below 0.5, and could pass over a real trough for a lower point further out (review
+    // 2026-11-22 D4-3; user decision 2026-11-28: the minimum between the two peaks, on the
+    // same moving average)
+    let mut im = ip;
+    let mut below = false;
+    let mut hi = None;
+    for i in ip + 1..g.len() {
         if g[i] < g[im] {
             im = i;
         }
+        if g[i] < 1.0 {
+            below = true;
+        } else if below {
+            hi = Some(i);
+            break;
+        }
     }
-    // 极小是一段平台（壳层间隙里 g 恒为 0）时，取等于最小值的**最长**连续段的
-    // 中点。取首格会把截断贴在第一峰的尾巴上：帧少时峰尾是零星采样，孤立的零格
-    // 后面还跟着一个样本（审查 C-D5：tests/cp2k_md_3frames 的 Al-O 在 2.051 为 0、
-    // 2.071 为 0.32、2.091 起才是真空隙；取首格得 cn6=46，空隙内任取一点都是 48）
+    // An empty gap (g = 0) reaching the end is a clean gap all the same, second peak or not:
+    // every cutoff in it counts the same neighbours
+    let hi = match hi {
+        Some(hi) => hi,
+        None if g[im] == 0.0 => g.len(),
+        None => return None,
+    };
+    // When the minimum is a plateau (g = 0 across a gap between shells), take the midpoint of
+    // the **longest** run equal to it. The first bin would put the cutoff on the first peak's
+    // tail: with few frames the tail is sparsely sampled, and an isolated zero bin is still
+    // followed by a sample (review C-D5: tests/cp2k_md_3frames Al-O is 0 at 2.051, 0.32 at
+    // 2.071, and a true gap only from 2.091; the first bin gave cn6 = 46, any point inside
+    // the gap 48)
     let (mut best, mut best_len) = (im, 0);
-    let mut i = im;
+    let mut i = ip + 1;
     while i < hi {
         if g[i] != g[im] {
             i += 1;
@@ -133,13 +157,6 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
         if i - s > best_len {
             (best, best_len) = (s, i - s);
         }
-    }
-    // The lowest point is the last bin searched and g is not 0 there: g(r) is still falling,
-    // which is no trough. It used to be taken as the cutoff, silently when its depth was below
-    // 0.5 (review 2026-11-22 D4-3). An empty gap reaching the end is a clean gap all the same:
-    // every cutoff in it counts the same neighbours
-    if best + best_len == hi && g[best] > 0.0 {
-        return None;
     }
     let mid = best + (best_len - 1) / 2;
     Some(ShellCutoff { peak_r: r[ip], peak_g, min_r: r[mid], depth: g[mid] })
@@ -154,12 +171,46 @@ mod tests {
     #[test]
     fn a_curve_still_falling_at_the_end_of_the_search_has_no_trough() {
         let r: Vec<f64> = (0..300).map(|i| i as f64 * 0.02).collect();
-        let falling: Vec<f64> = r.iter().map(|&x| 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp() + 0.3 / x).collect();
+        let falling: Vec<f64> = r.iter().map(|&x| 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp() + 0.3 * (-x).exp()).collect();
         assert_eq!(shell_from_curve(&r, &falling), None);
         // Cut short (a small box) before the trough behind a clean shell: the same
         let clean: Vec<f64> = r.iter().map(|&x| 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp()
             + 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp())).collect();
         assert_eq!(shell_from_curve(&r[..110], &clean[..110]), None);
+        // Noise of 0.01 on a slow fall puts the lowest point a few bins before the end; still
+        // no second peak, so still no trough (review of 8a3ca72)
+        let noisy: Vec<f64> = falling.iter().enumerate()
+            .map(|(i, v)| v + 0.01 * (i as f64 * 2.3).sin()).collect();
+        assert_eq!(shell_from_curve(&r, &noisy), None);
+    }
+
+    /// A first shell split in two humps by the noise of one frame dips, but not below 1: the
+    /// cutoff is behind both humps, not in the dip (5Al_0003_1500K_f394 Al-O: a rise of 0.05
+    /// as the second peak's start gave 1.771 Å in the dip, CN 1.7 for 5.0)
+    #[test]
+    fn a_first_shell_split_by_noise_is_not_cut_in_its_dip() {
+        let r: Vec<f64> = (0..300).map(|i| i as f64 * 0.02).collect();
+        let g: Vec<f64> = r.iter().map(|&x| {
+            let humps = 9.0 * (-((x - 1.68) / 0.06).powi(2)).exp() + 8.0 * (-((x - 1.89) / 0.06).powi(2)).exp();
+            humps + 1.6 * ((1.6..2.0).contains(&x) as u8 as f64)
+                + 1.2 * (-((x - 3.4) / 0.3).powi(2)).exp()
+        }).collect();
+        let s = shell_from_curve(&r, &g).unwrap();
+        assert!((2.0..3.0).contains(&s.min_r), "trough at {}", s.min_r);
+    }
+
+    /// The trough is the minimum between the first and the second peak, not the lowest point
+    /// further out: a lower g past the second peak used to be taken (review of 8a3ca72)
+    #[test]
+    fn the_trough_is_between_the_first_and_the_second_peak() {
+        let r: Vec<f64> = (0..240).map(|i| i as f64 * 0.02).collect();
+        let g: Vec<f64> = r.iter().map(|&x| {
+            let first = 4.0 * (-((x - 1.8) / 0.2).powi(2)).exp();
+            let second = 1.1 * (-((x - 3.2) / 0.3).powi(2)).exp();
+            first + second + 0.4
+        }).collect();
+        let s = shell_from_curve(&r, &g).unwrap();
+        assert!((2.3..2.8).contains(&s.min_r), "trough at {}", s.min_r);
     }
 
     /// A clean shell: peak at 1.8, trough at 2.4, then rising again.
@@ -170,7 +221,7 @@ mod tests {
             .iter()
             .map(|&x| {
                 let peak = 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp();
-                let bulk = 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp());
+                let bulk = 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp()) + 0.3 * (-((x - 4.2) / 0.4).powi(2)).exp();
                 peak + bulk
             })
             .collect();
@@ -191,7 +242,7 @@ mod tests {
             .map(|(i, &x)| {
                 let spike = if i == 60 { 15.0 } else { 0.0 }; // r = 1.20
                 let peak = 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp();
-                let bulk = 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp());
+                let bulk = 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp()) + 0.3 * (-((x - 4.2) / 0.4).powi(2)).exp();
                 spike + peak + bulk
             })
             .collect();
@@ -213,7 +264,7 @@ mod tests {
                 let second = 6.0 * (-((x - 3.5) / 0.2).powi(2)).exp();
                 // g -> 1 behind it, so the second shell has a trough to find (D4-3: a curve
                 // still falling at the end of the search has none)
-                let bulk = 1.0 / (1.0 + (-(x - 5.0) * 4.0).exp());
+                let bulk = 1.0 / (1.0 + (-(x - 5.0) * 4.0).exp()) + 0.3 * (-((x - 5.5) / 0.2).powi(2)).exp();
                 first + second + bulk
             })
             .collect();

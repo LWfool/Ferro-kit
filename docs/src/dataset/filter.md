@@ -296,6 +296,8 @@ search is the one `ferro net --Al-O=auto` uses (the peak is the highest point of
 empty gap, its midpoint), see
 [network analysis](../analysis/network.md#automatic-cutoffs-auto). On
 the reference system that gives 2.45 Å against the 2.4 Å normally used by hand.
+A system whose Al–O g(r) never comes back to 1 behind the first shell has no trough
+to cut at: it is an error for that system, and `--al6` needs a number.
 The value is always printed, and the mean over systems reported at the end: a
 cutoff that decides which frames die must not be an invisible number.
 Check the printed peak position on data with collapsed frames: an Al–O contact
