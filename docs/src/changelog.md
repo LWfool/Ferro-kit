@@ -156,6 +156,9 @@ command line alike; regenerate it rather than migrating it.
   there; it is now refused as `input and output paths are identical`, like `-o .` for
   `-i T.extxyz`. A product overwriting an existing file spelt in another case is now reported
   as overwritten.
+- `ferro net` with two Qn formers (`--qn P,Al`): in `network_qn_partner.csv` a former's own
+  `m_` column (`m_Al` on Al's rows) is empty; it used to be 0, which read as "measured, no Al
+  partner".
 
 ### Code review fixes (2026-11-13)
 

@@ -136,6 +136,8 @@ columns are what filtering and plotting are for.  The literature itself uses sub
 
 **There is no `m_` column for the former's own element**: under the new statement `m_P` is identically
 equal to `qn`, a duplicate column.  It is fully determined by `qn` and is not an independent grouping dimension, so dropping it leaves the closure above intact.
+With two Qn formers (`--qn P,Al`) the `m_Al` column exists for P's rows; on Al's own rows it is
+empty (NaN), not 0, since Al is not its own heteronuclear partner.
 
 Note that Al is a **partner here, not a subject**: it has no row of its own, but the `m_Al` column is there as usual.
 
