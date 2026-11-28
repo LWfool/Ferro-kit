@@ -438,6 +438,21 @@ pub fn write_numbered(
                 "XYZ stores no cell: {what} dropped; write {keep} to keep it")));
         }
     }
+    // These store a cell but no pbc, and read back periodic along all three axes: a slab
+    // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3)
+    if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
+        let partial: Vec<&Frame> = traj.frames.iter().filter(|f| f.cell.is_some() && f.pbc != [true; 3]).collect();
+        if let Some(first) = partial.first() {
+            let pbc = first.pbc.map(|p| if p { "T" } else { "F" }).join(" ");
+            let what = match traj.n_frames() {
+                1 => format!("pbc = {pbc} reads"),
+                n => format!("{} of {n} frames (the first with pbc = {pbc}) read", partial.len()),
+            };
+            warnings.push(Notice::note(None, format!(
+                "{} stores no pbc: {what} back as periodic along all three axes; \
+                 write extxyz or a LAMMPS dump to keep it", format.name())));
+        }
+    }
     if format.multi_frame() || traj.n_frames() <= 1 {
         write_one(traj, path, format, opts)?;
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
@@ -662,6 +677,30 @@ mod tests {
             bare.frames[0].pbc = [false; 3];
             let none = write(&bare, &dir.join("n.xyz"), &WriteOptions::default()).unwrap();
             assert!(none.warnings.is_empty(), "{:?}", none.warnings);
+        }
+    }
+
+    /// POSCAR, CIF, PDB and LAMMPS data store no pbc and read back T T T: a slab written to
+    /// them says so; extxyz and dump keep it and say nothing (review 2026-11-22 D3-3)
+    #[test]
+    fn a_partial_pbc_written_where_it_reads_back_periodic_is_noted() {
+        let mut traj = one_atom_traj();
+        traj.frames[0].pbc = [true, true, false];
+        let dir = tmp_dir("pbc_note");
+        for name in ["POSCAR", "s.cif", "s.pdb", "s.data"] {
+            let made = write(&traj, &dir.join(name), &WriteOptions::default()).unwrap();
+            assert_eq!(made.warnings.len(), 1, "{name}: {:?}", made.warnings);
+            let m = &made.warnings[0].message;
+            assert!(m.contains("stores no pbc: pbc = T T F reads back as periodic"), "{name}: {m}");
+            // LAMMPS data reads back only with an atom style; the other three show it
+            if name != "s.data" {
+                assert_eq!(read_plain(&dir.join(name)).unwrap().frames[0].pbc, [true; 3], "{name}");
+            }
+        }
+        for name in ["s.extxyz", "s.dump"] {
+            let made = write(&traj, &dir.join(name), &WriteOptions::default()).unwrap();
+            assert!(made.warnings.is_empty(), "{name}: {:?}", made.warnings);
+            assert_eq!(read_plain(&dir.join(name)).unwrap().frames[0].pbc, [true, true, false], "{name}");
         }
     }
 

@@ -227,6 +227,9 @@ Things that trip people up:
   Writing to `.xyz` still produces plain XYZ (no cell); write `.extxyz` to keep the cell.
   A frame with a periodic cell written to XYZ gets a note that its cell is dropped (`ferro convert`,
   `ferro build`, ferro-py `write`).
+- **POSCAR, CIF, PDB and LAMMPS data store a cell but no `pbc`**, and read back periodic along all
+  three axes. A frame that is not (a slab, `T T F`, or a molecule in a box) gets a note when written to
+  them; extended XYZ and LAMMPS dump keep `pbc`.
 - **CIF.**  Explicit symmetry operations (`_space_group_symop_operation_xyz`, its CIF2 form, or
   `_symmetry_equiv_pos_as_xyz`) are used as given; otherwise the Hall symbol, the H-M symbol or the IT
   number is looked up, and a file with none of them reads as P1.  A symbol that fits more than one setting

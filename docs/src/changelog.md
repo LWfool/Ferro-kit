@@ -26,6 +26,8 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- Writing a frame that is not periodic along all three axes (a slab, a molecule in a box) to POSCAR,
+  CIF, PDB or LAMMPS data gives a note: they store no `pbc` and read back periodic along all three.
 - `ferro build merge` (and ferro-py `merge`) puts `--gap` above B as well when A is periodic along
   `--axis`: B's top used to touch A's periodic image (0.12 Å seen). The merged cell is one gap
   taller than before; a non-periodic axis keeps one gap.
