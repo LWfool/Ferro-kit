@@ -36,8 +36,9 @@ pub struct ShellCutoff {
 /// Locates the first coordination shell of each pair `(a, b)` in a trajectory.
 ///
 /// One g(r) pass serves every pair: `calc_gr` computes all element pairs anyway, and
-/// it is the expensive part. `None` for a pair the trajectory does not contain or whose
-/// g(r) never rises above 1.
+/// it is the expensive part. `None` for a pair the trajectory does not contain, whose
+/// g(r) never rises above 1, or whose g(r) is still falling at the end of the search (3 Å
+/// past the peak, or the end of g(r)): no trough there, so no shell edge to cut at.
 ///
 /// Uses a coarse bin of about 0.02 Å on purpose: the default 0.002 Å of `GrParams`
 /// gives a noisy curve whose local minima are sampling artefacts rather than
@@ -133,6 +134,13 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
             (best, best_len) = (s, i - s);
         }
     }
+    // The lowest point is the last bin searched and g is not 0 there: g(r) is still falling,
+    // which is no trough. It used to be taken as the cutoff, silently when its depth was below
+    // 0.5 (review 2026-11-22 D4-3). An empty gap reaching the end is a clean gap all the same:
+    // every cutoff in it counts the same neighbours
+    if best + best_len == hi && g[best] > 0.0 {
+        return None;
+    }
     let mid = best + (best_len - 1) / 2;
     Some(ShellCutoff { peak_r: r[ip], peak_g, min_r: r[mid], depth: g[mid] })
 }
@@ -140,6 +148,19 @@ fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// g(r) still falling where the search ends has no trough: no cutoff, rather than the
+    /// last bin searched (review 2026-11-22 D4-3)
+    #[test]
+    fn a_curve_still_falling_at_the_end_of_the_search_has_no_trough() {
+        let r: Vec<f64> = (0..300).map(|i| i as f64 * 0.02).collect();
+        let falling: Vec<f64> = r.iter().map(|&x| 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp() + 0.3 / x).collect();
+        assert_eq!(shell_from_curve(&r, &falling), None);
+        // Cut short (a small box) before the trough behind a clean shell: the same
+        let clean: Vec<f64> = r.iter().map(|&x| 5.0 * (-((x - 1.8) / 0.25).powi(2)).exp()
+            + 1.0 / (1.0 + (-(x - 3.5) * 2.0).exp())).collect();
+        assert_eq!(shell_from_curve(&r[..110], &clean[..110]), None);
+    }
 
     /// A clean shell: peak at 1.8, trough at 2.4, then rising again.
     #[test]
@@ -190,7 +211,10 @@ mod tests {
             .map(|&x| {
                 let first = 2.0 * (-((x - 1.8) / 0.15).powi(2)).exp();
                 let second = 6.0 * (-((x - 3.5) / 0.2).powi(2)).exp();
-                first + second
+                // g -> 1 behind it, so the second shell has a trough to find (D4-3: a curve
+                // still falling at the end of the search has none)
+                let bulk = 1.0 / (1.0 + (-(x - 5.0) * 4.0).exp());
+                first + second + bulk
             })
             .collect();
         let s = shell_from_curve(&r, &g).unwrap();

@@ -537,7 +537,9 @@ How the minimum is found:
    for the shell.  A spike tall enough to survive the average still wins, and so does a second shell
    taller than the first (a low-coordination first shell, a single crystalline frame): check the printed
    peak position.
-3. The minimum is searched within 3 Å behind the peak, on the same moving average.  When the
+3. The minimum is searched within 3 Å behind the peak, on the same moving average.  If g(r) is still
+   falling where the search ends (3 Å out, or the end of g(r) in a small box), there is no trough and
+   `auto` is an error: give the cutoff as a number.  When the
    minimum is an empty gap (g = 0 over a range), the cutoff is the **midpoint of the longest such gap**.
    Inside a true gap every cutoff gives the same coordination numbers; the midpoint keeps away from both
    shells.

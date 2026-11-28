@@ -357,7 +357,8 @@ fn filter_one(
     }
     if args.al6 == Some(Al6::Auto) && !no_pair {
         let shell = first_shell_cutoffs(&traj, &[("Al", "O")])?[0]
-            .context("no Al-O pair, or no Al-O g(r) peak above 1, in this system: give --al6 a number")?;
+            .context("no Al-O pair, no Al-O g(r) peak above 1, or no minimum behind it, in this system: \
+                      give --al6 a number")?;
         println!(
             "  Al-O first shell: peak {:.2} Å (g={:.1}), cutoff {:.2} Å (g={:.3})",
             shell.peak_r, shell.peak_g, shell.min_r, shell.depth
