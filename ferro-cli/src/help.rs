@@ -49,7 +49,7 @@ pub const COMMON_OPTS: &str = concat!(
 
 /// `ferro convert` with no `-i`: the read/write format matrix.
 pub fn print_convert() {
-    println!(
+    outln!(
         r#"ferro convert — Structure / trajectory format conversion
 
   Reads one file and writes it into a directory in the format --format-out
@@ -90,7 +90,7 @@ Full documentation:  ferro doc convert"#,
 
 /// `ferro info` with no `-i`: what the summary reports.
 pub fn print_info() {
-    println!(
+    outln!(
         r#"ferro info — Structure / trajectory summary
 
   Frame count, composition, cell parameters, volume and mass density.
@@ -116,7 +116,7 @@ Full documentation:  ferro doc info"#
 
 /// `ferro bader` with no `-i`: methods and outputs.
 pub fn print_bader() {
-    println!(
+    outln!(
         r#"ferro bader — Bader charge partitioning from a DFT charge density
 
   Partitions the charge density into atomic basins along its zero-flux surfaces
@@ -151,7 +151,7 @@ Full documentation:  ferro doc bader"#
 
 /// Top-level `ferro` help: the command families, grouped by what they produce.
 pub fn print_overview() {
-    println!(
+    outln!(
         r#"ferro — Computational Chemistry Toolkit  v{}
 
 Usage:
@@ -218,7 +218,7 @@ Full documentation:  ferro doc cli-reference"#,
 
 /// `ferro traj` with no subcommand.
 pub fn print_traj_overview() {
-    println!(
+    outln!(
         r#"ferro traj — Trajectory analysis
 
 Usage:
@@ -251,7 +251,7 @@ Selecting types (gr / angle only):
 
 /// `ferro map` with no subcommand.
 pub fn print_map_overview() {
-    println!(
+    outln!(
         r#"ferro map — Spatial distribution maps
 
 Usage:
@@ -279,7 +279,7 @@ Output:
 // ─── ferro traj: gr / sq / msd / angle ──────────────────────────────────────
 
 pub fn print_gr() {
-    println!(
+    outln!(
         r#"ferro traj gr — Radial Distribution Function and Coordination Number
 
   g(r) and CN(r) for every ordered pair of types, into one file. Needs a
@@ -311,7 +311,7 @@ Full documentation:  ferro doc traj gr"#
 }
 
 pub fn print_sq() {
-    println!(
+    outln!(
         r#"ferro traj sq — Structure Factor S(q)
 
   S(q) by Fourier transform of g(r) (Faber-Ziman), weighted by XRD
@@ -342,7 +342,7 @@ Full documentation:  ferro doc traj sq"#
 }
 
 pub fn print_msd() {
-    println!(
+    outln!(
         r#"ferro traj msd — Mean Square Displacement
 
   MSD(t) = <|r(t₀+t) − r(t₀)|²> over ALL time origins (FFT), with the total
@@ -372,7 +372,7 @@ Full documentation:  ferro doc traj msd"#
 }
 
 pub fn print_angle() {
-    println!(
+    outln!(
         r#"ferro traj angle — Bond Angle Distribution
 
   P(θ) for all A-B-C triplets within cutoff distances. B is the central atom,
@@ -412,7 +412,7 @@ Full documentation:  ferro doc traj angle"#
 // ─── ferro traj: vacf / rotcorr / vanhove ───────────────────────────────────
 
 pub fn print_vacf() {
-    println!(
+    outln!(
         r#"ferro traj vacf — Velocity Autocorrelation Function
 
   C_v(t) = <v(t₀)·v(t₀+t)> over ALL time origins (FFT), its normalised form
@@ -438,7 +438,7 @@ Full documentation:  ferro doc traj vacf"#
 }
 
 pub fn print_rotcorr() {
-    println!(
+    outln!(
         r#"ferro traj rotcorr — Rotational Correlation Function
 
   C₂(t) = <P₂(û(t₀)·û(t₀+t))> for molecular bond vectors, or C₁(t) =
@@ -475,7 +475,7 @@ Full documentation:  ferro doc traj rotcorr"#
 }
 
 pub fn print_bondlife() {
-    println!(
+    outln!(
         r#"ferro traj bondlife — Bond Lifetimes and Bond Events
 
   How long centre–neighbour bonds live, over ALL time origins: intermittent
@@ -512,7 +512,7 @@ Full documentation:  ferro doc traj bondlife"#
 }
 
 pub fn print_vanhove() {
-    println!(
+    outln!(
         r#"ferro traj vanhove — Van Hove Self-Correlation Function
 
   Gs(r, τ), the distribution of atomic displacements over a fixed time lag τ,
@@ -544,7 +544,7 @@ Full documentation:  ferro doc traj vanhove"#
 // ─── ferro map ──────────────────────────────────────────────────────────────
 
 pub fn print_cube_density() {
-    println!(
+    outln!(
         r#"ferro map density — Spatial Number Density
 
   Splits the box into nx*ny*nz voxels and averages the atom number density
@@ -570,7 +570,7 @@ Full documentation:  ferro doc map density"#
 }
 
 pub fn print_cube_velocity() {
-    println!(
+    outln!(
         r#"ferro map velocity — Spatial Velocity Distribution
 
   Time-averaged speed |v| per voxel [Å/fs]. Needs velocities in the input.
@@ -595,7 +595,7 @@ Full documentation:  ferro doc map velocity"#
 }
 
 pub fn print_cube_force() {
-    println!(
+    outln!(
         r#"ferro map force — Spatial Force Distribution
 
   Time-averaged force magnitude |f| per voxel [eV/Å]. Needs forces in the
@@ -621,7 +621,7 @@ Full documentation:  ferro doc map force"#
 }
 
 pub fn print_cube_radius() {
-    println!(
+    outln!(
         r#"ferro map radius — Hard-Sphere Spatial Occupancy Map
 
   Counts, per voxel, the (frame, atom) pairs with an atom within --radius of
@@ -650,7 +650,7 @@ Full documentation:  ferro doc map radius"#
 }
 
 pub fn print_cube_sdf() {
-    println!(
+    outln!(
         r#"ferro map sdf — Cluster Spatial Distribution Function
 
   Finds Qn clusters, aligns each to a reference by Kabsch rotation and
@@ -686,7 +686,7 @@ Full documentation:  ferro doc map sdf"#
 }
 
 pub fn print_cube_chg_sdf() {
-    println!(
+    outln!(
         r#"ferro map chg-sdf — Averaged Charge-Density Cluster SDF
 
   Finds Qn clusters as `map sdf` does, cuts the charge density around each
@@ -724,7 +724,7 @@ Full documentation:  ferro doc map chg-sdf"#
 // ─── ferro net ──────────────────────────────────────────────────────────────
 
 pub fn print_net() {
-    println!(
+    outln!(
         r#"ferro net — Glass network topology
 
   Classifies every atom as former, ligand or modifier from the pair cutoffs you
@@ -765,7 +765,7 @@ Full documentation:  ferro doc net"#
 // ─── ferro dataset ──────────────────────────────────────────────────────────
 
 pub fn print_dataset_overview() {
-    println!(
+    outln!(
         r#"ferro dataset — Machine-learning training sets
 
   Three steps kept as separate commands, because the first one is expensive and
@@ -781,7 +781,7 @@ Run a subcommand with no -i for its full page:
 }
 
 pub fn print_dataset_collect() {
-    println!(
+    outln!(
         r#"ferro dataset collect — AIMD output -> DeePMD system directories
 
   Reads CP2K, VASP or Quantum ESPRESSO (pw.x) output and writes one DeePMD
@@ -818,7 +818,7 @@ Full documentation:  ferro doc dataset collect"#
 }
 
 pub fn print_dataset_filter() {
-    println!(
+    outln!(
         r#"ferro dataset filter — Drop low-quality frames from a dataset
 
   Reads DeePMD system directories, keeps the good frames, writes them as a new
@@ -867,7 +867,7 @@ Full documentation:  ferro doc dataset filter"#
 }
 
 pub fn print_dataset_merge() {
-    println!(
+    outln!(
         r#"ferro dataset merge — Combine datasets of the same composition
 
   Reads DeePMD system directories, groups them by what they actually contain,
@@ -908,7 +908,7 @@ Full documentation:  ferro doc dataset merge"#
 
 /// `ferro build` with no subcommand.
 pub fn print_build_overview() {
-    println!(
+    outln!(
         r#"ferro build — Make structures
 
   One product per command, <-o dir>/<op>_<input>[_<suffix>].<ext>, in the
@@ -925,7 +925,7 @@ Run a subcommand with no -i (box: no -c) for its full page:
 }
 
 pub fn print_build_supercell() {
-    println!(
+    outln!(
         r#"ferro build supercell — Replicate a cell along a, b, c
 
   Give the replicas, or the size to reach: the smallest supercell whose
@@ -961,7 +961,7 @@ Full documentation:  ferro doc build supercell"#
 }
 
 pub fn print_build_vacuum() {
-    println!(
+    outln!(
         r#"ferro build vacuum — Add a vacuum layer along one lattice vector
 
   Lengthens one lattice vector so that the gap between periodic images grows
@@ -991,7 +991,7 @@ Full documentation:  ferro doc build vacuum"#
 }
 
 pub fn print_build_merge() {
-    println!(
+    outln!(
         r#"ferro build merge — Stack two structures along one lattice vector
 
   Puts B on top of A along --axis with a gap of --gap between them, measured
@@ -1022,7 +1022,7 @@ Full documentation:  ferro doc build merge"#
 }
 
 pub fn print_build_box() {
-    println!(
+    outln!(
         r#"ferro build box — Pack molecules at random into a cubic box
 
   The box length comes from the total mass and --density. Atoms are placed

@@ -32,8 +32,8 @@ pub fn run(args: &InfoCmd) -> Result<usize> {
     let traj = read_trajectory(input, &args.read)?;
     let n = traj.frames.len();
 
-    println!("File:   {}", input.display());
-    println!("Frames: {n}");
+    outln!("File:   {}", input.display());
+    outln!("Frames: {n}");
 
     // n >= 1: ferro_io::read_as refuses a file with no frame
     let mut ok = print_frame_info(&traj.frames[0], 0, input);
@@ -75,22 +75,22 @@ fn print_frame_info(frame: &Frame, idx: usize, source: &Path) -> bool {
     counts.sort_by(|(a, _), (b, _)| ferro_core::data::elements::canonical_cmp(a, b));
     let composition: Vec<String> = counts.iter().map(|(e, n)| format!("{e}: {n}")).collect();
 
-    println!("\nFrame {idx}:");
-    println!("  Atoms:  {}  ({})", frame.n_atoms(), composition.join(", "));
+    outln!("\nFrame {idx}:");
+    outln!("  Atoms:  {}  ({})", frame.n_atoms(), composition.join(", "));
 
     if let Some(cell) = &frame.cell {
         let [a, b, c] = cell.lengths();
         let [al, be, ga] = cell.angles();
-        println!("  Cell:   a={a:.4} b={b:.4} c={c:.4} Å   α={al:.2} β={be:.2} γ={ga:.2}°");
+        outln!("  Cell:   a={a:.4} b={b:.4} c={c:.4} Å   α={al:.2} β={be:.2} γ={ga:.2}°");
 
         let volume = cell.volume();
-        println!("  Volume: {volume:.4} Å³");
+        outln!("  Volume: {volume:.4} Å³");
 
         // No volume or no mass, no density: the line is left out rather than filled
         // with a placeholder posing as measured
         if volume > 0.0 {
             match frame_mass_amu(frame) {
-                Ok(mass) => println!("  Density: {:.4} g/cm³", mass / volume * AMU_ANG3_TO_G_CM3),
+                Ok(mass) => outln!("  Density: {:.4} g/cm³", mass / volume * AMU_ANG3_TO_G_CM3),
                 Err(missing) => {
                     let n_atoms: usize = missing.values().sum();
                     let listed: Vec<String> =
@@ -105,20 +105,20 @@ fn print_frame_info(frame: &Frame, idx: usize, source: &Path) -> bool {
             }
         }
     } else {
-        println!("  Cell:   none (non-periodic)");
+        outln!("  Cell:   none (non-periodic)");
     }
 
     let pbc = frame.pbc;
-    println!("  PBC:    [{}, {}, {}]", pbc[0], pbc[1], pbc[2]);
+    outln!("  PBC:    [{}, {}, {}]", pbc[0], pbc[1], pbc[2]);
 
     if let Some(e) = frame.energy {
-        println!("  Energy: {e:.6} eV");
+        outln!("  Energy: {e:.6} eV");
     }
     if frame.forces().is_some() {
-        println!("  Forces: yes");
+        outln!("  Forces: yes");
     }
     if frame.velocities().is_some() {
-        println!("  Velocities: yes");
+        outln!("  Velocities: yes");
     }
     ok
 }

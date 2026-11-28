@@ -373,3 +373,20 @@ fn collect_warns_on_two_files_of_one_step_span() {
     assert!(text(&other.stdout).matches("steps ").count() >= 2, "{}", text(&other.stdout));
     assert!(!text(&other.stderr).contains("repeats"), "{}", text(&other.stderr));
 }
+
+/// A closed stdout (`ferro traj gr ... | head -1`) does not stop the run: the progress lines
+/// are lost, the product is written and the exit code is 0, not a panic with 101 (review
+/// 2026-11-22 D6-2). The read end is dropped before the spawn, so every write gets EPIPE.
+#[test]
+fn a_closed_stdout_still_writes_the_products() {
+    let d = scratch("closed_stdout");
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["traj", "gr", "-i", NPT, "-o", d.to_str().unwrap()])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(d.join("gr_all.csv").exists(), "no gr_all.csv in {}", d.display());
+}

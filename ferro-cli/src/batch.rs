@@ -223,7 +223,7 @@ pub fn map_labelled<T>(
     let mut failed = Vec::new();
     let n = inputs.len();
     for (i, input) in inputs.into_iter().enumerate() {
-        println!("[{}/{}] {}", i + 1, n, input.path.display());
+        outln!("[{}/{}] {}", i + 1, n, input.path.display());
         match f(&input) {
             Ok(v) => ok.push((input, v)),
             Err(e) => {
@@ -266,7 +266,7 @@ pub fn drive<T>(
     let out = common.out(label);
     out.prepare()?;
     common.init_threads();
-    println!("Inputs: {} file(s)", inputs.len());
+    outln!("Inputs: {} file(s)", inputs.len());
 
     let (results, failures) = map_inputs(&inputs, |inp| calc(inp, &common.load(&inp.path)?, &out));
     if results.is_empty() {
@@ -492,7 +492,7 @@ pub fn write_all(
         let path = out_path(mode, &name, out);
         crate::outpath::claim(&path);
         write_table(&table, &path, TableFormat::Csv)?;
-        println!("{:<12} -> {}", name.to_uppercase(), path.display());
+        outln!("{:<12} -> {}", name.to_uppercase(), path.display());
     }
     Ok(())
 }

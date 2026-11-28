@@ -182,14 +182,14 @@ fn print_label_scheme(params: &TypeParams) {
     let cn_formers: Vec<String> = params.formers().into_iter()
         .filter(|e| !params.is_qn_former(e)).collect();
 
-    println!("Labels:");
+    outln!("Labels:");
     // The example bridges are this run's: a fixed P-O-P misread on a silicate (review 2026-11-13 C5-16)
     if let Some(q) = qn.first() {
         let ligands_of = |f: &str| -> Vec<String> {
             params.cutoffs.keys().filter(|(a, _)| a == f).map(|(_, l)| l.clone()).collect()
         };
         let homo: Vec<String> = ligands_of(q).iter().map(|l| format!("{q}-{l}-{q}")).collect();
-        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections ({}), the n",
+        outln!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections ({}), the n",
                  join(qn.clone()), homo.join(", "));
         // A heteronuclear example only through a ligand both formers bond to
         let hetero = params.formers().into_iter().filter(|f| f != q).find_map(|f| {
@@ -197,20 +197,20 @@ fn print_label_scheme(params: &TypeParams) {
             ligands_of(q).into_iter().find(|l| theirs.contains(l)).map(|l| format!("{q}-{l}-{f}"))
         });
         match hetero {
-            Some(bridge) => println!("  {:<10}               of Q^n_m; {bridge} etc. are the m_ columns", ""),
-            None => println!("  {:<10}               of Q^n_m", ""),
+            Some(bridge) => outln!("  {:<10}               of Q^n_m; {bridge} etc. are the m_ columns", ""),
+            None => outln!("  {:<10}               of Q^n_m", ""),
         }
     } else {
-        println!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections, the n of Q^n_m", "-");
+        outln!("  {:<10} <elem>_<Qn>   digit = HOMONUCLEAR connections, the n of Q^n_m", "-");
     }
     if !cn_formers.is_empty() {
-        println!("  {:<10} <elem>_<CN>   digit = COORDINATION number, not Qn",
+        outln!("  {:<10} <elem>_<CN>   digit = COORDINATION number, not Qn",
                  join(cn_formers));
     }
-    println!("  {:<10} _f free  _n non-bridging  _b bridging  _t tricluster",
+    outln!("  {:<10} _f free  _n non-bridging  _b bridging  _t tricluster",
              join(params.ligands()));
     if !params.modifiers().is_empty() {
-        println!("  {:<10} bare element symbol, no role suffix",
+        outln!("  {:<10} bare element symbol, no role suffix",
                  join(params.modifiers()));
     }
 }
@@ -308,7 +308,7 @@ fn export_labelled(
             "{skipped} label(s) not of the form <element>_<suffix>; wrote the element instead"
         ));
     }
-    println!("        traj -> {}", path.display());
+    outln!("        traj -> {}", path.display());
     Ok(())
 }
 
@@ -444,7 +444,7 @@ fn resolve_auto(
         // nothing; it is the smallest positive number rather than NaN so that it passes
         // validate (cutoffs > 0) and stays clear of calc_network's minimum-image bound
         if !present.contains(a) || !present.contains(b) {
-            println!("        {a}-{b} cutoff -     (no {a}-{b} pair in this input)");
+            outln!("        {a}-{b} cutoff -     (no {a}-{b} pair in this input)");
             *slot = f64::MIN_POSITIVE;
             shells.push(None);
             continue;
@@ -452,7 +452,7 @@ fn resolve_auto(
         let s = shell.ok_or_else(|| anyhow!(
             "--{a}-{b}=auto: g(r) of {a}-{b} has no peak above 1 in this input \
              (or none with a minimum behind it); give the cutoff as a number"))?;
-        println!(
+        outln!(
             "        {a}-{b} cutoff {:.3} Å  (first shell peak {:.2} Å, g(min) = {:.3})",
             s.min_r, s.peak_r, s.depth
         );

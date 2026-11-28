@@ -477,7 +477,7 @@ fn run_msd(c: &MsdCmd) -> Result<usize> {
 
     for (input, r) in &results {
         if let Some(f) = &r.fit {
-            println!(
+            outln!(
                 "{}: D = {:.6e} ± {:.1e} Å²/fs = {:.6e} cm²/s = {:.6e} m²/s  (R²={:.4})",
                 input.label.clone(),
                 f.d_ang2_per_fs,

@@ -374,7 +374,7 @@ fn collect_group(
             .unwrap_or_else(|| "run".to_string());
         let (made, n_errors) = super::inspect::write_all(&all, parts[0].2.format, dest, &name, &sources)?;
         for p in made {
-            println!("  -> {}", p.display());
+            outln!("  -> {}", p.display());
         }
         return Ok(n_errors);
     }
@@ -390,7 +390,7 @@ fn collect_group(
 /// identical energies. That premise is checkable only if the spans are shown.
 fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frames: usize) {
     let fmt = parts[0].2.format;
-    println!(
+    outln!(
         "{}  ({} file(s), {n_frames} frames, {})",
         dest.display(), parts.len(), fmt.name()
     );
@@ -403,7 +403,7 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
             (None, AimdFormat::Cp2kSp | AimdFormat::QeOut) => format!("{} single point(s)", st.n_steps),
             (None, _) => "steps ?".to_string(),
         };
-        println!(
+        outln!(
             "  {:<w$}  {span:<16} {} kept, {} dropped",
             path.display().to_string(),
             st.n_kept,
@@ -413,18 +413,18 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
             // 丢帧从不静默：5000 帧里丢掉 3000 说明 SCF 设置有问题，用户得当场知道。
             // 判据随格式变（OUTCAR 读 VASP 自己的结论，vasprun 只能数 SCF 步），
             // 所以把它一并打出来 —— 否则同一次运行换个来源、丢帧数不同会没人说得清
-            println!("    convergence rule: {}", st.format.convergence_rule());
-            println!(
+            outln!("    convergence rule: {}", st.format.convergence_rule());
+            outln!(
                 "    SCF not converged {} | incomplete block {} | no cell line {} | composition {} \
                  | not finite {}",
                 st.n_scf_failed, st.n_incomplete, st.n_no_cell, st.n_bad_composition, st.n_not_finite
             );
             if st.n_no_cell > 0 {
-                println!("    (no cell line: print &MOTION/&PRINT/&CELL to __STD_OUT__, see `ferro doc dataset collect`)");
+                outln!("    (no cell line: print &MOTION/&PRINT/&CELL to __STD_OUT__, see `ferro doc dataset collect`)");
             }
         }
         if st.n_restarts > 0 {
-            println!("    {} restart(s) concatenated within this file", st.n_restarts);
+            outln!("    {} restart(s) concatenated within this file", st.n_restarts);
         }
         if st.n_layout_drift > 0 {
             crate::report::warn(path.display(), format!(
@@ -482,7 +482,7 @@ fn report_kind_labels(traj: &Trajectory) {
         .iter()
         .map(|((label, element), n)| format!("{label} -> {element} ({n})"))
         .collect();
-    println!("    kind names kept as labels, type_map uses the element: {}", pairs.join("  "));
+    outln!("    kind names kept as labels, type_map uses the element: {}", pairs.join("  "));
 }
 
 #[cfg(test)]

@@ -35,7 +35,7 @@ pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     }
     std::fs::create_dir_all(dir)
         .map_err(|e| anyhow::anyhow!("cannot create '{}': {e}", dir.display()))?;
-    println!("Created: {}", dir.display());
+    outln!("Created: {}", dir.display());
     Ok(())
 }
 

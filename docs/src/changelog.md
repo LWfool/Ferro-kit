@@ -26,6 +26,9 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- A closed stdout (`ferro info x.xyz | head -1`, `ferro traj gr ... | head`) no longer stops the run with
+  a panic and exit code 101 before the products are written: the rest of the screen output is lost,
+  the products are written, the exit code is as usual.
 - `--<Former>-<Ligand>=auto` (`ferro net`) and bare `--al6` (`dataset filter`) take the lowest point
   between the first and the second peak of g(r), the second starting where g is back at 1. They used
   to take the lowest point within 3 Å of the peak: while g was still falling that was the last bin

@@ -89,9 +89,9 @@ pub fn run(args: &BaderCmd) -> Result<()> {
 
     let (frame, chg) = read_charge_grid(input)?;
 
-    println!("Bader analysis: method={:?}, refine={}, vacval={:.1e}", method, args.refine, args.vacval);
-    println!("Grid: {} × {} × {} ({} points)", chg.shape[0], chg.shape[1], chg.shape[2], chg.nrho);
-    println!("Atoms: {}", frame.n_atoms());
+    outln!("Bader analysis: method={:?}, refine={}, vacval={:.1e}", method, args.refine, args.vacval);
+    outln!("Grid: {} × {} × {} ({} points)", chg.shape[0], chg.shape[1], chg.shape[2], chg.nrho);
+    outln!("Atoms: {}", frame.n_atoms());
 
     let result = BaderAnalyzer::new(chg, frame.clone())
         .method(method)
@@ -99,7 +99,7 @@ pub fn run(args: &BaderCmd) -> Result<()> {
         .vacval(args.vacval)
         .run();
 
-    println!("Bader volumes found: {}", result.nvols);
+    outln!("Bader volumes found: {}", result.nvols);
 
     let [acf_path, bcf_path, avf_path] = report_paths(args, input);
     for p in [&acf_path, &bcf_path, &avf_path] {
@@ -109,15 +109,15 @@ pub fn run(args: &BaderCmd) -> Result<()> {
     std::fs::write(&bcf_path, result.bcf_text())?;
     std::fs::write(&avf_path, result.avf_text())?;
 
-    println!(
+    outln!(
         "Output: {}, {}, {}",
         acf_path.display(), bcf_path.display(), avf_path.display()
     );
 
     let total_e: f64 = result.ionchg.iter().sum();
-    println!("\nTotal ionic charge: {:.4} e", total_e);
-    println!("Vacuum charge:      {:.4} e", result.vacchg);
-    println!("Total:              {:.4} e", total_e + result.vacchg);
+    outln!("\nTotal ionic charge: {:.4} e", total_e);
+    outln!("Vacuum charge:      {:.4} e", result.vacchg);
+    outln!("Total:              {:.4} e", total_e + result.vacchg);
 
     Ok(())
 }

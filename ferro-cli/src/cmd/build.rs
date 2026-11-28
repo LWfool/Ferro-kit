@@ -286,11 +286,11 @@ fn one_input(
     let traj = read_structure(input, read, op)?;
     let (made, note) = make(&traj.frames[0])?;
     let Some(ext) = ext else {
-        println!("{note}");
+        outln!("{note}");
         return Ok(());
     };
     let made = Trajectory { frames: vec![made], metadata: traj.metadata };
-    println!("{note} -> {}", write_product(out_args, &[op, label], &ext, &made, read.units)?);
+    outln!("{note} -> {}", write_product(out_args, &[op, label], &ext, &made, read.units)?);
     Ok(())
 }
 
@@ -379,7 +379,7 @@ fn run_merge(c: &MergeCmd) -> Result<()> {
     let merged = merge_frames(&fa, &fb, &c.axis, gap)?;
     let note = format!("{} + {} atoms along {}, gap {gap} Å", fa.n_atoms(), fb.n_atoms(), c.axis);
     let line = write_product(&c.out, &["merge", &labels[0], &labels[1]], &ext, &Trajectory::from_frame(merged), c.read.units)?;
-    println!("Merged {note} -> {line}");
+    outln!("Merged {note} -> {line}");
     Ok(())
 }
 
@@ -404,6 +404,6 @@ fn run_box(c: &BoxCmd) -> Result<()> {
     let side = frame.cell.as_ref().expect("build_box makes a cubic cell").matrix[(0, 0)];
     let n = frame.n_atoms();
     let line = write_product(&c.out, &["box"], &ext, &Trajectory::from_frame(frame), None)?;
-    println!("Box {side:.3} Å, {n} atoms, {rho} g/cm³ -> {line}");
+    outln!("Box {side:.3} Å, {n} atoms, {rho} g/cm³ -> {line}");
     Ok(())
 }

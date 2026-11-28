@@ -2,6 +2,9 @@
 //!
 //! 不引入依赖：日期由 `SystemTime` 自行换算 UTC，git / rustc 走子进程，失败一律给 `unknown`。
 
+// Cargo reads this script's stdout; println! is the protocol here (clippy.toml bans it elsewhere)
+#![allow(clippy::disallowed_macros)]
+
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};

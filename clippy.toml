@@ -5,3 +5,11 @@ disallowed-methods = [
     { path = "nalgebra::Matrix::as_slice", reason = "column-major; use ferro_core::matrix3_row_major for I/O" },
     { path = "nalgebra::Matrix::as_mut_slice", reason = "column-major, as as_slice; write through matrix3_row_major" },
 ]
+
+# println! / print! panic on a closed stdout (`ferro info x | head -1`, exit code 101, products
+# not written). ferro-cli writes stdout through ferro::outln! / ferro::out!, which drop the
+# error (review 2026-11-22 D6-2). build.rs talks to cargo on stdout and is exempt.
+disallowed-macros = [
+    { path = "std::println", reason = "panics on a closed stdout; use ferro::outln!" },
+    { path = "std::print", reason = "panics on a closed stdout; use ferro::out!" },
+]

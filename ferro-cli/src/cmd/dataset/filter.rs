@@ -183,7 +183,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
         }
         crate::outpath::ensure_dir(out, args.mkdir)?;
     } else {
-        println!("(read-only: no -o given, nothing will be written)\n");
+        outln!("(read-only: no -o given, nothing will be written)\n");
     }
 
     let mut auto_rcuts: Vec<f64> = Vec::new();
@@ -237,7 +237,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
         let mean = auto_rcuts.iter().sum::<f64>() / auto_rcuts.len() as f64;
         let lo = auto_rcuts.iter().cloned().fold(f64::INFINITY, f64::min);
         let hi = auto_rcuts.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-        println!(
+        outln!(
             "Al-O cutoff over {} system(s): mean {mean:.3} Å  (range {lo:.3} - {hi:.3})",
             auto_rcuts.len()
         );
@@ -254,7 +254,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
             label: None,
             suffix: None,
         };
-        println!();
+        outln!();
         crate::batch::write_all(
             "filter",
             "ferro dataset filter — frame selection report",
@@ -359,7 +359,7 @@ fn filter_one(
         let shell = first_shell_cutoffs(&traj, &[("Al", "O")])?[0]
             .context("no Al-O pair, no Al-O g(r) peak above 1, or no minimum behind it, in this system: \
                       give --al6 a number")?;
-        println!(
+        outln!(
             "  Al-O first shell: peak {:.2} Å (g={:.1}), cutoff {:.2} Å (g={:.3})",
             shell.peak_r, shell.peak_g, shell.min_r, shell.depth
         );
@@ -375,7 +375,7 @@ fn filter_one(
     let result = filter_frames(&traj, &params)?;
     let mut tables = result.to_tables();
     let n_report = tables.len();
-    println!("{}", sys.display());
+    outln!("{}", sys.display());
     print_report(&result, &tables);
 
     // 诊断表恒算：实测 1110 帧 / 302 原子挂钟时间与不算时相同（rayon 跑满），
@@ -390,16 +390,16 @@ fn filter_one(
     if args.output.is_none() {
         // 只读模式：四张诊断表也打出来，但一个字不落盘
         for (name, table) in &tables[n_report..] {
-            println!("  [{name}]");
+            outln!("  [{name}]");
             if let (Some(q), "min_oo") = (min_oo, name.as_str()) {
-                println!(
+                outln!(
                     "    min d(O-O) [A]: min {:.3}  p1 {:.3}  p50 {:.3}  p99 {:.3}  max {:.3}  mean {:.3}",
                     q[0], q[1], q[2], q[3], q[4], q[5]
                 );
             }
             print_table(table);
         }
-        println!();
+        outln!();
     }
 
     let mut one = FilterOne {
@@ -433,7 +433,7 @@ fn filter_one(
         crate::report::error(sys.display(), format!("{e:#}; not written"));
         one.write_error = Some(format!("{e:#}"));
     }
-    println!();
+    outln!();
     Ok(one)
 }
 
@@ -452,17 +452,17 @@ fn filter_split(args: &FilterCmd) -> Result<Split> {
 /// `tables` is `r.to_tables()`.
 fn print_report(r: &FilterResult, tables: &[(String, ferro_core::Table)]) {
     for line in r.meta_lines() {
-        println!("  {line}");
+        outln!("  {line}");
     }
     for (name, table) in tables {
-        println!("  [{name}]");
+        outln!("  [{name}]");
         print_table(table);
     }
 }
 
 fn print_table(t: &ferro_core::Table) {
     for line in t.to_comment_lines() {
-        println!("    {line}");
+        outln!("    {line}");
     }
 }
 

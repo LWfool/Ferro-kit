@@ -191,13 +191,13 @@ fn merge_group(
         source_spans.push((p, lo, all.frames.len()));
     }
 
-    println!(
+    outln!(
         "{name}{suffix}: {} system(s), {} frames",
         n_systems,
         all.n_frames()
     );
     for (p, lo, hi) in &source_spans {
-        println!("  {:5} frames  {}", hi - lo, p.display());
+        outln!("  {:5} frames  {}", hi - lo, p.display());
     }
 
     match args.mode {
@@ -205,7 +205,7 @@ fn merge_group(
             let seed = args.seed.unwrap_or(DEFAULT_SEED);
             let order = shuffle_order(all.n_frames(), seed);
             let mixed = all.subset(&order);
-            println!("  shuffled with seed {seed}");
+            outln!("  shuffled with seed {seed}");
             write_split(
                 &mixed,
                 &dest,
@@ -225,7 +225,7 @@ fn merge_group(
             let seed = args.seed.unwrap_or(DEFAULT_SEED);
             let spans: Vec<(usize, usize)> = source_spans.iter().map(|(_, lo, hi)| (*lo, *hi)).collect();
             let all = all.subset(&shuffle_within(&spans, seed));
-            println!("  shuffled within each system with seed {seed}");
+            outln!("  shuffled within each system with seed {seed}");
             let mut bounds: Vec<(usize, usize)> = Vec::new();
             let mut record: Vec<(usize, usize, PathBuf)> = Vec::new();
             for (p, lo, hi) in &source_spans {
@@ -241,7 +241,7 @@ fn merge_group(
                 txt.push_str(&format!("set.{i:03}  {n}  {}\n", p.display()));
             }
             std::fs::write(dest.join("sets_source.txt"), txt)?;
-            println!(
+            outln!(
                 "  {} set(s), boundaries kept on system edges -> {}",
                 bounds.len(),
                 dest.display()

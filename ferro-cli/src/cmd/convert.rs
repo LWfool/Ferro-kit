@@ -177,7 +177,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
         crate::outpath::claim(p);
     }
     if written.len() == 1 {
-        println!(
+        outln!(
             "Converted {} -> {}  ({} of {n_read} frame{} in 1 file)",
             input.display(),
             output.display(),
@@ -185,14 +185,14 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
             if n_read == 1 { "" } else { "s" },
         );
     } else {
-        println!(
+        outln!(
             "Converted {} -> {} files  ({} of {n_read} frames, {} holds one structure each)",
             input.display(),
             indices.len(),
             indices.len(),
             ext,
         );
-        println!(
+        outln!(
             "  {}  ...  {}",
             written[0].display(),
             written[written.len() - 1].display(),

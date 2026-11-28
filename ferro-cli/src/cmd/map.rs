@@ -207,7 +207,7 @@ fn run_grid(c: &GridCmd, mode: CubeMode, name: &str) -> Result<usize> {
         let path = out.join(&batch::product_name(&[name, &selection, input], out.suffix.as_deref(), "cube"));
         crate::outpath::claim(&path);
         write_cube(&result.cube, &path)?;
-        println!(
+        outln!(
             "Cube ({name}) -> {}  [{} frames, {} atoms]",
             path.display(), result.n_frames, result.n_atoms
         );
@@ -232,7 +232,7 @@ fn run_radius(c: &RadiusCmd) -> Result<usize> {
         let path = out.join(&batch::product_name(&["radius", &selection, input], out.suffix.as_deref(), "cube"));
         crate::outpath::claim(&path);
         write_cube(&result.cube, &path)?;
-        println!(
+        outln!(
             "Cube (radius={:.3}Å) -> {}  [{} frames, {} atoms]",
             params.radius, path.display(), result.n_frames, result.n_atoms
         );
@@ -279,7 +279,7 @@ fn run_sdf(c: &SdfCmd) -> Result<usize> {
                 write_cube(&family.grids[*label], &path)?;
                 total_files += 1;
             }
-            println!(
+            outln!(
                 "Family {:?}  ({} clusters, RMSD mean={:.3} max={:.3} Å, {} warnings)  → {}",
                 family.signature,
                 family.n_clusters,
@@ -290,7 +290,7 @@ fn run_sdf(c: &SdfCmd) -> Result<usize> {
                     .display(),
             );
         }
-        println!(
+        outln!(
             "SDF Q{} done: {} frames, {} clusters total, {total_files} cube files written",
             c.cluster.qn, result.n_frames, result.n_clusters_total,
         );
@@ -358,7 +358,7 @@ fn run_chg_sdf(c: &ChgSdfCmd) -> Result<()> {
         crate::outpath::claim(&path);
         write_cube(&family.cube, &path)?;
         total_files += 1;
-        println!(
+        outln!(
             "Family {:?}  ({} clusters, RMSD mean={:.3} max={:.3} Å, {} warnings)  → {}",
             family.signature,
             family.n_clusters,
@@ -368,7 +368,7 @@ fn run_chg_sdf(c: &ChgSdfCmd) -> Result<()> {
             path.display(),
         );
     }
-    println!(
+    outln!(
         "ChgSDF Q{} done: {} frames, {} clusters total, {total_files} cube files written",
         c.cluster.qn, result.n_frames, result.n_clusters_total,
     );

@@ -261,7 +261,7 @@ const ALIASES: &[(&str, &str)] = &[
 /// Prints one topic, or the list of topics when none is given.
 pub fn run(topic: &[String]) -> Result<()> {
     if topic.is_empty() {
-        print!("{}", topic_list());
+        out!("{}", topic_list());
         return Ok(());
     }
     let asked = topic.join(" ").to_lowercase();
@@ -346,7 +346,7 @@ fn topic_list() -> String {
 /// was asked for; how it scrolls is not.
 fn page_out(text: &str) {
     if !std::io::stdout().is_terminal() {
-        print!("{text}");
+        out!("{text}");
         return;
     }
     let rendered = render::render(text, render::terminal_width(), render::Style::for_terminal());
@@ -354,7 +354,7 @@ fn page_out(text: &str) {
     let pager = std::env::var("PAGER").unwrap_or_else(|_| "less -R".to_string());
     let mut parts = pager.split_whitespace();
     let Some(program) = parts.next() else {
-        print!("{text}");
+        out!("{text}");
         return;
     };
 
@@ -363,7 +363,7 @@ fn page_out(text: &str) {
         .stdin(Stdio::piped())
         .spawn();
     let Ok(mut child) = spawned else {
-        print!("{text}");
+        out!("{text}");
         return;
     };
     if let Some(stdin) = child.stdin.as_mut() {

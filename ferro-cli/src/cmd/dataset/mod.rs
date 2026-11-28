@@ -254,7 +254,7 @@ fn write_split(
     let targets = split_targets(base, split);
     if split.is_off() {
         let dest = write_as(traj, &targets[0], ty, set_size, overwrite)?;
-        println!("  -> {}", dest.display());
+        outln!("  -> {}", dest.display());
         return Ok(());
     }
     let base = without_suffix(base, COLLECT_SUFFIX);
@@ -287,7 +287,7 @@ fn write_split(
         let sub = traj.subset(&parts[idx]);
         match write_as(&sub, &targets[idx], ty, set_size, overwrite) {
             Ok(dest) => {
-                println!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
+                outln!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
                 written.push(dest);
             }
             Err(e) => {
