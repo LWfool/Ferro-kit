@@ -134,12 +134,12 @@ $Q^n(m\mathrm{B})$ for borophosphates, and $P^n_{m\mathrm{Al},x\mathrm{B}}$ with
 grow into `P-Q1(2Al,1B)`, whereas the `qn` table exists precisely to be scanned at a glance; the `m_<X>`
 columns are what filtering and plotting are for.  The literature itself uses subscript positions in $P^n_{m\mathrm{Al},x\mathrm{B}}$ rather than a string of parentheses.
 
-**There is no `m_` column for the former's own element**: under the new statement `m_P` is identically
-equal to `qn`, a duplicate column.  It is fully determined by `qn` and is not an independent grouping dimension, so dropping it leaves the closure above intact.
-With two Qn formers (`--qn P,Al`) the `m_Al` column exists for P's rows; on Al's own rows it is
-empty (NaN), not 0, since Al is not its own heteronuclear partner.
+**A former's same-element links are `qn`, never `m_`**: `m_P` on a P row would be identically
+equal to `qn`, a duplicate.  It is fully determined by `qn` and is not an independent grouping dimension, so leaving it out keeps the closure above intact.
 
-Note that Al is a **partner here, not a subject**: it has no row of its own, but the `m_Al` column is there as usual.
+With the default `--qn`, Al is a **partner here, not a subject**: it has no row of its own, but the `m_Al` column is there as usual.
+With two Qn formers present (`--qn P,Al`, or B and P under the default), each one's column exists
+for the other's rows, and on its own rows it is 0: a count, so $n + \sum_X m_X$ holds on every row.
 
 Do not rebuild a `qn` row's `sd` by summing `qn_partner` rows: the variance of a sum of correlated terms is
 not the sum of the variances, and summing gives a fluctuation where there is none.

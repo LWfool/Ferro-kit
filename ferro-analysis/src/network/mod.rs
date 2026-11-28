@@ -430,10 +430,11 @@ impl NetworkResult {
                 f_col.push((*former).clone());
                 v_col.push(n.to_string());
                 for (i, p) in partner_elems.iter().enumerate() {
-                    // The former's own element is not a heteronuclear partner: no count, so empty
-                    // (NaN), not 0 — with `--qn P,Al` the `m_Al` column exists for P's rows
-                    let m = if p == *former { String::new() } else { to.get(p).copied().unwrap_or(0).to_string() };
-                    m_cols[i].push(m);
+                    // With two Qn formers (`--qn P,Al`, or B and P under the default) the former's
+                    // own column exists for the other's rows; on its own rows it is 0 by
+                    // definition (never its own heteronuclear partner), a count, not a gap, so
+                    // `qn + Sum(m_)` holds on every row (review 2026-11-22 D5-3)
+                    m_cols[i].push(to.get(p).copied().unwrap_or(0).to_string());
                 }
                 bins.push(*b);
             }
@@ -454,9 +455,9 @@ impl NetworkResult {
             "          columns are what you filter on anyway",
             "qn      : homonuclear connections on the site (the literature's n)",
             "m_<X>   : HETERONUCLEAR connections to element X (the literature's m).",
-            "          The former's own element is not counted: it would repeat qn",
-            "          exactly, so it has no column, or (with two Qn formers) an",
-            "          empty field on its own rows.  Total bridging = qn + Sum(m_).",
+            "          Same-element links are qn, never m_: with two Qn formers",
+            "          the column m_<own element> is 0 on that former's own rows.",
+            "          Total bridging connections = qn + Sum(m_).",
             "          A ligand shared by 3 formers connects this site to TWO",
             "          partners and contributes 2, so qn + Sum(m_) can exceed the",
             "          number of bridging oxygens — see n_bo in the composition",
@@ -1438,11 +1439,10 @@ mod tests {
                 "两张表都要出: {names:?}");
     }
 
-    /// With two Qn formers (`--qn P,Al`) the `m_Al` column exists for P's rows; Al's own rows
-    /// leave it empty rather than 0, since a former is never its own heteronuclear partner
-    /// (review 2026-11-22 D5-3)
+    /// With two Qn formers (`--qn P,Al`) each former's own `m_` column exists for the other's
+    /// rows and is 0 on its own: a count, so `qn + Sum(m_)` holds on every row (review 2026-11-22 D5-3)
     #[test]
-    fn test_own_element_partner_column_is_empty_not_zero() {
+    fn test_own_element_partner_column_is_zero_on_own_rows() {
         let frame = cube(vec![
             atom("P",  0.0, 0.0, 0.0),
             atom("O",  1.6, 0.0, 0.0),
@@ -1457,19 +1457,13 @@ mod tests {
         let tables = res.to_tables();
         let t = &tables.iter().find(|(n, _)| n == "qn_partner").unwrap().1;
         let (former, m_al, m_p) = (t.column("former").unwrap(), t.column("m_Al").unwrap(), t.column("m_P").unwrap());
-        for i in 0..former.len() {
-            match former.cell(i).as_str() {
-                "Al" => {
-                    assert_eq!(m_al.cell(i), "", "Al's own m_Al must be empty");
-                    assert_eq!(m_p.cell(i), "1", "Al bridges to one P");
-                }
-                "P" => {
-                    assert_eq!(m_p.cell(i), "", "P's own m_P must be empty");
-                    assert_eq!(m_al.cell(i), "1", "P bridges to one Al");
-                }
-                f => panic!("unexpected former {f}"),
-            }
-        }
+        let rows: Vec<(String, String, String)> = (0..former.len())
+            .map(|i| (former.cell(i), m_al.cell(i), m_p.cell(i))).collect();
+        // Both formers present (a missing row would fail here), each bridging to the other once
+        assert_eq!(rows, vec![
+            ("Al".to_string(), "0".to_string(), "1".to_string()),
+            ("P".to_string(), "1".to_string(), "0".to_string()),
+        ]);
     }
 
     // ─── Qn 元素的收窄 ────────────────────────────────────────────────────────
