@@ -159,6 +159,10 @@ command line alike; regenerate it rather than migrating it.
 - `ferro net` with two Qn formers (`--qn P,Al`): in `network_qn_partner.csv` a former's own
   `m_` column (`m_Al` on Al's rows) is empty; it used to be 0, which read as "measured, no Al
   partner".
+- DeePMD: a `nopbc` system whose `box.npy` is all zeros (how dpdata writes a cluster) reads as
+  having no cell. It used to read as a zero-matrix cell: `info` printed NaN, `convert` refused a
+  singular cell and extxyz wrote `Lattice="0 0 0 ..."`. Written back, it has `nopbc` and no
+  `box.npy`. Such a frame with a `virial.npy` is an error, as there is no volume to divide by.
 
 ### Code review fixes (2026-11-13)
 

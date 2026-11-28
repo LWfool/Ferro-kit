@@ -138,15 +138,23 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
 
             if let Some(b) = &boxes {
                 let nine: [f64; 9] = b[k * 9..k * 9 + 9].try_into().expect("9 values");
-                let cell = Cell::from_matrix(matrix3_from_row_major(&nine));
-                if let Some(v) = &virial {
-                    let nine: [f64; 9] = v[k * 9..k * 9 + 9].try_into().expect("9 values");
-                    let m = cell.stress_from_virial(&matrix3_from_row_major(&nine))
-                        .with_context(|| format!("{}: frame {k}", set.display()))?;
-                    frame.stress = Some(m);
+                // dpdata writes a non-periodic system as `nopbc` plus an all-zero box: no cell,
+                // not a zero-matrix one (review 2026-11-22 D3-1)
+                if nopbc && nine.iter().all(|&x| x == 0.0) {
+                    if virial.is_some() {
+                        bail!("{}: frame {k}: virial.npy with an all-zero box.npy, no volume to divide by", set.display());
+                    }
+                } else {
+                    let cell = Cell::from_matrix(matrix3_from_row_major(&nine));
+                    if let Some(v) = &virial {
+                        let nine: [f64; 9] = v[k * 9..k * 9 + 9].try_into().expect("9 values");
+                        let m = cell.stress_from_virial(&matrix3_from_row_major(&nine))
+                            .with_context(|| format!("{}: frame {k}", set.display()))?;
+                        frame.stress = Some(m);
+                    }
+                    frame.cell = Some(cell);
+                    frame.pbc = [!nopbc; 3];
                 }
-                frame.cell = Some(cell);
-                frame.pbc = [!nopbc; 3];
             }
             if let Some(e) = &energy {
                 frame.energy = Some(e[k]);
@@ -339,6 +347,32 @@ mod tests {
         assert!(b.join("set.000/box.npy").exists(), "box.npy 应照原样保留");
         let u = read_deepmd_npy(&b).unwrap().0;
         assert!(u.frames.iter().all(|f| f.pbc == [false; 3]), "再读回应仍为非周期");
+    }
+
+    /// dpdata's own non-periodic layout, `nopbc` plus an all-zero `box.npy`, reads as no cell, and
+    /// writing it back leaves `box.npy` out (review 2026-11-22 D3-1)
+    #[test]
+    fn nopbc_with_a_zero_box_reads_as_no_cell() {
+        let (a, b) = (scratch("ferro_dp_nopbc_zero_a"), scratch("ferro_dp_nopbc_zero_b"));
+        write_deepmd_npy(&demo(), &a).unwrap();
+        std::fs::write(a.join("nopbc"), "").unwrap();
+        std::fs::remove_file(a.join("set.000/virial.npy")).unwrap();
+        write_npy(a.join("set.000/box.npy"), &Array2::<f64>::zeros((3, 9))).unwrap();
+        let t = read_deepmd_npy(&a).unwrap().0;
+        assert!(t.frames.iter().all(|f| f.cell.is_none() && f.pbc == [false; 3]), "a zero box under nopbc is no cell");
+        write_deepmd_npy(&t, &b).unwrap();
+        assert!(b.join("nopbc").exists() && !b.join("set.000/box.npy").exists(), "written back without box.npy");
+    }
+
+    /// A virial needs a volume; an all-zero box under `nopbc` has none
+    #[test]
+    fn a_virial_with_a_zero_box_is_an_error() {
+        let d = scratch("ferro_dp_nopbc_zero_virial");
+        write_deepmd_npy(&demo(), &d).unwrap();
+        std::fs::write(d.join("nopbc"), "").unwrap();
+        write_npy(d.join("set.000/box.npy"), &Array2::<f64>::zeros((3, 9))).unwrap();
+        let err = read_deepmd_npy(&d).unwrap_err().to_string();
+        assert!(err.contains("frame 0") && err.contains("all-zero box.npy"), "{err}");
     }
 
     /// dpdata writes float32 with `prec=np.float32`; the reader must widen rather than refuse.
