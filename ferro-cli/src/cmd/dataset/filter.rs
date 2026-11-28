@@ -388,7 +388,7 @@ fn filter_one(
     };
 
     if args.output.is_none() {
-        // 只读模式：四张诊断表也打出来，但一个字不落盘
+        // Read-only mode: the four diagnostic tables are printed too, but nothing is written
         for (name, table) in &tables[n_report..] {
             outln!("  [{name}]");
             if let (Some(q), "min_oo") = (min_oo, name.as_str()) {

@@ -129,6 +129,8 @@ impl ChgAcc {
         }
     }
 
+    // Suspended code (dev/plan/suspended.md) printing from a library: left as it was, outside the ban
+    #[allow(clippy::disallowed_macros)]
     fn push(&mut self, rotated: Vec<f64>, rmsd: f64, threshold: f64) {
         for (a, s) in self.grid_sum.iter_mut().zip(&rotated) {
             *a += s;

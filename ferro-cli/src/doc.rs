@@ -271,8 +271,8 @@ pub fn run(topic: &[String]) -> Result<()> {
             // A mistyped topic gets the list, not just "no": it is right at hand. The error
             // goes out through main like every other command's, after the list (review
             // 2026-11-06 A6-25: this was the one command that exited on its own)
-            eprint!("{}", topic_list());
-            eprintln!();
+            err!("{}", topic_list());
+            errln!();
             anyhow::bail!("no manual page for `{asked}`");
         }
     }
@@ -367,7 +367,7 @@ fn page_out(text: &str) {
         return;
     };
     if let Some(stdin) = child.stdin.as_mut() {
-        // 用户在读到末尾前按 q,写入会收到 EPIPE —— 那是正常退出,不是错误
+        // Pressing q before the end gives the write EPIPE: a normal exit, not an error
         let _ = stdin.write_all(text.as_bytes());
     }
     let _ = child.wait();

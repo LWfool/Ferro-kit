@@ -338,7 +338,6 @@ mod tests {
             // 反解回动能,确认用的是 3N
             let ek = t * 3.0 * n * ferro_core::units::BOLTZMANN_EV_K / 2.0;
             assert!(ek > 0.0, "frame {i}: E_kin = {ek}");
-            println!("frame {i}: T = {t:.2} K  (N = {n}, E_kin = {ek:.5} eV)");
         }
     }
 

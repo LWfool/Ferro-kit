@@ -394,12 +394,14 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
         "{}  ({} file(s), {n_frames} frames, {})",
         dest.display(), parts.len(), fmt.name()
     );
-    // 列宽按本组实际路径算：写死的宽度装不下真实的 CP2K 目录名，span 列会错开
+    // Column width from this group's actual paths: a fixed width does not fit real CP2K
+    // directory names, and the span column would go out of line
     let w = parts.iter().map(|(p, _, _)| p.display().to_string().len()).max().unwrap_or(0);
     for (path, _, st) in parts {
         let span = match (st.steps, st.format) {
             (Some((a, b)), _) => format!("steps {a}-{b}"),
-            // 单点没有步号,"steps ?" 会被读成"步号丢了",而其实是没有步号这回事
+            // A single point has no step number; "steps ?" would read as "the step numbers were
+            // lost", when there are none to lose
             (None, AimdFormat::Cp2kSp | AimdFormat::QeOut) => format!("{} single point(s)", st.n_steps),
             (None, _) => "steps ?".to_string(),
         };
@@ -410,9 +412,11 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
             st.n_dropped()
         );
         if st.n_dropped() > 0 {
-            // 丢帧从不静默：5000 帧里丢掉 3000 说明 SCF 设置有问题，用户得当场知道。
-            // 判据随格式变（OUTCAR 读 VASP 自己的结论，vasprun 只能数 SCF 步），
-            // 所以把它一并打出来 —— 否则同一次运行换个来源、丢帧数不同会没人说得清
+            // Dropped frames are never silent: 3000 of 5000 dropped means the SCF settings are
+            // wrong, and the user must know on the spot. The rule depends on the format (OUTCAR
+            // reads VASP's own verdict, vasprun can only count SCF steps), so it is printed
+            // too: otherwise one run read from another source drops a different count, and
+            // nobody can say why
             outln!("    convergence rule: {}", st.format.convergence_rule());
             outln!(
                 "    SCF not converged {} | incomplete block {} | no cell line {} | composition {} \

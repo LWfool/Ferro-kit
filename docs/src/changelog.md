@@ -29,9 +29,10 @@ command line alike; regenerate it rather than migrating it.
 - `ferro-py job` and `ferro-py conv` refuse a job directory that already holds files they do not
   write (an earlier run's `OUTCAR` or `pw.out`), before writing anything; they used to write the new
   inputs beside it, and `conv analyze` read the old output as the new result.
-- A closed stdout (`ferro info x.xyz | head -1`, `ferro traj gr ... | head`) no longer stops the run with
-  a panic and exit code 101 before the products are written: the rest of the screen output is lost,
-  the products are written, the exit code is as usual.
+- A closed stdout or stderr (`ferro info x.xyz | head -1`, `ferro traj gr ... 2>&1 | head`) no longer
+  stops the run with a panic and exit code 101 before the products are written: the rest of the
+  screen output is lost, the products are written, the exit code is as usual. Any other write
+  error on the screen (a full disk under `> info.txt`) still stops the run.
 - `--<Former>-<Ligand>=auto` (`ferro net`) and bare `--al6` (`dataset filter`) take the lowest point
   between the first and the second peak of g(r), the second starting where g is back at 1. They used
   to take the lowest point within 3 Å of the peak: while g was still falling that was the last bin

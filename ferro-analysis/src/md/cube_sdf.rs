@@ -201,6 +201,8 @@ impl FamilyAccumulator {
         acc
     }
 
+    // Suspended code (dev/plan/suspended.md) printing from a library: left as it was, outside the ban
+    #[allow(clippy::disallowed_macros)]
     fn push(&mut self, snapshot: &ClusterSnapshot, rmsd: f64, threshold: f64) {
         for (t, &p) in snapshot.types.iter().zip(&snapshot.positions) {
             self.positions_by_type.entry(t.clone()).or_default().push(p);

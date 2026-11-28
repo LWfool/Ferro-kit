@@ -375,8 +375,8 @@ fn collect_warns_on_two_files_of_one_step_span() {
 }
 
 /// A closed stdout (`ferro traj gr ... | head -1`) does not stop the run: the progress lines
-/// are lost, the product is written and the exit code is 0, not a panic with 101 (review
-/// 2026-11-22 D6-2). The read end is dropped before the spawn, so every write gets EPIPE.
+/// are lost, the product is written and the exit code is the run's own, not a panic with 101
+/// (review 2026-11-22 D6-2). The read end is dropped before the spawn, so every write gets EPIPE.
 #[test]
 fn a_closed_stdout_still_writes_the_products() {
     let d = scratch("closed_stdout");
@@ -388,5 +388,20 @@ fn a_closed_stdout_still_writes_the_products() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(d.join("gr_all.csv").exists(), "no gr_all.csv in {}", d.display());
+
+    // `2>&1 | head`: stderr closed too, while an unreadable input gives a SKIP line and exit code 1
+    let d = scratch("closed_stderr");
+    let broken = d.join("broken.lammpstrj");
+    std::fs::write(&broken, "not a dump\n").unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["traj", "gr", "-i", NPT, broken.to_str().unwrap(), "-o", d.to_str().unwrap()])
+        .stdout(writer.try_clone().unwrap())
+        .stderr(writer)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
     assert!(d.join("gr_all.csv").exists(), "no gr_all.csv in {}", d.display());
 }

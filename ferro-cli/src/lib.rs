@@ -4,26 +4,60 @@
 // that is the price of one text serving both readers.
 #![allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_html_tags)]
 
-/// `println!` that drops a write error instead of panicking. When stdout is closed early
-/// (`ferro info a.xyz | head -1`) every later write gets EPIPE; `println!` then panics with
-/// exit code 101 before the products are written. The text on stdout is a progress log, and
-/// the products are what the run is for, so the run goes on (review 2026-11-22 D6-2).
-/// `clippy.toml` bans `println!` / `print!` so the panicking form does not creep back.
-#[macro_export]
-macro_rules! outln {
-    ($($arg:tt)*) => {{
-        use std::io::Write as _;
-        let _ = writeln!(std::io::stdout(), $($arg)*);
-    }};
+/// Writes one piece of screen output; behind [`outln!`], [`out!`], [`errln!`] and [`err!`].
+///
+/// `println!` / `eprintln!` panic when the reader of the stream has gone (`ferro info a.xyz |
+/// head -1`, also `2>&1 | head`): exit code 101 before the products are written. The screen
+/// text is a log, and the products are what the run is for, so a closed pipe (EPIPE) only
+/// stops the output on that stream; the run goes on, and later writes to it are skipped
+/// before anything is formatted. Any other write error (a full disk under `> info.txt`)
+/// still panics, as `println!` did: stdout may be the result there, and a cut-short file
+/// must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml` bans the std macros.
+#[doc(hidden)]
+pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CLOSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    let closed = &CLOSED[to_stderr as usize];
+    if closed.load(Ordering::Relaxed) {
+        return;
+    }
+    let written = if to_stderr {
+        std::io::stderr().write_fmt(args)
+    } else {
+        std::io::stdout().write_fmt(args)
+    };
+    match written {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => closed.store(true, Ordering::Relaxed),
+        Err(e) => panic!("failed printing to {}: {e}", if to_stderr { "stderr" } else { "stdout" }),
+    }
 }
 
-/// `print!` that drops a write error; see [`outln!`].
+/// `println!` that outlives a closed stdout; see [`write_screen`].
+#[macro_export]
+macro_rules! outln {
+    () => { $crate::write_screen(false, format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::write_screen(false, format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// `print!` that outlives a closed stdout; see [`write_screen`].
 #[macro_export]
 macro_rules! out {
-    ($($arg:tt)*) => {{
-        use std::io::Write as _;
-        let _ = write!(std::io::stdout(), $($arg)*);
-    }};
+    ($($arg:tt)*) => { $crate::write_screen(false, format_args!($($arg)*)) };
+}
+
+/// `eprintln!` that outlives a closed stderr; see [`write_screen`].
+#[macro_export]
+macro_rules! errln {
+    () => { $crate::write_screen(true, format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::write_screen(true, format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// `eprint!` that outlives a closed stderr; see [`write_screen`].
+#[macro_export]
+macro_rules! err {
+    ($($arg:tt)*) => { $crate::write_screen(true, format_args!($($arg)*)) };
 }
 
 pub mod args;

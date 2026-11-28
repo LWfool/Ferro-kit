@@ -86,7 +86,7 @@ fn approved(dir: &Path) -> Result<bool> {
             dir.display()
         );
     }
-    eprint!("Directory '{}' does not exist. Create it? [y/N] ", dir.display());
+    err!("Directory '{}' does not exist. Create it? [y/N] ", dir.display());
     std::io::stderr().flush().ok();
     let mut answer = String::new();
     std::io::stdin().lock().read_line(&mut answer)?;

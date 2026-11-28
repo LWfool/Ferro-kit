@@ -6,10 +6,14 @@ disallowed-methods = [
     { path = "nalgebra::Matrix::as_mut_slice", reason = "column-major, as as_slice; write through matrix3_row_major" },
 ]
 
-# println! / print! panic on a closed stdout (`ferro info x | head -1`, exit code 101, products
-# not written). ferro-cli writes stdout through ferro::outln! / ferro::out!, which drop the
-# error (review 2026-11-22 D6-2). build.rs talks to cargo on stdout and is exempt.
+# The std print macros panic when the reader of the stream has gone (`ferro info x | head -1`,
+# `2>&1 | head`): exit code 101, products not written. ferro-cli writes its screen output through
+# ferro::outln! / out! / errln! / err! (review 2026-11-22 D6-2); the library crates print nothing.
+# This file covers the whole repo, ferro-python included; build.rs talks to cargo on stdout and
+# allows the lint for itself.
 disallowed-macros = [
-    { path = "std::println", reason = "panics on a closed stdout; use ferro::outln!" },
-    { path = "std::print", reason = "panics on a closed stdout; use ferro::out!" },
+    { path = "std::println", reason = "panics on a closed stdout; ferro-cli uses ferro::outln!" },
+    { path = "std::print", reason = "panics on a closed stdout; ferro-cli uses ferro::out!" },
+    { path = "std::eprintln", reason = "panics on a closed stderr; ferro-cli uses ferro::errln!" },
+    { path = "std::eprint", reason = "panics on a closed stderr; ferro-cli uses ferro::err!" },
 ]

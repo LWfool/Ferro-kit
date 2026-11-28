@@ -19,8 +19,8 @@ pub const PROGRAM: &str = "ferro";
 
 fn emit(source: &dyn Display, line: Option<usize>, category: &str, message: &dyn Display) {
     match line {
-        Some(n) => eprintln!("{source}:{n}: {category}: {message}"),
-        None => eprintln!("{source}: {category}: {message}"),
+        Some(n) => errln!("{source}:{n}: {category}: {message}"),
+        None => errln!("{source}: {category}: {message}"),
     }
 }
 
