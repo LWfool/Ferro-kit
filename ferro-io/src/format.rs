@@ -453,6 +453,22 @@ pub fn write_numbered(
                  write extxyz or a LAMMPS dump to keep it", format.name())));
         }
     }
+    // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
+    // `O1`) is written as its element and lost, which the manual promises to say (review
+    // 2026-11-22 D3-4)
+    if format == Format::LammpsDump {
+        let lost: std::collections::BTreeSet<&str> = traj.frames.iter()
+            .flat_map(|f| f.atoms())
+            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::dump_name(a) == a.element))
+            .collect();
+        if !lost.is_empty() {
+            let names: Vec<&str> = lost.into_iter().collect();
+            warnings.push(Notice::note(None, format!(
+                "site label(s) {} are not of the form <element>_<suffix>, so the dump's one name \
+                 column holds their element and the labels are dropped; write extxyz to keep them",
+                names.join(", "))));
+        }
+    }
     if format.multi_frame() || traj.n_frames() <= 1 {
         write_one(traj, path, format, opts)?;
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
@@ -678,6 +694,25 @@ mod tests {
             let none = write(&bare, &dir.join("n.xyz"), &WriteOptions::default()).unwrap();
             assert!(none.warnings.is_empty(), "{:?}", none.warnings);
         }
+    }
+
+    /// A dump folds `<element>_<suffix>` labels into its name column and drops any other: the
+    /// write names those in a note, as the manual says (review 2026-11-22 D3-4)
+    #[test]
+    fn a_label_a_dump_cannot_fold_is_named_in_a_note() {
+        let mut traj = one_atom_traj();
+        let f = &mut traj.frames[0];
+        f.add_atom(Atom::new("O", Vector3::new(1.0, 0.0, 0.0)));
+        f.add_atom(Atom::new("Zn", Vector3::new(2.0, 0.0, 0.0)));
+        f.sites_mut()[0].label = Some("Si_3".into());
+        f.sites_mut()[1].label = Some("O1".into());
+        f.sites_mut()[2].label = Some("Zn".into());
+        let made = write(&traj, &tmp_dir("dump_label").join("l.dump"), &WriteOptions::default()).unwrap();
+        assert_eq!(made.warnings.len(), 1, "{:?}", made.warnings);
+        let m = &made.warnings[0].message;
+        assert!(m.starts_with("site label(s) O1 are not"), "folded Si_3 and Zn = element are not lost: {m}");
+        let kept = write(&traj, &tmp_dir("dump_label").join("l.extxyz"), &WriteOptions::default()).unwrap();
+        assert!(kept.warnings.is_empty(), "{:?}", kept.warnings);
     }
 
     /// POSCAR, CIF, PDB and LAMMPS data store no pbc and read back T T T: a slab written to

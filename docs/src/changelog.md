@@ -26,6 +26,9 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- Writing a LAMMPS dump names, in a note, the site labels it drops: those not of the form
+  `<element>_<suffix>` (a CIF `O1`), which the dump writes by element. The manual said so; the
+  write was silent.
 - Writing a frame that is not periodic along all three axes (a slab, a molecule in a box) to POSCAR,
   CIF, PDB or LAMMPS data gives a note: they store no `pbc` and read back periodic along all three.
 - `ferro build merge` (and ferro-py `merge`) puts `--gap` above B as well when A is periodic along
