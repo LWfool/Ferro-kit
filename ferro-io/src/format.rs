@@ -426,12 +426,13 @@ pub fn write_numbered(
     // XYZ is the one written format without a cell: a supercell or a slab written to it
     // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
     // A molecule in a box (pbc all false) loses no periodicity; POSCAR is one file per frame,
-    // so a trajectory is pointed at extxyz alone
+    // so a trajectory is pointed at extxyz alone, and so is a slab, whose pbc POSCAR loses
     if format == Format::Xyz {
         let periodic = traj.frames.iter().filter(|f| f.cell.is_some() && f.pbc.contains(&true)).count();
         if periodic > 0 {
             let (what, keep) = match traj.n_frames() {
-                1 => ("the cell is".to_string(), "extxyz or POSCAR"),
+                1 if traj.frames[0].pbc == [true; 3] => ("the cell is".to_string(), "extxyz or POSCAR"),
+                1 => ("the cell is".to_string(), "extxyz"),
                 n => (format!("the cells of {periodic} of {n} frames are"), "extxyz"),
             };
             warnings.push(Notice::note(None, format!(
@@ -439,9 +440,19 @@ pub fn write_numbered(
         }
     }
     // These store a cell but no pbc, and read back periodic along all three axes: a slab
-    // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3)
+    // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3).
+    // A PDB cell written as `CRYST1 1 1 1 90 90 90` reads back as the placeholder for no cell
+    // (readers/pdb.rs), not as periodic: left out. extxyz alone is suggested, since a dump with
+    // forces or velocities also needs its units
     if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
-        let partial: Vec<&Frame> = traj.frames.iter().filter(|f| f.cell.is_some() && f.pbc != [true; 3]).collect();
+        let placeholder = |c: &ferro_core::Cell| {
+            c.lengths().iter().all(|&l| format!("{l:.3}") == "1.000")
+                && c.angles().iter().all(|&g| format!("{g:.2}") == "90.00")
+        };
+        let partial: Vec<&Frame> = traj.frames.iter()
+            .filter(|f| f.pbc != [true; 3])
+            .filter(|f| f.cell.as_ref().is_some_and(|c| !(format == Format::Pdb && placeholder(c))))
+            .collect();
         if let Some(first) = partial.first() {
             let pbc = first.pbc.map(|p| if p { "T" } else { "F" }).join(" ");
             let what = match traj.n_frames() {
@@ -450,7 +461,7 @@ pub fn write_numbered(
             };
             warnings.push(Notice::note(None, format!(
                 "{} stores no pbc: {what} back as periodic along all three axes; \
-                 write extxyz or a LAMMPS dump to keep it", format.name())));
+                 write extxyz to keep it", format.name())));
         }
     }
     // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
@@ -737,6 +748,17 @@ mod tests {
             assert!(made.warnings.is_empty(), "{name}: {:?}", made.warnings);
             assert_eq!(read_plain(&dir.join(name)).unwrap().frames[0].pbc, [true, true, false], "{name}");
         }
+
+        // A 1 x 1 x 1 cubic PDB cell is the placeholder for no cell: it reads back F F F, not
+        // T T T, so it gets no note
+        let mut molecule = one_atom_traj();
+        molecule.frames[0].pbc = [false; 3];
+        molecule.frames[0].cell = Some(Cell::from_lengths_angles(1.0, 1.0, 1.0, 90.0, 90.0, 90.0).unwrap());
+        let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
+        assert!(made.warnings.is_empty(), "{:?}", made.warnings);
+        // A slab written to XYZ is not pointed at POSCAR, which loses its pbc
+        let made = write(&traj, &dir.join("s.xyz"), &WriteOptions::default()).unwrap();
+        assert!(made.warnings[0].message.ends_with("write extxyz to keep it"), "{:?}", made.warnings);
     }
 
     /// A left-handed cell reaches LAMMPS, CIF and PDB as its mirror image: the box is

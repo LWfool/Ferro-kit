@@ -15,7 +15,7 @@ use anyhow::{Context, Result};
 use ferro_core::Table;
 use ferro_analysis::ml::dataset::frame_table;
 use ferro_core::Trajectory;
-use ferro_io::{write_lammps_data, write_lammps_dump, write_table, AimdFormat, LammpsUnits, TableFormat};
+use ferro_io::{write_numbered, write_table, AimdFormat, Format, LammpsUnits, TableFormat, WriteOptions};
 
 /// The folder the three products go into, inside the AIMD directory.
 ///
@@ -41,8 +41,15 @@ pub fn write_all(
     std::fs::create_dir_all(dir)
         .with_context(|| format!("cannot create {}", dir.display()))?;
 
+    // Through write_numbered, as convert writes: its notes (a dropped site label, a slab's pbc
+    // lost in LAMMPS data) reach the user here too (review of e06563d)
+    let write = |t: &Trajectory, path: &Path, units| -> Result<()> {
+        let opts = WriteOptions { units, drop_partial: false };
+        crate::report::notices(path, &write_numbered(t, path, Format::from_name(path).unwrap(), &opts, &[])?.warnings);
+        Ok(())
+    };
     let trj = dir.join(format!("{name}.lammpstrj"));
-    write_lammps_dump(traj, &trj, Some(LammpsUnits::Metal), false)?;
+    write(traj, &trj, Some(LammpsUnits::Metal))?;
 
     // 末帧而不是第 0 帧：第 0 帧是喂进 CP2K 的初始构型，用户手上本来就有；
     // 末帧才是这次 AIMD 产出的新东西，接着跑或做下一步 DFT 用的是它
@@ -50,7 +57,7 @@ pub fn write_all(
     let last = Trajectory::from_frame(
         traj.last().context("the trajectory has no frame")?.clone(),
     );
-    write_lammps_data(&last, &data, false)?;
+    write(&last, &data, None)?;
 
     let info = dir.join(format!("{name}_info.csv"));
     let (table, n_errors) = info_table(traj, format, sources, &info);
