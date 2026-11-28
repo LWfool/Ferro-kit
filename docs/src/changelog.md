@@ -27,7 +27,8 @@ command line alike; regenerate it rather than migrating it.
 ### Output that changed
 
 - `ferro-py job` and `ferro-py conv` refuse a job directory that already holds files they do not
-  write (an earlier run's `OUTCAR` or `pw.out`), before writing anything; they used to write the new
+  write (an earlier run's `OUTCAR` or `pw.out`; dotfiles such as `.DS_Store` aside), or a file where a
+  job directory goes, before writing anything; they used to write the new
   inputs beside it, and `conv analyze` read the old output as the new result.
 - A closed stdout or stderr (`ferro info x.xyz | head -1`, `ferro traj gr ... 2>&1 | head`) no longer
   stops the run with a panic and exit code 101 before the products are written: the rest of the

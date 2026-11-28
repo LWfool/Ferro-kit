@@ -143,7 +143,8 @@ DIR/traj_0000/POTCAR -> ../POTCAR      … linked from each job
 - A job directory that already holds files this call does not write (`OUTCAR`,
   `pw.out`, `WAVECAR`, your own job script) is an error, before anything is written:
   new inputs beside an earlier run's output would let `conv analyze` read the old
-  result as the new one. Give a new `-o` or empty those directories.
+  result as the new one. Give a new `-o` or empty those directories. Dotfiles
+  (`.DS_Store`) do not count; a file where a job directory goes is an error too.
 - The links are relative (`../POTCAR`), so the whole directory can be moved or
   copied with `rsync -a` to the cluster.
 

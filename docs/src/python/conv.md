@@ -84,6 +84,11 @@ DIR/encut_600/traj_0000/
 writes it. Run every job in its own directory; the file names `analyze` looks
 for are those of the built-in templates (below).
 
+A job directory that already holds files the scan does not write (an earlier
+`OUTCAR` or `pw.out`) is an error, before anything is written, as in `ferro-py
+job`: `analyze` would read the old output as the new result. So a scan is not
+extended in place: run the wider scan into a new `DIR`.
+
 ## conv analyze
 
 ```bash

@@ -155,7 +155,6 @@ def test_write_batch_refuses_other_composition(tmp_path):
     assert (tmp_path / "POTCAR").read_text() == "P\n"
 
 
-
 def test_write_batch_refuses_a_job_directory_with_an_earlier_run(tmp_path):
     # Old outputs beside new inputs would be read by `conv analyze` as the new result (D7-4)
     s = InputSet({"INCAR": "A\n"})
@@ -165,6 +164,16 @@ def test_write_batch_refuses_a_job_directory_with_an_earlier_run(tmp_path):
     (tmp_path / "f0" / "INCAR").write_text("edited\n")
     with pytest.raises(JobError, match=r"f1 already holds OUTCAR from an earlier job"):
         write_batch(jobs, tmp_path)
+    assert (tmp_path / "f0" / "INCAR").read_text() == "edited\n", "nothing is written when refused"
+    (tmp_path / "f1" / "OUTCAR").unlink()
+    (tmp_path / "f1" / ".DS_Store").write_text("")
+    write_batch(jobs, tmp_path)   # a dotfile is no earlier run
+    (tmp_path / "f2").write_text("")
+    with pytest.raises(JobError, match=r"f2 is a file, where a job directory goes"):
+        write_batch(jobs + [("f2", s)], tmp_path)
+    (tmp_path / "f0" / "INCAR").write_text("edited\n")
+    with pytest.raises(JobError, match=r"is a file"):
+        write_batch([("f0", s), ("f2/x", s)], tmp_path)   # conv's <parameter>_<value> level
     assert (tmp_path / "f0" / "INCAR").read_text() == "edited\n", "nothing is written when refused"
 
 
