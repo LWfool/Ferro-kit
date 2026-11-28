@@ -159,7 +159,9 @@ command line alike; regenerate it rather than migrating it.
 - DeePMD: a `nopbc` system whose `box.npy` is all zeros (how dpdata writes a cluster) reads as
   having no cell. It used to read as a zero-matrix cell: `info` printed NaN, `convert` refused a
   singular cell and extxyz wrote `Lattice="0 0 0 ..."`. Written back, it has `nopbc` and no
-  `box.npy`. Such a frame with a `virial.npy` is an error, as there is no volume to divide by.
+  `box.npy`. The zero box has to hold for every frame of the system or none; an all-zero box
+  without `nopbc` is an error. A `virial.npy` next to it is dropped with a warning when all
+  zeros, and an error otherwise, as there is no volume to divide by.
 
 ### Code review fixes (2026-11-13)
 
