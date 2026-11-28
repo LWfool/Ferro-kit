@@ -390,10 +390,11 @@ fn parse_frame(
         let atom_id = get_col("id").map(int).transpose()?.unwrap_or(0);
         let tp = get_col("type").map(int).transpose()?;
 
-        // element 列可能写的是位点类型标签（`O_b_P_P`、`Zn_f`），按第一个下划线
-        // into element + label; a plain symbol without one passes as is. Without an element column the
+        // The element column may hold a site-type label (`O_b_P_P`, `Zn_f`), split at the first
+        // underscore into element + label; a plain symbol without one passes as is. Without an element column the
         // typelabel column (LAMMPS type labels, set by labelmap) is used, split the same way
-        let raw = get_col("element").or_else(|| get_col("typelabel"))
+        let element_col = get_col("element");
+        let raw = element_col.or_else(|| get_col("typelabel"))
             .and_then(|c| parts.get(c))
             .map(|s| s.to_string())
             // The header check guarantees a type column when element and typelabel are absent
@@ -408,7 +409,12 @@ fn parse_frame(
                 (s.to_string(), None)
             }
         };
-        super::util::check_symbol_case(&element).map_err(|e| FrameError::Invalid(e.to_string()))?;
+        // Only the element column is held to symbol case: a typelabel is a force-field type by
+        // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written. Checked once per name
+        if element_col.is_some() && !site_map.contains_key(&raw) {
+            super::util::check_symbol_case(&element)
+                .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
+        }
         site_map.entry(raw).or_insert_with(|| element.clone());
 
         let pos = if scaled {
@@ -471,7 +477,8 @@ enum LabelSplit<'a> {
     Split { element: &'a str, label: &'a str },
     /// Underscore present but the prefix is not a known element symbol.
     ///
-    /// The caller should warn and fall back to treating the whole string as the element.
+    /// The caller should warn and fall back to treating the whole string as the element,
+    /// which an element column must still write in symbol case (`Foo_bar`, not `foo_bar`).
     Unknown(&'a str),
 }
 
@@ -484,7 +491,7 @@ enum LabelSplit<'a> {
 /// "O"          → Plain("O")                                   element O, no label
 /// "Zn_f"       → Split { element: "Zn", label: "Zn_f" }        element Zn, label Zn_f
 /// "O_b_P_P"    → Split { element: "O",  label: "O_b_P_P" }     element O,  label O_b_P_P
-/// "foo_bar"    → Unknown("foo_bar")                            warn; treat whole as element
+/// "Foo_bar"    → Unknown("Foo_bar")                            warn; treat whole as element
 /// ```
 ///
 /// Splitting on an explicit separator — rather than greedily matching the longest

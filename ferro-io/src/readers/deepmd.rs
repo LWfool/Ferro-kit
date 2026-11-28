@@ -60,9 +60,6 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     }
     let type_map: Vec<String> =
         super::util::read_text(&map_path)?.split_whitespace().map(str::to_string).collect();
-    for e in &type_map {
-        super::util::check_symbol_case(e).with_context(|| map_path.display().to_string())?;
-    }
     let natoms = types.len();
     if natoms == 0 {
         bail!("{}: type.raw is empty", dir.display());
@@ -74,6 +71,15 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
                 dir.display(), type_map.len()
             );
         }
+    }
+    // Only the types type.raw uses: a type_map may list elements this system does not hold.
+    // dpdata names the types of a dump read without a type_map `TYPE_0`, `TYPE_1`
+    for (t, e) in type_map.iter().enumerate().filter(|(t, _)| types.contains(t)) {
+        if e.strip_prefix("TYPE_").is_some_and(|d| d.parse::<usize>().is_ok()) {
+            bail!("{}: type {t} is {e:?}, dpdata's placeholder for a type with no element; \
+                   write its element in type_map.raw", map_path.display());
+        }
+        super::util::check_symbol_case(e).with_context(|| map_path.display().to_string())?;
     }
     let elements: Vec<&str> = types.iter().map(|t| type_map[*t].as_str()).collect();
 

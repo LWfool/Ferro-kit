@@ -165,7 +165,10 @@ command line alike; regenerate it rather than migrating it.
 - **An element out of symbol case is an error** in xyz, extxyz, POSCAR / CONTCAR, LAMMPS dump and
   DeePMD `type_map.raw`: `FE`, `fe` and `OW` used to read as elements of their own, so `FE` and
   `Fe` were two elements and `info` did not say so. A file that read before may now be refused;
-  write `Fe`. Labels in symbol case (`Ow`, `Fe1`, `O_b`) read as before.
+  write `Fe`. Labels in symbol case (`Ow`, `Fe1`, `O_b`) read as before, and so does a dump's
+  `typelabel` column (force-field types such as `c3`). DeePMD checks only the types `type.raw` uses,
+  and names dpdata's `TYPE_0` placeholder. The writers of these formats write the element in symbol
+  case (`fe` as `Fe`), so ferro reads back what it writes.
 
 ### Code review fixes (2026-11-13)
 

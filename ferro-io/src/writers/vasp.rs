@@ -2,6 +2,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use ferro_core::{Frame, Trajectory};
 use anyhow::{Context, Result};
+use std::borrow::Cow;
+use crate::readers::util::symbol_case;
 
 /// 写 VASP5 POSCAR 格式，坐标使用 Direct（分数坐标），原子按元素分组。
 pub fn write_poscar(trajectory: &Trajectory, path: &Path) -> Result<()> {
@@ -31,11 +33,20 @@ pub fn poscar_string(frame: &Frame, comment: &str) -> Result<String> {
         writeln!(w, "   {:>20.16}  {:>20.16}  {:>20.16}", r[0], r[1], r[2])?;
     }
 
-    // Unique elements in first-appearance order
-    let elem_order = frame.unique_elements();
-    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); elem_order.len()];
-    for (i, a) in frame.atoms().enumerate() {
-        let g = elem_order.iter().position(|e| e == a.element).expect("unique_elements lists every element");
+    // Unique elements in first-appearance order, in symbol case (the reader refuses `fe`), so
+    // `fe` and `Fe` are one group
+    let names: Vec<Cow<str>> = frame.atoms().map(|a| symbol_case(a.element)).collect();
+    let mut elem_order: Vec<&str> = Vec::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        let g = match elem_order.iter().position(|e| e == name) {
+            Some(g) => g,
+            None => {
+                elem_order.push(name);
+                groups.push(Vec::new());
+                groups.len() - 1
+            }
+        };
         groups[g].push(i);
     }
     let counts: Vec<usize> = groups.iter().map(Vec::len).collect();

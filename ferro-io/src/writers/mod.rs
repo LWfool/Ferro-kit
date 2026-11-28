@@ -168,6 +168,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The readers of these formats refuse `fe`, so their writers put an element in symbol
+    /// case: what ferro writes it reads back, and `fe` next to `Fe` becomes one element
+    /// (review of 30a3cd6)
+    #[test]
+    fn writers_put_an_element_in_symbol_case() {
+        let cell = Cell::from_lengths_angles(5.0, 5.0, 5.0, 90.0, 90.0, 90.0).unwrap();
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("fe", Vector3::zeros()));
+        frame.add_atom(Atom::new("Fe", Vector3::new(1.0, 0.0, 0.0)));
+        frame.add_atom(Atom::new("O", Vector3::new(2.0, 0.0, 0.0)));
+        let traj = Trajectory::from_frame(frame);
+        let dir = crate::testutil::tmp_path(&format!("ferro_symbol_case_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let p = dir.join("x.xyz");
+        write_xyz(&traj, &p).unwrap();
+        let mut back = vec![("xyz", crate::readers::read_xyz(&p).unwrap().0)];
+        let p = dir.join("x.extxyz");
+        write_extxyz_with(&traj, &p, StressKey::Stress, false).unwrap();
+        back.push(("extxyz", crate::readers::read_extxyz(&p).unwrap().0));
+        let p = dir.join("POSCAR");
+        write_poscar(&traj, &p).unwrap();
+        assert!(std::fs::read_to_string(&p).unwrap().contains("  Fe   O\n"), "one Fe group");
+        back.push(("POSCAR", crate::readers::read_poscar(&p).unwrap().0));
+        let p = dir.join("x.dump");
+        write_lammps_dump(&traj, &p, None, false).unwrap();
+        back.push(("dump", crate::readers::read_lammps_dump(&p, Some(crate::LammpsUnits::Metal)).unwrap().0));
+        let p = dir.join("deepmd");
+        write_deepmd_npy(&traj, &p).unwrap();
+        assert_eq!(std::fs::read_to_string(p.join("type_map.raw")).unwrap(), "O\nFe\n");
+        back.push(("deepmd", crate::readers::read_deepmd_npy(&p).unwrap().0));
+
+        for (name, t) in back {
+            let mut elements: Vec<&str> = t.frames[0].atoms().map(|a| a.element).collect();
+            elements.sort();
+            assert_eq!(elements, ["Fe", "Fe", "O"], "{name}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn indexed_path_keeps_the_name_its_format_is_detected_by() {
         // Extension formats: the index goes before the extension, which must survive

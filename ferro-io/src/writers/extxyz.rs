@@ -5,6 +5,7 @@ use nalgebra::Matrix3;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use anyhow::{bail, Context, Result};
+use crate::readers::util::symbol_case;
 
 /// Which key carries the stress tensor in the comment line.
 ///
@@ -129,7 +130,7 @@ pub fn write_extxyz_with(
 
         for (i, atom) in frame.atoms().enumerate() {
             write!(w, "{} {} {} {}",
-                atom.element,
+                symbol_case(atom.element),
                 fmt(atom.position.x), fmt(atom.position.y), fmt(atom.position.z))?;
 
             if let Some(f) = forces.map(|f| f[i]) {

@@ -1,5 +1,6 @@
 //! Helpers shared by two or more readers.
 
+use std::borrow::Cow;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -54,9 +55,10 @@ pub(crate) fn drop_truncated(warnings: &mut Vec<crate::Notice>, k: usize, line: 
     Ok(())
 }
 
-/// A species column entry: an element symbol, kept as written, or an atomic number, which
-/// becomes its symbol (as ASE reads both). `8` used to be the element name. Shared by the xyz
-/// and extxyz readers; extxyz's `Z` column, a number by definition, does not come here.
+/// A species column entry: an element symbol, kept as written once [`check_symbol_case`] passes,
+/// or an atomic number, which becomes its symbol (as ASE reads both). `8` used to be the element
+/// name. Shared by the xyz and extxyz readers; extxyz's `Z` column, a number by definition, does
+/// not come here.
 pub(crate) fn species_element(token: &str) -> Result<String> {
     match token.parse::<u8>() {
         Ok(z) => Ok(ferro_core::data::elements::by_number(z)
@@ -74,10 +76,22 @@ pub(crate) fn species_element(token: &str) -> Result<String> {
 /// looked at, so a label such as `Ow` or `Fe1` passes; no lookup in the element table.
 /// Shared by the xyz / extxyz, POSCAR, LAMMPS dump and DeePMD readers (review 2026-11-22 D2-2)
 pub(crate) fn check_symbol_case(element: &str) -> Result<()> {
-    let letters: String = element.chars().take_while(|c| c.is_alphabetic()).collect();
-    let want = capitalize_symbol(&letters);
-    ensure!(letters == want, "element {element:?} is not written in symbol case ({want:?})");
+    let fixed = symbol_case(element);
+    ensure!(fixed == element, "element {element:?} is not written in symbol case; write {fixed:?}");
     Ok(())
+}
+
+/// `element` with its leading letters in symbol case and the rest as written: `FE` -> `Fe`,
+/// `fe2` -> `Fe2`, `FE_a` -> `Fe_a`; borrowed when already so. The writers of the formats whose
+/// readers run [`check_symbol_case`] write this, so what ferro writes it reads back.
+pub(crate) fn symbol_case(element: &str) -> Cow<'_, str> {
+    let n = element.find(|c: char| !c.is_alphabetic()).unwrap_or(element.len());
+    let (head, rest) = element.split_at(n);
+    let mut cs = head.chars();
+    if cs.next().is_none_or(char::is_uppercase) && cs.all(char::is_lowercase) {
+        return Cow::Borrowed(element);
+    }
+    Cow::Owned(capitalize_symbol(head) + rest)
 }
 
 /// The element a site label names: its leading letters, capitalised as a symbol
@@ -92,7 +106,7 @@ pub(crate) fn element_from_label(label: &str) -> String {
 }
 
 /// An element symbol in the case the element table uses: `FE` / `fe` → `Fe`. Shared by
-/// [`element_from_label`], [`check_symbol_case`] and the PDB and LAMMPS data readers (scan B, one case rule).
+/// [`element_from_label`], [`symbol_case`] and the PDB and LAMMPS data readers (scan B, one case rule).
 pub(crate) fn capitalize_symbol(s: &str) -> String {
     let mut ch = s.chars();
     match ch.next() {
@@ -193,8 +207,9 @@ mod tests {
         for ok in ["Fe", "O", "Ow", "Fe1", "X", "X3", "O_b_P_P"] {
             check_symbol_case(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
         }
-        for bad in ["FE", "fe", "OW", "fE2"] {
-            assert!(check_symbol_case(bad).is_err(), "{bad}");
+        for (bad, fixed) in [("FE", "Fe"), ("fe", "Fe"), ("OW", "Ow"), ("fE2", "Fe2"), ("FE_a", "Fe_a")] {
+            let e = check_symbol_case(bad).unwrap_err().to_string();
+            assert!(e.contains(&format!("write {fixed:?}")), "{bad}: {e}");
         }
 
         let errs = [
@@ -219,6 +234,36 @@ mod tests {
         for e in errs {
             assert!(format!("{e:#}").contains("not written in symbol case"), "{e:#}");
         }
+    }
+
+    /// A dump's typelabel column holds force-field types (GAFF `c3` / `hc`), read as written;
+    /// a bad element column names its atom line. DeePMD checks only the types type.raw uses
+    /// and names dpdata's `TYPE_n` placeholder (review of 30a3cd6)
+    #[test]
+    fn symbol_case_spares_typelabels_and_unused_types() {
+        use crate::testutil::{tmp_path, write_tmp};
+        let head = "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS pp pp pp\n0 5\n0 5\n0 5\n";
+        let t = crate::readers::read_lammps_dump(&write_tmp("tl.dump", &format!(
+            "{head}ITEM: ATOMS id type typelabel x y z\n1 1 c3 0 0 0\n2 2 hc 1 0 0\n")),
+            Some(crate::LammpsUnits::Metal)).unwrap().0;
+        assert_eq!(t.frames[0].atom(0).element, "c3");
+        let e = crate::readers::read_lammps_dump(&write_tmp("el.dump", &format!(
+            "{head}ITEM: ATOMS id type element x y z\n1 1 Fe 0 0 0\n2 1 fe2 1 0 0\n")),
+            Some(crate::LammpsUnits::Metal)).unwrap_err();
+        assert!(format!("{e:#}").contains("atom line 2 of 2") && format!("{e:#}").contains("write \"Fe2\""), "{e:#}");
+
+        let deepmd = |name: &str, map: &str| {
+            let d = tmp_path(name);
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join("set.000")).unwrap();
+            std::fs::write(d.join("type.raw"), "1\n").unwrap();
+            std::fs::write(d.join("type_map.raw"), map).unwrap();
+            ndarray_npy::write_npy(d.join("set.000/coord.npy"), &ndarray::Array2::<f64>::zeros((1, 3))).unwrap();
+            crate::readers::read_deepmd_npy(&d)
+        };
+        assert_eq!(deepmd("unused_type", "FE\nO\n").unwrap().0.frames[0].atom(0).element, "O");
+        let e = deepmd("dpdata_placeholder", "TYPE_0\nTYPE_1\n").unwrap_err();
+        assert!(format!("{e:#}").contains("dpdata's placeholder"), "{e:#}");
     }
 
     /// One bad byte is an error at its own line and column, from both the whole-file

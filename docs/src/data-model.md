@@ -190,11 +190,14 @@ Atom { element: "P".into(), label: Some("P_3".into()), .. }
 The two groups of selection flags on the analysis commands are mutually exclusive: `-a/-b/-c` select by `element`, `-x/-y/-z` by `label`.
 
 **An element is written in symbol case.**  The xyz / extxyz species column, the POSCAR element line,
-the LAMMPS dump `element` / `typelabel` column and DeePMD `type_map.raw` keep the element as written,
+the LAMMPS dump `element` column and DeePMD `type_map.raw` keep the element as written,
 so `FE` next to `Fe` would be two elements; their leading letters must therefore be one capital and
 lower case (`Fe`, `Ow`, `Fe1`, `O_b`), and `FE` / `fe` / `OW` are an error naming the expected
-spelling.  The element is not looked up in the table here, so a label such as `Ow` is kept.  PDB,
-LAMMPS data, CP2K, QE and CIF bring their names into symbol case themselves (`FE` reads as `Fe`).
+spelling.  The element is not looked up in the table here, so a label such as `Ow` is kept.  A dump's
+`typelabel` column holds force-field types (`c3`, `CT`) and reads as written; DeePMD checks only the
+types `type.raw` uses.  PDB, LAMMPS data, CP2K, QE and CIF bring their names into symbol case
+themselves (`FE` reads as `Fe`).  The writers of xyz, extxyz, POSCAR, LAMMPS dump and DeePMD write
+the leading letters in symbol case (`fe2` is written `Fe2`), so `fe` and `Fe` become one element.
 
 ### Label convention
 

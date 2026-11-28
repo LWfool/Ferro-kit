@@ -45,6 +45,7 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use ferro_core::data::elements::canonical_cmp;
+use crate::readers::util::symbol_case;
 use ferro_core::{matrix3_row_major, Trajectory};
 use ndarray::ArrayView2;
 use ndarray_npy::write_npy;
@@ -88,7 +89,9 @@ pub fn write_deepmd_npy_bounds(
     traj.check_same_atoms().map_err(|e| anyhow::anyhow!(
         "{e}; one DeePMD system holds one composition, so split the trajectory into one system per composition"
     ))?;
-    let elements: Vec<&str> = frames[0].atoms().map(|a| a.element).collect();
+    // In symbol case, as the reader requires; `fe` and `Fe` are then one type
+    let names: Vec<std::borrow::Cow<str>> = frames[0].atoms().map(|a| symbol_case(a.element)).collect();
+    let elements: Vec<&str> = names.iter().map(|e| e.as_ref()).collect();
 
     // type_map 按 (Z, 符号) 排序 —— 与 gr 的分组排序同一条规则，保证不同
     // system 之间的 type_map 可对齐（merge 依赖这一点）

@@ -3,6 +3,7 @@ use ferro_core::Trajectory;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use anyhow::{Context, Result};
+use crate::readers::util::symbol_case;
 
 /// 将轨迹写入 XYZ 文件。多帧轨迹写为连续的多个 XYZ block。
 pub fn write_xyz(trajectory: &Trajectory, path: &Path) -> Result<()> {
@@ -22,7 +23,7 @@ pub fn write_xyz(trajectory: &Trajectory, path: &Path) -> Result<()> {
             writeln!(
                 writer,
                 "{:<2}  {:>16.10}  {:>16.10}  {:>16.10}",
-                atom.element, atom.position.x, atom.position.y, atom.position.z
+                symbol_case(atom.element), atom.position.x, atom.position.y, atom.position.z
             )?;
         }
     }

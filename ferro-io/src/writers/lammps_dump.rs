@@ -5,6 +5,7 @@ use ferro_core::units::{convert_energy, convert_time, EnergyUnit, TimeUnit};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use anyhow::{bail, Context, Result};
+use crate::readers::util::symbol_case;
 use crate::lammps_box::{frame_box, lammps_cell, reduce_tilts};
 
 
@@ -74,17 +75,19 @@ pub fn write_lammps_dump(
     // type 编号在**整条轨迹**上确定一次。逐帧重建会让编号跟着「该帧碰巧先出现
     // 哪个名字」走 —— 元素只有几种时看不出来,但写位点标签时(某帧恰好没有 P_4)
     // 同一个 type 会在不同帧指向不同的东西
-    let mut elem_types: Vec<&str> = Vec::new();
+    // Names in symbol case, as the reader requires (`fe_3` -> `Fe_3`); `fe` and `Fe` are one type
+    let mut elem_types: Vec<String> = Vec::new();
     for frame in &trajectory.frames {
         for atom in frame.atoms() {
-            if !elem_types.contains(&dump_name(atom)) {
-                elem_types.push(dump_name(atom));
+            let name = symbol_case(dump_name(atom));
+            if !elem_types.iter().any(|e| *e == name) {
+                elem_types.push(name.into_owned());
             }
         }
     }
 
     let type_of: std::collections::HashMap<&str, usize> =
-        elem_types.iter().enumerate().map(|(i, e)| (*e, i + 1)).collect();
+        elem_types.iter().enumerate().map(|(i, e)| (e.as_str(), i + 1)).collect();
     // real: Å/fs (no-op), metal: Å/fs → Å/ps by the factor that turns 1 ps into fs (×1000),
     // the reader's inverse. With units None a trajectory with velocities or forces was
     // refused at the start
@@ -167,8 +170,8 @@ pub fn write_lammps_dump(
         // nonzero origin, the translation to the origin must not rotate along
         let o = frame.cell.as_ref().map_or_else(nalgebra::Vector3::zeros, |c| c.origin);
         for (i, atom) in frame.atoms().enumerate() {
-            let name = dump_name(atom);
-            let tp = type_of[name];
+            let name = symbol_case(dump_name(atom));
+            let tp = type_of[name.as_ref()];
             let pos = to_lammps(atom.position - o) + o;
 
             write!(w, "{} {tp} {} {:.10} {:.10} {:.10}", i + 1, name, pos.x, pos.y, pos.z)?;
