@@ -20,6 +20,7 @@ use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering};
 use super::util::{cube_from_grid, select_atoms};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
@@ -105,11 +106,12 @@ fn window(c: i64, s: i64, n: usize) -> Vec<usize> {
     (c - s..=c + s).map(|i| i.rem_euclid(n as i64) as usize).collect()
 }
 
-/// Adds one frame's counts to `rho`, a thread's grid. Not sparse as in cube_density's
-/// process_frame: a sphere touches so many voxels that a HashMap per frame took 2.84 GB where
-/// the grid takes 396 MB, and twice the time (review 2026-11-22 D8-1, user decision).
+/// Adds one frame's counts to `counts`, the grid every thread shares, in row-major voxel order.
+/// Not sparse as in cube_density's process_frame: a sphere touches so many voxels that a
+/// HashMap per frame took 2.84 GB where a grid takes 396 MB, and twice the time (review
+/// 2026-11-22 D8-1, user decision).
 fn process_frame(
-    rho: &mut Array3<f64>,
+    counts: &[AtomicU64],
     frame: &Frame,
     cell: &PeriodicCell,
     params: &CubeRadiusParams,
@@ -152,7 +154,7 @@ fn process_frame(
 
                     // To Cartesian and compare (the C code's transform + `if r < RADIUS`)
                     if cell.to_cartesian(dfrac).norm_squared() < radius2 {
-                        rho[[ix, iy, iz]] += 1.0;
+                        counts[(ix * ny + iy) * nz + iz].fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
@@ -189,27 +191,18 @@ pub fn calc_cube_radius(
     let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");
     let n_atoms = select_atoms(ref_frame, params.elements.as_deref())?.len();
 
-    // One grid per thread, each summing a run of frames, then the grids summed: a grid per
-    // frame in flight (2 x the thread count) ran a map near the voxel cap to tens of GB, and
-    // zeroed and added a full grid for every frame (review of 386d77a). The counts are whole
-    // numbers, exact in f64, so the grouping changes no bit of the product
+    // One count grid shared by every thread, frames taken one at a time: a grid per frame in
+    // flight (2 x the thread count, review of 386d77a) or per thread (review of 5ad19ad) ran a
+    // map near the voxel cap to tens of GB on many cores. The counts are whole numbers, so the
+    // order the threads add them in changes no bit of the product
     let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
     let n_frames = pairs.len();
-    let per_thread = n_frames.div_ceil(rayon::current_num_threads().max(1));
-    let grids: Vec<Array3<f64>> = pairs.par_chunks(per_thread)
-        .map(|run| {
-            let mut rho = Array3::<f64>::zeros((nx, ny, nz));
-            for (f, pc) in run {
-                process_frame(&mut rho, f, pc, params);
-            }
-            rho
-        })
-        .collect();
-    let mut grids = grids.into_iter();
-    let mut data = grids.next().expect("the trajectory has a frame");
-    for g in grids {
-        data += &g;
-    }
+    let counts: Vec<AtomicU64> = (0..nx * ny * nz).map(|_| AtomicU64::new(0)).collect();
+    pairs.par_iter().for_each(|(f, pc)| process_frame(&counts, f, pc, params));
+    let data = Array3::from_shape_vec(
+        (nx, ny, nz),
+        counts.into_iter().map(|c| c.into_inner() as f64).collect(),
+    ).expect("one count per voxel");
 
     let cube = cube_from_grid(traj, ref_cell, data);
 
