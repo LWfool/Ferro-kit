@@ -109,6 +109,15 @@ def test_conv_checks_before_reading_and_makes_output_last(vasp_cfg, tmp_path, ca
     assert not out.exists(), "-o is made only once every input has been read and generated"
 
 
+def test_conv_refuses_a_directory_where_its_manifest_goes(vasp_cfg, tmp_path, capsys):
+    out = tmp_path / "encut"
+    (out / conv.MANIFEST).mkdir(parents=True)
+    assert cli.main(["conv", "-s", "vasp", "--scan", "encut=500,600", "-i", str(NVT), "--number", "1",
+                     "-o", str(out)]) == 1
+    assert "ferro-conv.json is a directory, where a file goes" in capsys.readouterr().err
+    assert sorted(p.name for p in out.iterdir()) == [conv.MANIFEST], "nothing is written when refused"
+
+
 @pytest.mark.parametrize("software, scan", [("vasp", "fine-grid=2,3"), ("cp2k", "finer-grid")])
 def test_fine_grid_option_clashes_with_grid_scans(tmp_path, capsys, software, scan):
     # cp2k 的 --fine-grid 会把 off 档也打开 USE_FINER_GRID，两档成了同一份输入

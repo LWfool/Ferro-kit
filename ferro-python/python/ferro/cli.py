@@ -532,7 +532,7 @@ def run_conv(argv):
     import json
 
     from ferro.jobs import conv
-    from ferro.jobs.base import JobOptions, write_batch
+    from ferro.jobs.base import JobError, JobOptions, write_batch
 
     if not argv:
         print(CONV_HELP)
@@ -575,8 +575,11 @@ def run_conv(argv):
     manifest["jobs"] = [manifest["jobs"][k] for k in order]
     # -o is made only now, as in run_job
     ensure_dir(args.output, args.mkdir)
-    report_batch(built, write_batch(built, args.output))
+    # Refused before any job is written, as write_batch refuses its own paths
     path = Path(args.output) / conv.MANIFEST
+    if path.is_dir():
+        raise JobError(f"{path} is a directory, where a file goes; move it or give a new -o")
+    report_batch(built, write_batch(built, args.output))
     path.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
     print(f"Wrote: {path}  ({len(values)} values x {n_structures} structures)")
     return 0
