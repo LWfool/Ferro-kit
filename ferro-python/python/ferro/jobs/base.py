@@ -143,7 +143,10 @@ def write_batch(jobs, out_dir):
         if old.is_file() and old.read_text(encoding="utf-8") != text:
             raise JobError(f"{old} already holds the {f} of another composition; "
                            f"generate jobs of each composition into their own -o")
+    # Unlinked first, as InputSet.write does: a link (a broken one included) is replaced, not
+    # written through to a file outside out_dir
     for f, (_, text) in shared.items():
+        (out_dir / f).unlink(missing_ok=True)
         (out_dir / f).write_text(text, encoding="utf-8")
     paths = []
     for name, s in jobs:

@@ -188,6 +188,18 @@ def test_write_batch_refuses_a_job_directory_with_an_earlier_run(tmp_path):
     with pytest.raises(JobError, match=r"POTCAR is a directory"):
         write_batch([("f0", s), ("f3", shared)], tmp_path)
     assert (tmp_path / "f0" / "INCAR").read_text() == "edited\n", "nothing is written when refused"
+    # A shared file's link (broken or not) is replaced, not written through to outside out_dir
+    (tmp_path / "POTCAR").rmdir()
+    outside = tmp_path.parent / f"{tmp_path.name}_outside"
+    (tmp_path / "POTCAR").symlink_to(outside / "POTCAR")
+    write_batch([("f3", shared)], tmp_path)
+    assert not outside.exists() and not (tmp_path / "POTCAR").is_symlink()
+    outside.mkdir()
+    (outside / "POTCAR").write_text("P\n")
+    (tmp_path / "POTCAR").unlink()
+    (tmp_path / "POTCAR").symlink_to(outside / "POTCAR")
+    write_batch([("f3", shared)], tmp_path)
+    assert not (tmp_path / "POTCAR").is_symlink() and (outside / "POTCAR").read_text() == "P\n"
 
 
 def test_kmesh_rejects_a_singular_cell():
