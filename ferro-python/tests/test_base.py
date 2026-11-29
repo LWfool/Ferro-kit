@@ -174,6 +174,19 @@ def test_write_batch_refuses_a_job_directory_with_an_earlier_run(tmp_path):
     (tmp_path / "f0" / "INCAR").write_text("edited\n")
     with pytest.raises(JobError, match=r"is a file"):
         write_batch([("f0", s), ("f2/x", s)], tmp_path)   # conv's <parameter>_<value> level
+    (tmp_path / "f2").unlink()
+    (tmp_path / "f2").symlink_to(tmp_path / "gone")
+    with pytest.raises(JobError, match=r"f2 is a file"):
+        write_batch(jobs + [("f2", s)], tmp_path)   # a broken link
+    (tmp_path / "f2").unlink()
+    (tmp_path / "f2" / "INCAR").mkdir(parents=True)
+    with pytest.raises(JobError, match=r"INCAR is a directory, where a file goes"):
+        write_batch(jobs + [("f2", s)], tmp_path)
+    (tmp_path / "f2" / "INCAR").rmdir()
+    (tmp_path / "POTCAR").mkdir()
+    shared = InputSet({"INCAR": "A\n", "POTCAR": "P\n"}, shared=["POTCAR"])
+    with pytest.raises(JobError, match=r"POTCAR is a directory"):
+        write_batch([("f0", s), ("f3", shared)], tmp_path)
     assert (tmp_path / "f0" / "INCAR").read_text() == "edited\n", "nothing is written when refused"
 
 

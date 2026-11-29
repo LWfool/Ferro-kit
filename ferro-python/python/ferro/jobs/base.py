@@ -103,15 +103,25 @@ def write_batch(jobs, out_dir):
     # A job directory holding files this batch does not write is an earlier run (OUTCAR, pw.out,
     # WAVECAR): new inputs beside them would let `conv analyze` read the old output as the new
     # result. Checked for every job before anything is written (review 2026-11-22 D7-4). Dotfiles
-    # (Finder's .DS_Store, an editor's swap file) are no run's output. A file where a job
-    # directory (or conv's <parameter>_<value>) goes would fail the write halfway
+    # (Finder's .DS_Store, an editor's swap file) are no run's output. A file (a broken link
+    # included) where a job directory (or conv's <parameter>_<value>) goes, or a directory where
+    # a file goes, would fail the write halfway
+    def taken(p, by_dir):
+        return (p.exists() or p.is_symlink()) and p.is_dir() != by_dir
+
+    for f in {f for _, s in jobs for f in s.shared}:
+        if taken(out_dir / f, False):
+            raise JobError(f"{out_dir / f} is a directory, where a file goes; move it or give a new -o")
     for name, s in jobs:
         d = out_dir / name
         for p in [d, *d.parents]:
             if p == out_dir:
                 break
-            if p.exists() and not p.is_dir():
+            if taken(p, True):
                 raise JobError(f"{p} is a file, where a job directory goes; move it or give a new -o")
+        for f in s.files:
+            if taken(d / f, False):
+                raise JobError(f"{d / f} is a directory, where a file goes; move it or give a new -o")
         if d.is_dir():
             other = sorted(p.name for p in d.iterdir() if p.name not in s.files and not p.name.startswith("."))
             if other:
