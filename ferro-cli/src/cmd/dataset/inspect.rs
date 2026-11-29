@@ -46,7 +46,15 @@ pub fn write_all(
     // taken from the name: a run directory named `poscar_300K` would make the name a POSCAR one
     let write = |t: &Trajectory, path: &Path, format, units| -> Result<()> {
         let opts = WriteOptions { units, drop_partial: false };
-        crate::report::notices(path, &write_numbered(t, path, format, &opts, &[])?.warnings);
+        let mut made = write_numbered(t, path, format, &opts, &[])?;
+        // A note ends with its advice, `; write extxyz ...` (format.rs, write_numbered); the dump
+        // and data are fixed here, so only the fact is kept
+        for n in &mut made.warnings {
+            if let Some(i) = n.message.find("; write extxyz") {
+                n.message.truncate(i);
+            }
+        }
+        crate::report::notices(path, &made.warnings);
         Ok(())
     };
     let trj = dir.join(format!("{name}.lammpstrj"));

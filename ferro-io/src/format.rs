@@ -423,6 +423,8 @@ pub fn write_numbered(
                  so those frames are written as their mirror image", traj.n_frames())));
         }
     }
+    // Each note below ends with `; write extxyz ...`: `dataset collect --type inspect`
+    // (ferro-cli cmd/dataset/inspect.rs) cuts its notes there, as its formats are fixed
     // XYZ is the one written format without a cell: a supercell or a slab written to it
     // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
     // A molecule in a box (pbc all false) loses no periodicity; POSCAR is one file per frame,

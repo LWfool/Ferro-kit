@@ -391,6 +391,28 @@ fn collect_inspect_writes_a_dump_from_a_run_directory_named_like_poscar() {
     assert!(data.contains("Atoms"), "{data}");
 }
 
+/// `--type inspect` passes on the writer's notes without their `write extxyz` advice: its dump
+/// and data are fixed, and no flag of it writes extxyz (review of 5eed6da..1e9b86e). A pw.x
+/// species `O1` is a site label the dump drops
+#[test]
+fn collect_inspect_notes_carry_no_advice_it_cannot_follow() {
+    let d = scratch("inspect_note_advice").join("run");
+    std::fs::create_dir_all(&d).unwrap();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/qe75_md.out")).unwrap();
+    let pw: String = src.lines()
+        .map(|l| match l.strip_prefix("O ") {
+            Some(rest) if rest.trim_start().starts_with(|c: char| c == '-' || c.is_ascii_digit()) => format!("O1 {rest}\n"),
+            _ => format!("{l}\n"),
+        })
+        .collect();
+    std::fs::write(d.join("pw.out"), pw).unwrap();
+    let out = ferro(&["dataset", "collect", "-i", d.join("pw.out").to_str().unwrap(), "--type", "inspect"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let err = text(&out.stderr);
+    assert!(err.contains("site label(s) not of the form <element>_<suffix> (O1)"), "{err}");
+    assert!(!err.contains("write extxyz"), "{err}");
+}
+
 /// A closed stdout (`ferro traj gr ... | head -1`) does not stop the run: the progress lines
 /// are lost, the product is written and the exit code is the run's own, not a panic with 101
 /// (review 2026-11-22 D6-2). The read end is dropped before the spawn, so every write gets EPIPE.
