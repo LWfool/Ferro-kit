@@ -210,7 +210,8 @@ Things that trip people up:
   `ferro-py job -s cp2k|qe`, which writes a complete calculation setup rather than bare coordinates.
   A CP2K input with several `&SUBSYS` sections (a MIXED run with `MULTIPLE_SUBSYS T`) is read
   from the first, with a note; a `FORCE_EVAL_ORDER` that does not start with 1 is an error, since
-  CP2K takes the structure from that master `&FORCE_EVAL`.
+  CP2K takes the structure from that master `&FORCE_EVAL`, unless the first `&FORCE_EVAL` has
+  `METHOD MIXED`: it is then the master, and the order lists only the others.
 - **A program output is read as `ferro dataset collect` reads it**: frames whose SCF did not
   converge, and an incomplete last step, are dropped, and the counts are printed as a warning.
   A file with no usable frame is an error.  Program outputs and DeePMD systems are read-only too.

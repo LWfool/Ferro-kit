@@ -234,7 +234,8 @@ command line alike; regenerate it rather than migrating it.
 - CP2K input: several `&SUBSYS` sections (a MIXED run with `MULTIPLE_SUBSYS T`) get a note
   that the structure is read from the first; the others used to be passed over silently. A
   `FORCE_EVAL_ORDER` that does not start with 1 is an error: CP2K takes that master's structure,
-  which ferro used to read wrong.
+  which ferro used to read wrong. A first `&FORCE_EVAL` with `METHOD MIXED` is the master
+  itself, which the order does not list (`2 3`), and is read.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
   without `--units` (writing one still needs it); a `--units` that contradicts it, or a
   concatenated dump whose units change, is an error. It used to be skipped.

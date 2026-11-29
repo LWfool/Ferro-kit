@@ -22,7 +22,13 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             let mut w = l.split_whitespace();
             w.next()?.eq_ignore_ascii_case("force_eval_order").then(|| w.next()).flatten()
         });
-        if let Some(m) = master.filter(|&m| m != "1") {
+        // A first &FORCE_EVAL with METHOD MIXED is itself the master, which FORCE_EVAL_ORDER
+        // lists only the sub-force-evals of (`2 3`; CP2K manual, review 2026-11-22 D8-3)
+        let words = |l: &str| l.split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>();
+        let mixed = stripped.iter().position(|l| l.eq_ignore_ascii_case("&force_eval"))
+            .and_then(|fe| Some(fe..=find_end(&stripped, fe)?))
+            .is_some_and(|r| stripped[r].iter().any(|l| words(l) == ["method", "mixed"]));
+        if let Some(m) = master.filter(|&m| m != "1" && !mixed) {
             bail!(
                 "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master, whose &SUBSYS CP2K uses; \
                  ferro reads only the first &SUBSYS, so put the master &FORCE_EVAL first"
@@ -513,6 +519,9 @@ mod tests {
         assert!(read("order_12.inp", &order("1 2")).is_ok());
         let err = format!("{:#}", read("order_21.inp", &order("2 1")).unwrap_err());
         assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
+        // A first &FORCE_EVAL with METHOD MIXED is the master and is not listed (review 2026-11-22 D8-3)
+        let mixed = order("2 3").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  METHOD Mixed\n", 1);
+        assert!(read("order_mixed_23.inp", &mixed).is_ok());
     }
 
     /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read
