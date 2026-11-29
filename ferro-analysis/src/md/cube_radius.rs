@@ -19,7 +19,8 @@ use ferro_core::ChemError;
 use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
-use super::util::{cube_from_grid, par_map_in_order, select_atoms};
+use rayon::prelude::*;
+use super::util::{cube_from_grid, select_atoms};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -104,49 +105,48 @@ fn window(c: i64, s: i64, n: usize) -> Vec<usize> {
     (c - s..=c + s).map(|i| i.rem_euclid(n as i64) as usize).collect()
 }
 
-/// One frame's contribution to the counts, a full grid. Not sparse as in cube_density's
-/// process_frame: a sphere touches so many voxels that a HashMap per frame took 2.84 GB
-/// where the grid takes 390 MB, and twice the time (review 2026-11-22 D8-1, user decision).
+/// Adds one frame's counts to `rho`, a thread's grid. Not sparse as in cube_density's
+/// process_frame: a sphere touches so many voxels that a HashMap per frame took 2.84 GB where
+/// the grid takes 396 MB, and twice the time (review 2026-11-22 D8-1, user decision).
 fn process_frame(
+    rho: &mut Array3<f64>,
     frame: &Frame,
     cell: &PeriodicCell,
     params: &CubeRadiusParams,
-) -> Array3<f64> {
+) {
     let (nx, ny, nz) = (params.nx, params.ny, params.nz);
-    // 搜索窗按**本帧**的晶胞算：NPT 下晶胞缩小时，按第一帧算的窗口偏小，
-    // 以前只靠 +1 格的余量兜底
+    // The search window follows this frame's cell: under NPT a window from the first frame
+    // is too small once the cell shrinks, which only a one-voxel margin used to cover
     let (sx, sy, sz) = search_range(cell, params.radius, nx, ny, nz);
     let radius2 = params.radius * params.radius;
-
-    let mut rho = Array3::<f64>::zeros((nx, ny, nz));
 
     for atom in frame.atoms() {
         if let Some(elems) = &params.elements {
             if !elems.iter().any(|e| e == atom.element) { continue; }
         }
 
-        // 原子分数坐标，归一化到 [0, 1)
+        // The atom's fractional coordinates, wrapped into [0, 1)
         let frac = cell.to_fractional(atom.position);
         let fx = frac.x.rem_euclid(1.0);
         let fy = frac.y.rem_euclid(1.0);
         let fz = frac.z.rem_euclid(1.0);
 
-        // 原子所在 voxel 的整数索引
+        // Indices of the voxel the atom is in
         let cx = (fx * nx as f64).floor() as i64;
         let cy = (fy * ny as f64).floor() as i64;
         let cz = (fz * nz as f64).floor() as i64;
 
-        // 只遍历 bounding-box 内的 voxel，每个 voxel 至多一次
+        // Only the voxels of the bounding box, each at most once
         let (wx, wy, wz) = (window(cx, sx, nx), window(cy, sy, ny), window(cz, sz, nz));
         for &ix in &wx {
             for &iy in &wy {
                 for &iz in &wz {
-                    // voxel 中心的分数坐标
+                    // Fractional coordinates of the voxel centre
                     let vx = (ix as f64 + 0.5) / nx as f64;
                     let vy = (iy as f64 + 0.5) / ny as f64;
                     let vz = (iz as f64 + 0.5) / nz as f64;
 
-                    // 分数位移，应用最小像约定（对应 C 代码 dx = dx - rint(dx)）
+                    // Fractional displacement under the minimum image (the C code's dx = dx - rint(dx))
                     let d = Vector3::new(fx - vx, fy - vy, fz - vz);
                     let dfrac = d.map(|v| v - v.round());
 
@@ -158,7 +158,6 @@ fn process_frame(
             }
         }
     }
-    rho
 }
 
 
@@ -190,11 +189,27 @@ pub fn calc_cube_radius(
     let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");
     let n_atoms = select_atoms(ref_frame, params.elements.as_deref())?.len();
 
-    // Parallel over frames, summed in frame order
+    // One grid per thread, each summing a run of frames, then the grids summed: a grid per
+    // frame in flight (2 x the thread count) ran a map near the voxel cap to tens of GB, and
+    // zeroed and added a full grid for every frame (review of 386d77a). The counts are whole
+    // numbers, exact in f64, so the grouping changes no bit of the product
     let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
-    let mut data = Array3::<f64>::zeros((nx, ny, nz));
     let n_frames = pairs.len();
-    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params), |rho| data += &rho);
+    let per_thread = n_frames.div_ceil(rayon::current_num_threads().max(1));
+    let grids: Vec<Array3<f64>> = pairs.par_chunks(per_thread)
+        .map(|run| {
+            let mut rho = Array3::<f64>::zeros((nx, ny, nz));
+            for (f, pc) in run {
+                process_frame(&mut rho, f, pc, params);
+            }
+            rho
+        })
+        .collect();
+    let mut grids = grids.into_iter();
+    let mut data = grids.next().expect("the trajectory has a frame");
+    for g in grids {
+        data += &g;
+    }
 
     let cube = cube_from_grid(traj, ref_cell, data);
 

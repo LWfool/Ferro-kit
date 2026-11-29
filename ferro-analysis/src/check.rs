@@ -67,10 +67,9 @@ pub(crate) fn at_least_one(name: &str, n: usize) -> Check {
 
 /// The most voxels a map grid may hold. A density / velocity / force map holds at most two f64
 /// grids of this size plus the output's copy (2.4 GB at the limit; the frames in flight are
-/// sparse); a radius map holds one grid plus one per frame in flight (review 2026-11-22 D8-1),
-/// and the `.cube`
-/// text runs to ~13 bytes a voxel; an `--nx 100000` used to abort the process on allocation,
-/// and a product past `usize` wrapped (review 2026-11-13 C5-8)
+/// sparse); a radius map holds one f64 grid per thread (0.8 GB each at the limit, review
+/// 2026-11-22 D8-1). The `.cube` text runs to ~13 bytes a voxel; an `--nx 100000` used to
+/// abort the process on allocation, and a product past `usize` wrapped (review 2026-11-13 C5-8)
 pub(crate) const MAX_VOXELS: usize = 100_000_000;
 
 /// `nx * ny * nz` within [`MAX_VOXELS`]; each of them >= 1 is checked by the caller
