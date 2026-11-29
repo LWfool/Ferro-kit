@@ -18,33 +18,28 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     let subsys: Vec<usize> = (0..stripped.len()).filter(|&i| stripped[i].eq_ignore_ascii_case("&subsys")).collect();
     let mut notes = Vec::new();
     if subsys.len() > 1 {
-        let master = stripped.iter().find_map(|l| {
-            let mut w = l.split_whitespace();
-            w.next()?.eq_ignore_ascii_case("force_eval_order").then(|| w.next()).flatten()
-        });
-        // A first &FORCE_EVAL with METHOD MIXED is itself the master, which FORCE_EVAL_ORDER
-        // lists only the sub-force-evals of (`2 3`; CP2K manual, review 2026-11-22 D8-3)
-        let mixed = stripped.iter().position(|l| l.eq_ignore_ascii_case("&force_eval"))
-            .and_then(|fe| Some((fe, find_end(&stripped, fe)?)))
-            .is_some_and(|(fe, end)| {
-                // The &FORCE_EVAL's own keywords only: a METHOD in a nested section is not its
-                let mut depth = 0usize;
-                stripped[fe + 1..end].iter().any(|l| {
-                    if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("&end")) {
-                        depth = depth.saturating_sub(1);
-                        false
-                    } else if l.starts_with('&') {
-                        depth += 1;
-                        false
-                    } else {
-                        depth == 0 && l.split_whitespace().map(str::to_ascii_lowercase).eq(["method", "mixed"])
-                    }
-                })
-            });
-        if let Some(m) = master.filter(|&m| m != "1" && !mixed) {
+        // CP2K's multiple_fe_list (force_env_types.F): an order as long as the &FORCE_EVAL count
+        // puts its first entry first; one entry short, the &FORCE_EVAL it leaves out is the master
+        // (a MIXED one listing `2 3`), whatever its METHOD. Absent, the order is `1`
+        // (review 2026-11-22 D8-3, checked against cp2k 88442da4f9)
+        let n_fe = stripped.iter().filter(|l| l.eq_ignore_ascii_case("&force_eval")).count();
+        let order: Vec<usize> = stripped.iter()
+            .find_map(|l| {
+                let mut w = l.split_whitespace();
+                w.next()?.eq_ignore_ascii_case("force_eval_order")
+                    .then(|| w.filter_map(|v| v.parse().ok()).collect())
+            })
+            .unwrap_or_else(|| vec![1]);
+        let master = if order.len() + 1 == n_fe {
+            (1..=n_fe).find(|i| !order.contains(i))
+        } else {
+            order.first().copied()
+        };
+        if let Some(m) = master.filter(|&m| m != 1) {
             bail!(
-                "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master, whose &SUBSYS CP2K uses; \
-                 ferro reads only the first &SUBSYS, so put the master &FORCE_EVAL first"
+                "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master (listed first, or the one \
+                 left out of a list one short), whose &SUBSYS CP2K uses; ferro reads only the first \
+                 &SUBSYS, so put the master &FORCE_EVAL first"
             );
         }
         notes.push(Notice::note(Some(subsys[1] + 1), format!(
@@ -523,26 +518,24 @@ mod tests {
         // A comment glued to the section name still counts
         let two = format!("{FE_INP}{}", FE_INP.replacen("  &SUBSYS\n", "  &subsys!second\n", 1));
         let line = FE_INP.lines().count() + 1 + FE_INP.lines().position(|l| l.trim() == "&SUBSYS").unwrap();
-        let (traj, notes) = read("two_subsys.inp", &two).unwrap();
+        let order = |o: &str| format!("{two}&MULTIPLE_FORCE_EVALS\n  FORCE_EVAL_ORDER {o}\n&END MULTIPLE_FORCE_EVALS\n");
+        let (traj, notes) = read("two_subsys.inp", &order("1 2")).unwrap();
         assert_eq!(traj.frames[0].n_atoms(), 2);
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].message.contains("2 &SUBSYS sections"), "{:?}", notes[0]);
         assert_eq!(notes[0].line, Some(line));
-        let order = |o: &str| format!("{two}&MULTIPLE_FORCE_EVALS\n  FORCE_EVAL_ORDER {o}\n&END MULTIPLE_FORCE_EVALS\n");
-        assert!(read("order_12.inp", &order("1 2")).is_ok());
-        let err = format!("{:#}", read("order_21.inp", &order("2 1")).unwrap_err());
-        assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
-        // A first &FORCE_EVAL with METHOD MIXED is the master and is not listed (review 2026-11-22
-        // D8-3): a MIXED master and two sub-force-evals, as in CP2K's MIXED regtests
+        // The master is the first of an order as long as the &FORCE_EVAL count, else the one an
+        // order one short leaves out, METHOD aside (CP2K's multiple_fe_list, review 2026-11-22
+        // D8-3). Absent, the order is `1`: of two &FORCE_EVAL, the second is the master
         let three = |o: &str| format!("{two}&FORCE_EVAL\n&END FORCE_EVAL\n\
                                        &MULTIPLE_FORCE_EVALS\n  FORCE_EVAL_ORDER {o}\n&END MULTIPLE_FORCE_EVALS\n");
-        let mixed = three("2 3").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  METHOD Mixed\n", 1);
-        let (_, notes) = read("order_mixed_23.inp", &mixed).unwrap();
+        let (_, notes) = read("order_23.inp", &three("2 3")).unwrap();
         assert_eq!(notes.len(), 1, "the second &SUBSYS is still noted: {notes:?}");
-        // A METHOD MIXED in a nested section does not make the first &FORCE_EVAL a MIXED one
-        let nested = three("2 1").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  &DFT\n    METHOD MIXED\n  &END DFT\n", 1);
-        let err = format!("{:#}", read("order_nested_21.inp", &nested).unwrap_err());
-        assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
+        for (name, text) in [("order_none.inp", two.clone()), ("order_21.inp", order("2 1")),
+                             ("order_13.inp", three("1 3")), ("order_213.inp", three("2 1 3"))] {
+            let err = format!("{:#}", read(name, &text).unwrap_err());
+            assert!(err.contains("FORCE_EVAL_ORDER makes &FORCE_EVAL 2 the master"), "{name}: {err}");
+        }
     }
 
     /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read

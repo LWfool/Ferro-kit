@@ -236,9 +236,10 @@ command line alike; regenerate it rather than migrating it.
   Fortran `D` exponent (`1.435D0`); it used to be refused.
 - CP2K input: several `&SUBSYS` sections (a MIXED run with `MULTIPLE_SUBSYS T`) get a note
   that the structure is read from the first; the others used to be passed over silently. A
-  `FORCE_EVAL_ORDER` that does not start with 1 is an error: CP2K takes that master's structure,
-  which ferro used to read wrong. A first `&FORCE_EVAL` with `METHOD MIXED` is the master
-  itself, which the order does not list (`2 3`), and is read.
+  master `&FORCE_EVAL` other than the first is an error: CP2K takes that master's structure,
+  which ferro used to read wrong. The master is found as CP2K finds it: the first of a
+  `FORCE_EVAL_ORDER` that lists every `&FORCE_EVAL`, else the one an order one short leaves out
+  (`2 3` makes the first the master), and with no order, of two `&FORCE_EVAL`, the second.
 - LAMMPS dump: `ITEM: UNITS` (`dump_modify units yes`) is read. A `real` / `metal` dump is read
   without `--units` (writing one still needs it); a `--units` that contradicts it, or a
   concatenated dump whose units change, is an error. It used to be skipped.
