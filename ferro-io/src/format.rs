@@ -454,10 +454,13 @@ pub fn write_numbered(
         });
         let lost = traj.frames.iter().filter(|f| placeholder(f)).count();
         if lost > 0 {
+            let what = match traj.n_frames() {
+                1 => "the cell is 1 x 1 x 1 cubic".to_string(),
+                n => format!("{lost} of {n} frames have a 1 x 1 x 1 cubic cell"),
+            };
             warnings.push(Notice::note(None, format!(
-                "{lost} of {} frames have a 1 x 1 x 1 cubic cell, written as CRYST1 1 1 1 90 90 90, \
-                 which PDB reads back as the placeholder for no cell; write extxyz to keep it",
-                traj.n_frames())));
+                "{what}, written as CRYST1 1 1 1 90 90 90, \
+                 which PDB reads back as the placeholder for no cell; write extxyz to keep it")));
         }
         let partial: Vec<&Frame> = traj.frames.iter()
             .filter(|f| f.pbc != [true; 3] && f.cell.is_some() && !placeholder(f))
@@ -795,8 +798,14 @@ mod tests {
             molecule.frames[0].pbc = pbc;
             let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
             assert_eq!(made.warnings.len(), 1, "{pbc:?}: {:?}", made.warnings);
-            assert!(made.warnings[0].message.contains("placeholder for no cell"), "{:?}", made.warnings);
+            assert!(made.warnings[0].message.starts_with("the cell is 1 x 1 x 1 cubic, written as CRYST1"),
+                    "{:?}", made.warnings);
         }
+        let mut two = molecule.clone();
+        two.add_frame(molecule.frames[0].clone());
+        let made = write(&two, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
+        assert!(made.warnings[0].message.starts_with("2 of 2 frames have a 1 x 1 x 1 cubic cell"),
+                "{:?}", made.warnings);
         // A slab written to XYZ is not pointed at POSCAR, which loses its pbc
         let made = write(&traj, &dir.join("s.xyz"), &WriteOptions::default()).unwrap();
         assert!(made.warnings[0].message.ends_with("write extxyz to keep it"), "{:?}", made.warnings);
