@@ -19,7 +19,6 @@ use ferro_core::ChemError;
 use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
-use std::collections::HashMap;
 use super::util::{cube_from_grid, par_map_in_order, select_atoms};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
@@ -105,21 +104,21 @@ fn window(c: i64, s: i64, n: usize) -> Vec<usize> {
     (c - s..=c + s).map(|i| i.rem_euclid(n as i64) as usize).collect()
 }
 
-/// One frame's count per voxel it touches, keyed by the voxel's index: sparse rather than a
-/// grid per frame, as in cube_density's process_frame (review of C5-8). The counts are whole
-/// numbers, exact in f64, so the order they are added in changes nothing.
+/// One frame's contribution to the counts, a full grid. Not sparse as in cube_density's
+/// process_frame: a sphere touches so many voxels that a HashMap per frame took 2.84 GB
+/// where the grid takes 390 MB, and twice the time (review 2026-11-22 D8-1, user decision).
 fn process_frame(
     frame: &Frame,
     cell: &PeriodicCell,
     params: &CubeRadiusParams,
-) -> HashMap<(usize, usize, usize), f64> {
+) -> Array3<f64> {
     let (nx, ny, nz) = (params.nx, params.ny, params.nz);
     // 搜索窗按**本帧**的晶胞算：NPT 下晶胞缩小时，按第一帧算的窗口偏小，
     // 以前只靠 +1 格的余量兜底
     let (sx, sy, sz) = search_range(cell, params.radius, nx, ny, nz);
     let radius2 = params.radius * params.radius;
 
-    let mut rho: HashMap<(usize, usize, usize), f64> = HashMap::new();
+    let mut rho = Array3::<f64>::zeros((nx, ny, nz));
 
     for atom in frame.atoms() {
         if let Some(elems) = &params.elements {
@@ -153,7 +152,7 @@ fn process_frame(
 
                     // To Cartesian and compare (the C code's transform + `if r < RADIUS`)
                     if cell.to_cartesian(dfrac).norm_squared() < radius2 {
-                        *rho.entry((ix, iy, iz)).or_insert(0.0) += 1.0;
+                        rho[[ix, iy, iz]] += 1.0;
                     }
                 }
             }
@@ -195,11 +194,7 @@ pub fn calc_cube_radius(
     let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
     let mut data = Array3::<f64>::zeros((nx, ny, nz));
     let n_frames = pairs.len();
-    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params), |rho| {
-        for (v, n) in rho {
-            data[v] += n;
-        }
-    });
+    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params), |rho| data += &rho);
 
     let cube = cube_from_grid(traj, ref_cell, data);
 

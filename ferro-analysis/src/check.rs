@@ -65,8 +65,10 @@ pub(crate) fn at_least_one(name: &str, n: usize) -> Check {
     Ok(())
 }
 
-/// The most voxels a map grid may hold. A map holds at most two f64 grids of this size plus
-/// the output's copy (2.4 GB at the limit; the frames in flight are sparse) and the `.cube`
+/// The most voxels a map grid may hold. A density / velocity / force map holds at most two f64
+/// grids of this size plus the output's copy (2.4 GB at the limit; the frames in flight are
+/// sparse); a radius map holds one grid plus one per frame in flight (review 2026-11-22 D8-1),
+/// and the `.cube`
 /// text runs to ~13 bytes a voxel; an `--nx 100000` used to abort the process on allocation,
 /// and a product past `usize` wrapped (review 2026-11-13 C5-8)
 pub(crate) const MAX_VOXELS: usize = 100_000_000;

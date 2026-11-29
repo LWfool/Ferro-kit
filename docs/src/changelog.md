@@ -243,9 +243,9 @@ command line alike; regenerate it rather than migrating it.
   with a TypeError after appending duplicate rows to `labels.csv`.
 - `ferro map density|velocity|force|radius`: a grid of more than $10^8$ voxels
   (`--nx × --ny × --nz`) is an error before any input is read; `--nx 100000` used to abort the
-  process on allocation. The maps also need far less memory: no longer two full grids per frame
-  in flight (2 × the thread count of them), so peak memory no longer grows with the core count;
-  the products are unchanged.
+  process on allocation. The density, velocity and force maps also need far less memory: no
+  longer two full grids per frame in flight (2 × the thread count of them), so peak memory no
+  longer grows with the core count; the products are unchanged.
 - `ferro-py plot net`: two csv that give one group name (`a/network_qn.csv` and
   `b/network_qn.csv`, or two with the same `-s`) are an error naming them and how to tell them
   apart; they used to be two groups of the same name, indistinguishable in the figure and in
