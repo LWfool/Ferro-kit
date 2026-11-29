@@ -24,10 +24,23 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
         });
         // A first &FORCE_EVAL with METHOD MIXED is itself the master, which FORCE_EVAL_ORDER
         // lists only the sub-force-evals of (`2 3`; CP2K manual, review 2026-11-22 D8-3)
-        let words = |l: &str| l.split_whitespace().map(str::to_ascii_lowercase).collect::<Vec<_>>();
         let mixed = stripped.iter().position(|l| l.eq_ignore_ascii_case("&force_eval"))
-            .and_then(|fe| Some(fe..=find_end(&stripped, fe)?))
-            .is_some_and(|r| stripped[r].iter().any(|l| words(l) == ["method", "mixed"]));
+            .and_then(|fe| Some((fe, find_end(&stripped, fe)?)))
+            .is_some_and(|(fe, end)| {
+                // The &FORCE_EVAL's own keywords only: a METHOD in a nested section is not its
+                let mut depth = 0usize;
+                stripped[fe + 1..end].iter().any(|l| {
+                    if l.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("&end")) {
+                        depth = depth.saturating_sub(1);
+                        false
+                    } else if l.starts_with('&') {
+                        depth += 1;
+                        false
+                    } else {
+                        depth == 0 && l.split_whitespace().map(str::to_ascii_lowercase).eq(["method", "mixed"])
+                    }
+                })
+            });
         if let Some(m) = master.filter(|&m| m != "1" && !mixed) {
             bail!(
                 "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master, whose &SUBSYS CP2K uses; \
@@ -519,9 +532,17 @@ mod tests {
         assert!(read("order_12.inp", &order("1 2")).is_ok());
         let err = format!("{:#}", read("order_21.inp", &order("2 1")).unwrap_err());
         assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
-        // A first &FORCE_EVAL with METHOD MIXED is the master and is not listed (review 2026-11-22 D8-3)
-        let mixed = order("2 3").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  METHOD Mixed\n", 1);
-        assert!(read("order_mixed_23.inp", &mixed).is_ok());
+        // A first &FORCE_EVAL with METHOD MIXED is the master and is not listed (review 2026-11-22
+        // D8-3): a MIXED master and two sub-force-evals, as in CP2K's MIXED regtests
+        let three = |o: &str| format!("{two}&FORCE_EVAL\n&END FORCE_EVAL\n\
+                                       &MULTIPLE_FORCE_EVALS\n  FORCE_EVAL_ORDER {o}\n&END MULTIPLE_FORCE_EVALS\n");
+        let mixed = three("2 3").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  METHOD Mixed\n", 1);
+        let (_, notes) = read("order_mixed_23.inp", &mixed).unwrap();
+        assert_eq!(notes.len(), 1, "the second &SUBSYS is still noted: {notes:?}");
+        // A METHOD MIXED in a nested section does not make the first &FORCE_EVAL a MIXED one
+        let nested = three("2 1").replacen("&FORCE_EVAL\n", "&FORCE_EVAL\n  &DFT\n    METHOD MIXED\n  &END DFT\n", 1);
+        let err = format!("{:#}", read("order_nested_21.inp", &nested).unwrap_err());
+        assert!(err.contains("FORCE_EVAL_ORDER"), "{err}");
     }
 
     /// An expression in `&COORD` or `&CELL` is an error saying expressions are not read
