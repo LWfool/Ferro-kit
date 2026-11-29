@@ -33,7 +33,7 @@ command line alike; regenerate it rather than migrating it.
 - A closed stdout or stderr (`ferro info x.xyz | head -1`, `ferro traj gr ... 2>&1 | head`) no longer
   stops the run with a panic and exit code 101 before the products are written: the rest of the
   screen output is lost, the products are written, the exit code is as usual. So does a terminal
-  hung up under a run left going after its ssh session closed. Any other write error on the screen
+  hung up under a run left going after its ssh session closed (Unix). Any other write error on the screen
   (a full disk under `> info.txt`) still stops the run.
 - `--<Former>-<Ligand>=auto` (`ferro net`) and bare `--al6` (`dataset filter`) take the lowest point
   between the first and the second peak of g(r), the second starting where g is back at 1. They used
@@ -48,8 +48,8 @@ command line alike; regenerate it rather than migrating it.
 - Writing a frame that is not periodic along all three axes (a slab, a molecule in a box) to POSCAR,
   CIF, PDB or LAMMPS data gives a note: they store no `pbc` and read back periodic along all three.
   `dataset collect` gives it too for the `.data` it writes, and a dump label note for its
-  `.lammpstrj`. A slab written to XYZ is pointed at extxyz alone, no longer at POSCAR. A periodic
-  frame with a 1 × 1 × 1 Å cubic cell written to PDB gets a note that it reads back with no cell
+  `.lammpstrj`. A slab written to XYZ is pointed at extxyz alone, no longer at POSCAR. A frame
+  with a 1 × 1 × 1 Å cubic cell written to PDB, periodic or not, gets a note that it reads back with no cell
   (`CRYST1 1 1 1 90 90 90` is the placeholder for none).
 - `ferro build merge` (and ferro-py `merge`) puts `--gap` above B as well when A is periodic along
   `--axis`: B's top used to touch A's periodic image (0.12 Å seen). The merged cell is one gap

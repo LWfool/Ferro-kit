@@ -11,19 +11,27 @@
 /// text is a log, and the products are what the run is for, so a reader that has gone only
 /// stops the output on that stream; the run goes on, and later writes to it are skipped
 /// before anything is formatted. Gone is a closed pipe (EPIPE) or a terminal hung up under
-/// a run left going after the ssh session closed (EIO, ENXIO). Any other write error (a full
-/// disk under `> info.txt`) still panics, as `println!` did: stdout may be the result there,
+/// a run left going after the ssh session closed (EIO, ENXIO; Unix only, where the numbers mean
+/// that). The hung-up case counts only for a stream that was a terminal at its first write,
+/// checked then because a hung-up terminal may no longer answer: a failing disk under
+/// `> info.txt` also gives EIO. Any other write error (a full disk under `> info.txt`) still
+/// panics, as `println!` did: stdout may be the result there,
 /// and a cut-short file must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml`
 /// bans the std macros.
 #[doc(hidden)]
 pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
-    use std::io::Write as _;
+    use std::io::{IsTerminal as _, Write as _};
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::OnceLock;
     static CLOSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    static TERMINAL: [OnceLock<bool>; 2] = [OnceLock::new(), OnceLock::new()];
     let closed = &CLOSED[to_stderr as usize];
     if closed.load(Ordering::Relaxed) {
         return;
     }
+    let terminal = *TERMINAL[to_stderr as usize].get_or_init(|| {
+        if to_stderr { std::io::stderr().is_terminal() } else { std::io::stdout().is_terminal() }
+    });
     let written = if to_stderr {
         std::io::stderr().write_fmt(args)
     } else {
@@ -31,8 +39,11 @@ pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
     };
     match written {
         Ok(()) => {}
-        // EIO 5 and ENXIO 6 have these numbers on Linux and macOS alike
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe || matches!(e.raw_os_error(), Some(5 | 6)) => {
+        // EIO 5 and ENXIO 6 have these numbers on Linux and macOS alike; on Windows 5 and 6
+        // are access denied and an invalid handle
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe
+            || (cfg!(unix) && terminal && matches!(e.raw_os_error(), Some(5 | 6))) =>
+        {
             closed.store(true, Ordering::Relaxed)
         }
         Err(e) => panic!("failed printing to {}: {e}", if to_stderr { "stderr" } else { "stdout" }),

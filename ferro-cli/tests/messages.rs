@@ -374,9 +374,28 @@ fn collect_warns_on_two_files_of_one_step_span() {
     assert!(!text(&other.stderr).contains("repeats"), "{}", text(&other.stderr));
 }
 
+/// `--type inspect` writes its dump and LAMMPS data in those formats whatever the run directory
+/// is called: `poscar_300K` names `poscar_300K.lammpstrj`, which a format taken from the name
+/// would make a POSCAR (review of 8088f9b..376dfd1)
+#[test]
+fn collect_inspect_writes_a_dump_from_a_run_directory_named_like_poscar() {
+    let d = scratch("inspect_poscar_name").join("poscar_300K");
+    std::fs::create_dir_all(&d).unwrap();
+    let md = d.join("md.out");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_md_3frames.out"), &md).unwrap();
+    let out = ferro(&["dataset", "collect", "-i", md.to_str().unwrap(), "--type", "inspect"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let dump = std::fs::read_to_string(d.join("ferro_inspect/poscar_300K.lammpstrj")).unwrap();
+    assert!(dump.starts_with("ITEM: TIMESTEP"), "{dump}");
+    let data = std::fs::read_to_string(d.join("ferro_inspect/poscar_300K.data")).unwrap();
+    assert!(data.contains("Atoms"), "{data}");
+}
+
 /// A closed stdout (`ferro traj gr ... | head -1`) does not stop the run: the progress lines
 /// are lost, the product is written and the exit code is the run's own, not a panic with 101
 /// (review 2026-11-22 D6-2). The read end is dropped before the spawn, so every write gets EPIPE.
+/// The hung-up terminal (EIO on a stream that was a terminal) needs a pty hung up mid-run and is
+/// not tested.
 #[test]
 fn a_closed_stdout_still_writes_the_products() {
     let d = scratch("closed_stdout");

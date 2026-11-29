@@ -442,15 +442,15 @@ pub fn write_numbered(
     // These store a cell but no pbc, and read back periodic along all three axes: a slab
     // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3).
     // A PDB cell written as `CRYST1 1 1 1 90 90 90` reads back as the placeholder for no cell
-    // (readers/pdb.rs), not as periodic: it gets a note of its own when any axis is periodic, as
-    // the whole cell is lost. extxyz alone is suggested, since a dump with forces or velocities
+    // (readers/pdb.rs), not as periodic: it gets a note of its own, whatever the pbc, as the
+    // whole cell is lost (a molecule in a box loses its box). extxyz alone is suggested, since a dump with forces or velocities
     // also needs its units
     if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
         let placeholder = |f: &Frame| format == Format::Pdb && f.cell.as_ref().is_some_and(|c| {
             c.lengths().iter().all(|&l| format!("{l:.3}") == "1.000")
                 && c.angles().iter().all(|&g| format!("{g:.2}") == "90.00")
         });
-        let lost = traj.frames.iter().filter(|f| placeholder(f) && f.pbc.contains(&true)).count();
+        let lost = traj.frames.iter().filter(|f| placeholder(f)).count();
         if lost > 0 {
             warnings.push(Notice::note(None, format!(
                 "{lost} of {} frames have a 1 x 1 x 1 cubic cell, written as CRYST1 1 1 1 90 90 90, \
@@ -476,12 +476,15 @@ pub fn write_numbered(
     // 2026-11-22 D3-4). A CIF can name dozens of sites: the first few met are named, the rest
     // counted
     if format == Format::LammpsDump {
+        // The Vec keeps the order met, the set answers membership: a Vec search per atom is
+        // labels x atoms x frames comparisons on a long trajectory
         let mut lost: Vec<&str> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         for l in traj.frames.iter()
             .flat_map(|f| f.atoms())
             .filter_map(|a| a.label.filter(|l| *l != a.element && crate::dump_name(a) == a.element))
         {
-            if !lost.contains(&l) {
+            if seen.insert(l) {
                 lost.push(l);
             }
         }
@@ -782,16 +785,16 @@ mod tests {
         }
 
         // A 1 x 1 x 1 cubic PDB cell is the placeholder for no cell: it reads back F F F, not
-        // T T T. A molecule (F F F) loses nothing; a periodic frame loses its whole cell
+        // T T T. A molecule (F F F) loses its box, a slab its whole cell: one note each, no pbc
+        // note beside it
         let mut molecule = one_atom_traj();
-        molecule.frames[0].pbc = [false; 3];
         molecule.frames[0].cell = Some(Cell::from_lengths_angles(1.0, 1.0, 1.0, 90.0, 90.0, 90.0).unwrap());
-        let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
-        assert!(made.warnings.is_empty(), "{:?}", made.warnings);
-        molecule.frames[0].pbc = [true, true, false];
-        let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
-        assert_eq!(made.warnings.len(), 1, "{:?}", made.warnings);
-        assert!(made.warnings[0].message.contains("placeholder for no cell"), "{:?}", made.warnings);
+        for pbc in [[false; 3], [true, true, false]] {
+            molecule.frames[0].pbc = pbc;
+            let made = write(&molecule, &dir.join("m.pdb"), &WriteOptions::default()).unwrap();
+            assert_eq!(made.warnings.len(), 1, "{pbc:?}: {:?}", made.warnings);
+            assert!(made.warnings[0].message.contains("placeholder for no cell"), "{:?}", made.warnings);
+        }
         // A slab written to XYZ is not pointed at POSCAR, which loses its pbc
         let made = write(&traj, &dir.join("s.xyz"), &WriteOptions::default()).unwrap();
         assert!(made.warnings[0].message.ends_with("write extxyz to keep it"), "{:?}", made.warnings);
