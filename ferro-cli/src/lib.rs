@@ -12,26 +12,24 @@
 /// stops the output on that stream; the run goes on, and later writes to it are skipped
 /// before anything is formatted. Gone is a closed pipe (EPIPE) or a terminal hung up under
 /// a run left going after the ssh session closed (EIO, ENXIO; Unix only, where the numbers mean
-/// that). The hung-up case counts only for a stream that was a terminal at its first write,
-/// checked then because a hung-up terminal may no longer answer: a failing disk under
+/// that). The hung-up case counts only for a stream that was a terminal when the run began
+/// ([`check_terminals`], called first thing in `main`, and again by the first write here):
+/// both streams are checked then, since a hung-up terminal may no longer answer, and stderr
+/// may first be written long after the ssh session closed. A failing disk under
 /// `> info.txt` also gives EIO. Any other write error (a full disk under `> info.txt`) still
 /// panics, as `println!` did: stdout may be the result there,
 /// and a cut-short file must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml`
 /// bans the std macros.
 #[doc(hidden)]
 pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
-    use std::io::{IsTerminal as _, Write as _};
+    use std::io::Write as _;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::OnceLock;
     static CLOSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
-    static TERMINAL: [OnceLock<bool>; 2] = [OnceLock::new(), OnceLock::new()];
     let closed = &CLOSED[to_stderr as usize];
     if closed.load(Ordering::Relaxed) {
         return;
     }
-    let terminal = *TERMINAL[to_stderr as usize].get_or_init(|| {
-        if to_stderr { std::io::stderr().is_terminal() } else { std::io::stdout().is_terminal() }
-    });
+    let terminal = check_terminals()[to_stderr as usize];
     let written = if to_stderr {
         std::io::stderr().write_fmt(args)
     } else {
@@ -48,6 +46,15 @@ pub fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
         }
         Err(e) => panic!("failed printing to {}: {e}", if to_stderr { "stderr" } else { "stdout" }),
     }
+}
+
+/// Whether stdout and stderr are terminals, checked once for both at the first call; see
+/// [`write_screen`].
+#[doc(hidden)]
+pub fn check_terminals() -> [bool; 2] {
+    use std::io::IsTerminal as _;
+    static TERMINAL: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
+    *TERMINAL.get_or_init(|| [std::io::stdout().is_terminal(), std::io::stderr().is_terminal()])
 }
 
 /// `println!` that outlives a closed stdout; see [`write_screen`].

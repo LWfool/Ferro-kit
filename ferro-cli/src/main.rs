@@ -74,6 +74,8 @@ enum Command {
 }
 
 fn main() {
+    // Before a terminal can hang up under a long run (see write_screen)
+    ferro::check_terminals();
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
     let result = run();
     // A product replaced is said out loud, also when the run failed after writing it
