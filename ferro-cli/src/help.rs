@@ -894,6 +894,7 @@ Parameters:
 Output:
   <-o>/<natoms>_<formula>/     one directory per composition, e.g. 7_Al2O4Zn
                                (or one .xyz with --type nep), suffixed .train
+                               or with the --dir-suffix given, as given
   --mode by-source also writes sets_source.txt; --ratio splits into
   .train / .valid / .test.
 

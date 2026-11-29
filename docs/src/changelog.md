@@ -26,6 +26,9 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- `ferro dataset merge --mode shuffle --dir-suffix EXT` names its set with `EXT` as given, as
+  `--mode by-source` and the screen line do: `--dir-suffix .foo` used to write `<name>.foo.train`,
+  and `--dir-suffix .db` `<name>.train`.
 - `ferro-py job` and `ferro-py conv` refuse a job directory that already holds files they do not
   write (an earlier run's `OUTCAR` or `pw.out`; dotfiles such as `.DS_Store` aside), or a file where a
   job directory goes, before writing anything; they used to write the new
