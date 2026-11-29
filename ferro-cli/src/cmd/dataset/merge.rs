@@ -173,12 +173,17 @@ fn merge_group(
         String::new()
     };
     let dest = out_root.join(format!("{name}{suffix}"));
+    // A forced --dir-suffix names the set as given, as the screen line and by-source do:
+    // through split_targets `.foo` became `.foo.train` and `.db` was stripped (review 2026-11-22
+    // D5-1, user decision). A name split_targets keeps (`.train`) still goes through write_split
+    let as_given = args.dir_suffix.is_some() && split_targets(&dest, &split) != [dest.clone()];
     // Merging into the root of an earlier merge names the new set like that one, an input.
     // The name needs the composition, so this is checked per group, before writing
     let targets = match args.mode {
         MergeMode::BySource => vec![dest.clone()],
-        MergeMode::Shuffle if args.out_type.stress_key().is_none() => split_targets(&dest, &split),
-        MergeMode::Shuffle => Vec::new(),
+        MergeMode::Shuffle if args.out_type.stress_key().is_some() => Vec::new(),
+        MergeMode::Shuffle if as_given => vec![dest.clone()],
+        MergeMode::Shuffle => split_targets(&dest, &split),
     };
     refuse_writing_over_inputs(&targets, inputs)?;
 
@@ -206,15 +211,20 @@ fn merge_group(
             let order = shuffle_order(all.n_frames(), seed);
             let mixed = all.subset(&order);
             outln!("  shuffled with seed {seed}");
-            write_split(
-                &mixed,
-                &dest,
-                Path::new(&format!("{name}{suffix}")),
-                &split,
-                args.out_type,
-                args.set_size,
-                args.overwrite,
-            )?;
+            if as_given {
+                let written = write_as(&mixed, &dest, args.out_type, args.set_size, args.overwrite)?;
+                outln!("  -> {}", written.display());
+            } else {
+                write_split(
+                    &mixed,
+                    &dest,
+                    Path::new(&format!("{name}{suffix}")),
+                    &split,
+                    args.out_type,
+                    args.set_size,
+                    args.overwrite,
+                )?;
+            }
         }
         MergeMode::BySource => {
             // Never mixed across systems: each is shuffled on its own and cut into
@@ -409,6 +419,34 @@ mod tests {
             let mut got = check_ids(&first);
             got.sort();
             assert_eq!(got, vec![0, 1], "{mode}: the input was rewritten");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A forced `--dir-suffix` names the shuffled set as given, as by-source does: `.foo` used
+    /// to become `.foo.train` and `.db` was stripped (review 2026-11-22 D5-1)
+    #[test]
+    fn a_forced_dir_suffix_is_used_as_given() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: MergeCmd,
+        }
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ferro_merge_as_given_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        ferro_io::write_deepmd_npy(&id_system(&[0, 1], &[0, 1, 2]), &root.join("in/x")).unwrap();
+        for (k, mode) in ["shuffle", "by-source"].iter().enumerate() {
+            for suffix in [".foo", ".db"] {
+                let (input, out) = (root.join("in/x"), root.join(format!("out{k}{suffix}")));
+                let argv = ["merge", "-i", input.to_str().unwrap(), "-o", out.to_str().unwrap(),
+                            "--mkdir", "--mode", mode, "--dir-suffix", suffix];
+                assert_eq!(run_merge(&Wrap::try_parse_from(argv).unwrap().cmd).unwrap(), 0);
+                let names: Vec<String> = std::fs::read_dir(&out).unwrap()
+                    .map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+                assert!(names.len() == 1 && names[0].ends_with(suffix) && !names[0].ends_with(".train"),
+                        "{mode} {suffix}: {names:?}");
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }
