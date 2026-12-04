@@ -438,7 +438,8 @@ composition.
 
 Files are ordered by their first step number (CP2K's `MD| Step number`, pw.x's `Entering
 Dynamics` iteration, which a restarted md continues), and each keeps its own
-internal order. Sorting every frame globally would look more thorough, but a run
+internal order. A file with no step number (a pw.x restart killed before it printed
+one) goes after the numbered ones. Sorting every frame globally would look more thorough, but a run
 restarted without a checkpoint numbers its steps from zero again, and a global
 sort would then interleave two real trajectories. The worst case here degrades
 to "concatenate in file order", which is no worse than not sorting at all.
@@ -457,9 +458,9 @@ sets/run1  (2 file(s), 1021 frames)
 Two files with the same span, the same number of frames and the same first frame (energy
 and positions) are one run collected twice (a copied or renamed log). Their frames are
 still both kept, and a `FerroWarning` on the second names the first, so you can leave one
-out. The span alone does not decide it: vasprun.xml and QE MD steps are numbered by ferro
-from 1 / 0, and an OUTCAR or a CP2K run restarted without a checkpoint counts from the
-start again, so two restarts of equal length share a span with different frames.
+out. The span alone does not decide it: vasprun.xml steps are numbered by ferro from 1, and
+an OUTCAR, a pw.x md or a CP2K run restarted without a checkpoint counts from the start
+again, so two restarts of equal length share a span with different frames.
 
 Two files of **different composition** in one directory are an error naming both
 files, not a frame-dropping event: a `type.raw` is written once per directory, so

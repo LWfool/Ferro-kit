@@ -289,7 +289,7 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
     stats.version_note = version_note(stats.version.as_deref());
 
     let is_anchor = |l: &str| l.trim() == "Self-consistent Calculation";
-    let mut steps = Steps { frames: Vec::new(), header: None, k: 0, next_step: 0, first_last: None, is_md, has_stress };
+    let mut steps = Steps { frames: Vec::new(), header: None, k: 0, next_step: None, first_last: None, is_md, has_stress };
     // Lines from the previous step's anchor (or the start of the file) on; `base` is
     // the file line number of window[0], `pending` the anchor whose step waits
     let mut window: Vec<String> = Vec::new();
@@ -351,8 +351,9 @@ struct Steps {
     header: Option<(usize, f64, Matrix3<f64>, Sites)>,
     /// Index of the next step
     k: usize,
-    /// The step number the next step takes when its window prints none
-    next_step: i64,
+    /// The step number the next step takes when its window prints none; unknown before the
+    /// first number printed
+    next_step: Option<i64>,
     /// First and last step number met, for `AimdStats::steps`
     first_last: Option<(i64, i64)>,
     is_md: bool,
@@ -370,16 +371,21 @@ impl Steps {
         // printed after this step's forces as it moves on, so this step is N - 1. A restarted
         // md reads istep back from its restart file and goes on counting (dynamics_module.f90,
         // QE develop 2025), which counting the steps here lost (review 2026-11-22 D2-7, user
-        // decision). A window that prints none (a run cut off) follows the step before.
+        // decision). A window that prints none (a run cut off) follows the step before; with no
+        // step before, its number is unknown, not 0: a restart cut off before its first number
+        // would sort before the run it continues (review of a319386)
         let step = (a..lines.len())
             .find_map(|i| {
                 let rest = lines[i].trim_start().strip_prefix("Entering Dynamics")?;
                 rest.split('=').nth(1)?.split_whitespace().next()?.parse::<i64>().ok()
             })
-            .map_or(self.next_step, |n| n - 1);
-        self.next_step = step + 1;
-        // The span the file covers, every step counted, as cp2k_md records it
-        self.first_last = Some((self.first_last.map_or(step, |(f, _)| f), step));
+            .map(|n| n - 1)
+            .or(self.next_step);
+        self.next_step = step.map(|s| s + 1);
+        // The span the file covers, every step numbered, as cp2k_md records it
+        if let Some(step) = step {
+            self.first_last = Some((self.first_last.map_or(step, |(f, _)| f), step));
+        }
         let (nat, alat, cell, atoms) = self.header.as_mut().expect("the header is read at the first anchor");
         let (nat, alat) = (*nat, *alat);
         let hi = lines.len();
@@ -433,7 +439,7 @@ impl Steps {
         frame.set_forces(forces)?;
         frame.stress = stress;
         if self.is_md {
-            frame.step = Some(step);
+            frame.step = step;
         }
         self.frames.push(frame);
         stats.n_kept += 1;
@@ -525,6 +531,11 @@ mod tests {
         // vc-md prints `it = N`
         let (traj, st) = parse_qe_out(&fixture("qe75_vcmd.out")).unwrap();
         assert_eq!((traj.frames[4].step, st.steps), (Some(4), Some((0, 4))));
+        // A window with no number and none before it is unknown, not step 0 (review of a319386)
+        let text = fixture("qe75_md.out").replacen("Entering Dynamics:    iteration =     1\n", "\n", 1);
+        let (traj, st) = parse_qe_out(&text).unwrap();
+        assert_eq!(traj.frames.iter().map(|f| f.step).collect::<Vec<_>>(), [None, Some(1), Some(2), Some(3), Some(4)]);
+        assert_eq!(st.steps, Some((1, 4)));
     }
 
     #[test]

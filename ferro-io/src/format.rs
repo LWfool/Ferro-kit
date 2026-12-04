@@ -285,14 +285,17 @@ pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)>
     let format = Format::detect(path)?;
     read_as(path, format, opts).map_err(|e| {
         // A POSCAR / CONTCAR prefix wins over the extension, so ferro's own `POSCAR_left.cif`
-        // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7)
+        // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7) by its
+        // label, which is not the extension for most formats (`.data` is `lammps/data`)
         let ext = path.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
-        match Format::from_name(Path::new(&format!("x.{ext}"))) {
-            Some(other) if format == Format::Poscar && other != Format::Poscar => e.context(format!(
+        let other = Format::from_name(Path::new(&format!("x.{ext}")))
+            .filter(|&o| format == Format::Poscar && o != Format::Poscar);
+        match other.and_then(|o| Format::LABELS.iter().find(|(_, f)| *f == o)) {
+            Some(&(label, other)) => e.context(format!(
                 "{} was read as a POSCAR for its name; if it is {} (its extension), say so \
-                 (CLI: --format-in {ext}, Python: format=\"{ext}\")",
+                 (CLI: --format-in {label}, Python: format=\"{label}\")",
                 path.display(), other.name())),
-            _ => e,
+            None => e,
         }
     })
 }
@@ -925,6 +928,12 @@ mod tests {
         let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
         assert!(e.contains("--format-in cif") && e.contains("format=\"cif\""), "{e}");
         assert_eq!(read_as(&path, Format::Cif, &ReadOptions::default()).unwrap().0.n_frames(), 1);
+
+        // The hint gives the label --format-in takes, not the extension (review of a319386)
+        let path = dir.join("POSCAR_left.data");
+        write_one(&one_atom_traj(), &path, Format::LammpsData, &WriteOptions::default()).unwrap();
+        let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
+        assert!(e.contains("--format-in lammps/data") && e.contains("format=\"lammps/data\""), "{e}");
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,

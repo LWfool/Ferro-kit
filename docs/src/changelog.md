@@ -228,15 +228,18 @@ command line alike; regenerate it rather than migrating it.
 - Analysis tables: a `\r` in a header line starts a new `#` line, as `\n` does.
 - QE pw.x md / vc-md output: `step` is pw.x's own step (its `Entering Dynamics` number minus 1).
   A restarted md continues pw.x's numbering, so `dataset collect` now orders restart segments by
-  it; they used to all start at 0 and fell back to file order.
+  it; they used to all start at 0 and fell back to file order. A step before the first number
+  pw.x prints (a run killed that early) has no step, and `collect` puts a file with no step
+  number after the numbered ones.
 - QE and CP2K input: a species / kind named as its element (`O`, `Fe`) no longer becomes a site
   label, as the pw.x and CP2K output readers already read it; `Fe1` / `O_b` still do. A CIF written
   from such an input names its sites `O1`, `O2`, … instead of `O`, `O_2`, ….
 - A file named `POSCAR_*` / `CONTCAR_*` with another format's extension (`POSCAR_left.cif`) is
-  still read as a POSCAR; when that fails, the error now names `--format-in` / `format=`.
+  still read as a POSCAR; when that fails, the error now names `--format-in` / `format=` with the
+  format's label (`lammps/data`).
 - `-o` that does not exist yet and looks like a file (`result.csv`, `out.extxyz`, `POSCAR`) is
   refused by every command, `--mkdir` or not; only `convert` refused it, the others made a
-  directory of that name.
+  directory of that name. End it with `/` (`-o train.data/`) to have a directory of that name.
 
 ### Code review fixes (2026-11-13)
 

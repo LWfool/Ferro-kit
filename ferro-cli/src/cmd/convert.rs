@@ -79,20 +79,20 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     let start = args.start.unwrap_or(0);
     Trajectory::check_selection(start, args.end, args.stride, args.number)?;
     crate::batch::check_suffix(args.suffix.as_deref())?;
-    // The old habit `-o out.extxyz` would now make a directory of that name, and the
-    // reader of out.extxyz meets "is a directory" far from the command that did it.
-    // Only a -o yet to be made: an existing directory of any name is used as it is. The test is
-    // `outpath::ensure_dir`'s; checked here too for the hint that fits convert
     // An existing file is no directory to write into: said before a long trajectory is read,
     // not after (review 2026-11-22 D6-4), in `outpath::ensure_dir`'s words. A -o under a file
     // (`notes.txt/out`) or a dangling link still waits for ensure_dir (review of 9147a33)
     if dir.exists() && !dir.is_dir() {
         bail!("-o '{}' exists and is not a directory", dir.display());
     }
+    // The old habit `-o out.extxyz` would now make a directory of that name, and the
+    // reader of out.extxyz meets "is a directory" far from the command that did it.
+    // Only a -o yet to be made: an existing directory of any name is used as it is. The test is
+    // `outpath::ensure_dir`'s; checked here too for the hint that fits convert
     if !dir.exists() && crate::outpath::looks_like_a_file(dir) {
         bail!(
             "-o is the output directory, and '{}' looks like a file name; products are named \
-             after the input, e.g. `-o {} --format-out {ext}`",
+             after the input, e.g. `-o {} --format-out {ext}` (a directory of that name: end it with /)",
             dir.display(),
             dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).display()
         );

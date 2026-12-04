@@ -457,9 +457,10 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
     // A restart overlaps by a few steps; two files of one span, frame count and first frame
     // are one run collected twice (a copied or renamed log), and their frames are not
     // de-duplicated either (review 2026-11-13, doubtful item turned fix). The span alone is
-    // not enough: vasprun.xml and QE number the steps themselves from 1 / 0, an OUTCAR and a
-    // CP2K run restarted without a checkpoint count from the start again, so two equal-length
-    // restarts share a span with different frames (review of the first version)
+    // not enough: ferro numbers vasprun.xml's steps itself from 1, and an OUTCAR, a pw.x md and
+    // a CP2K run restarted without a checkpoint count from the start again, so two equal-length
+    // restarts share a span with different frames (review of the first version; pw.x's own
+    // numbers since review 2026-11-22 D2-7)
     for (k, (path, traj, st)) in parts.iter().enumerate() {
         let Some((a, b)) = st.steps else { continue };
         let same = |t: &Trajectory, s: &AimdStats| {

@@ -24,8 +24,12 @@ use anyhow::{bail, Result};
 /// `CONTCAR` with or without an extension (review 2026-11-22 D6-3). Not `Format::from_name`'s
 /// prefix rule, which reads POSCAR_frames as a POSCAR too: `-o poscars` / `-o POSCAR_frames`
 /// are natural directory names (review of 785aaf6). A `.csv`, the old habit of analysis
-/// commands, counts too.
+/// commands, counts too. A trailing `/` says it is a directory (`-o train.data/`), the way out
+/// the refusal names (review of a319386).
 pub fn looks_like_a_file(dir: &Path) -> bool {
+    if dir.to_string_lossy().ends_with(std::path::is_separator) {
+        return false;
+    }
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
     let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
     let ext = dir.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -48,7 +52,8 @@ pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     }
     if looks_like_a_file(dir) {
         bail!("-o is the output directory, and '{}' looks like a file name; products are named \
-               by the command (see its Output section)", dir.display());
+               by the command (see its Output section). A directory of that name: end it with /",
+              dir.display());
     }
     if !mkdir && !approved(dir)? {
         bail!("no output directory: '{}' was not created", dir.display());
@@ -155,6 +160,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         let d = tmp("named").join("POSCAR_frames");
         ensure_dir(&d, true).unwrap();
+        // A trailing / makes it a directory (review of a319386)
+        let d = tmp("named").join("train.data/");
+        ensure_dir(&d, true).unwrap();
+        assert!(d.is_dir());
         let _ = std::fs::remove_dir_all(tmp("named"));
     }
 

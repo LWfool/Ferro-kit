@@ -70,7 +70,9 @@ pub fn group_name(traj: &Trajectory) -> String {
 ///
 /// `parts` are the files of one run directory; `view` gives each one's path, frames
 /// and first MD step. The parts are sorted in place by first step, then path, with
-/// each file keeping its own frame order: a global sort by step looks more
+/// each file keeping its own frame order; a part with no step number goes after the
+/// numbered ones, by path (a restart cut off before it printed one would otherwise
+/// go before the run it continues; user decision, review of a319386): a global sort by step looks more
 /// thorough, but a restart that counts from 0 again would interleave two real
 /// trajectories, which is worse than not sorting; the worst case here is
 /// concatenating by file name. Every part must hold the composition of the first —
@@ -88,7 +90,7 @@ pub fn stitch_segments<T>(
 ) -> ferro_core::Result<(Trajectory, Vec<String>)> {
     parts.sort_by(|a, b| {
         let ((pa, _, sa), (pb, _, sb)) = (view(a), view(b));
-        (sa, pa).cmp(&(sb, pb))
+        (sa.is_none(), sa, pa).cmp(&(sb.is_none(), sb, pb))
     });
     let Some(first) = parts.first() else {
         return Ok((Trajectory::new(), Vec::new()));
@@ -265,8 +267,8 @@ mod tests {
         }
         let (all, sources) = stitch_segments(&mut parts, view).unwrap();
         let xs: Vec<f64> = all.frames.iter().map(|f| f.positions()[0].x).collect();
-        assert_eq!(xs, [0.0, 1.0, 2.0], "no step sorts first, then by first step");
-        assert_eq!(sources, ["c.out", "a.out", "b.out"]);
+        assert_eq!(xs, [1.0, 2.0, 0.0], "by first step, then no step");
+        assert_eq!(sources, ["a.out", "b.out", "c.out"]);
 
         parts.push((Path::new("run/d.out").to_path_buf(), traj_of(&["O", "Al", "Al"]), Some(300)));
         let msg = stitch_segments(&mut parts, view).unwrap_err().to_string();
