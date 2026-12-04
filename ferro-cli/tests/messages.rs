@@ -386,7 +386,8 @@ fn collect_inspect_writes_a_dump_from_a_run_directory_named_like_poscar() {
     let out = ferro(&["dataset", "collect", "-i", md.to_str().unwrap(), "--type", "inspect"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let dump = std::fs::read_to_string(d.join("ferro_inspect/poscar_300K.lammpstrj")).unwrap();
-    assert!(dump.starts_with("ITEM: TIMESTEP"), "{dump}");
+    // a dump, not a POSCAR; it opens with ITEM: UNITS since review 2026-11-22 D3-10
+    assert!(dump.starts_with("ITEM: ") && dump.contains("\nITEM: TIMESTEP\n"), "{dump}");
     let data = std::fs::read_to_string(d.join("ferro_inspect/poscar_300K.data")).unwrap();
     assert!(data.contains("Atoms"), "{data}");
 }
