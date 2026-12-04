@@ -43,10 +43,13 @@ def test_help_pages_match_parsers(make_parser, text):
 
 def option_blocks(text):
     """The Parameters section as one list of lines per option: its line and the lines continuing it."""
-    section = text.split("Parameters:\n", 1)[1].split("\n\n", 1)[0]
+    # The section runs to the next heading (a line not indented), past any blank line; an option
+    # starts in the first column (indent 2, or 6 with no short name), so a continuation that
+    # starts with "-" in the description column is not taken for one
+    section = re.split(r"\n(?=\S)", text.split("Parameters:\n", 1)[1], maxsplit=1)[0]
     blocks = []
     for line in section.splitlines():
-        if line.lstrip().startswith("-"):
+        if re.match(r" {2,7}-", line):
             blocks.append([line])
         elif blocks:
             blocks[-1].append(line)
@@ -58,7 +61,8 @@ def test_every_default_on_a_page_is_argparse_s_default(make_parser, text):
     # As help_sync's every_default_on_a_page_is_clap_s_default (review 2026-11-22 D7-8): an option
     # argparse gives a default shows it as [x]; one without (None) or a switch is not checked, its
     # [x] describes what the code does without it. Except a None whose default is a constant in
-    # code, compared with that constant (conv analyze's thresholds)
+    # code, compared with that constant (conv analyze's thresholds). Today that leaves --charge
+    # (job, conv) and conv analyze's four thresholds: most options default to None
     from ferro.jobs import conv
     constants = {f"--{k.replace('_', '-')}": v for k, v in conv.THRESHOLDS.items()} \
         if make_parser is cli.conv_analyze_parser else {}
@@ -76,7 +80,8 @@ def test_every_default_on_a_page_is_argparse_s_default(make_parser, text):
         written = [m.group(1) for line in block if (m := re.search(r"  \[([^]]*)\]$", line.rstrip()))]
         assert written, f"{longs[0]} has the default {d!r} but its line shows none"
         w = written[-1]
-        same = w == str(d) or (isinstance(d, (int, float)) and re.fullmatch(r"[-+.\deE]+", w) and float(w) == d)
+        number = r"[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?"
+        same = w == str(d) or (isinstance(d, (int, float)) and re.fullmatch(number, w) and float(w) == d)
         assert same, f"{longs[0]} shows [{w}] but the default is {d!r}"
     assert set(constants) <= seen, "an entry of the constants table matches no option"
 

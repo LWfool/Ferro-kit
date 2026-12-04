@@ -1,7 +1,8 @@
 //! `tests/plot_products/` holds real products of these commands, which ferro-py's pytest draws
 //! with every figure of `ferro-py plot`. Their column lines must stay what the commands write
-//! today: a renamed column otherwise leaves pytest green on the stale copy (review 2026-11-22
-//! D7-7). When this fails, regenerate the products with the commands below.
+//! today, and so must the parts of the `#` header that `ferro.plot.common.read_header` reads: a
+//! renamed column otherwise leaves pytest green on the stale copy (review 2026-11-22 D7-7).
+//! When this fails, regenerate the products with the commands below.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,16 +20,38 @@ const RUNS: &[(&[&str], &[&str])] = &[
      &["network_qn.csv", "network_coordination.csv", "network_linkage.csv"]),
 ];
 
-/// The first line that is not a `#` comment: the column names.
-fn columns(path: &Path) -> String {
+/// What ferro-py's plot reads besides the data: the keys of the `key = value` lines before
+/// `[inputs]` (as `read_header` splits them), `[inputs]`'s column line and the data's column
+/// line. Values are left out, so a product is stale only when a name changes.
+fn shape(path: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    text.lines().find(|l| !l.starts_with('#')).unwrap_or_default().to_string()
+    let header: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("# ")).collect();
+    let mut out = Vec::new();
+    for (i, line) in header.iter().enumerate() {
+        if *line == "[inputs]" {
+            out.push(format!("[inputs] {}", header.get(i + 1).unwrap_or(&"").split_whitespace().collect::<Vec<_>>().join(" ")));
+            break;
+        }
+        if let Some((key, _)) = line.split_once('=') {
+            out.push(format!("key {}", key.trim()));
+        }
+    }
+    out.push(format!("columns {}", text.lines().find(|l| !l.starts_with('#')).unwrap_or_default()));
+    out
 }
 
 #[test]
 fn kept_plot_products_have_today_s_columns() {
+    // Removed when the test ends, failed or not
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
     let out: PathBuf = std::env::temp_dir().join(format!("ferro_plot_products_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
+    let _cleanup = Cleanup(out.clone());
     for (args, names) in RUNS {
         let run = Command::new(env!("CARGO_BIN_EXE_ferro"))
             .args(*args)
@@ -38,14 +61,21 @@ fn kept_plot_products_have_today_s_columns() {
         assert!(run.status.success(), "ferro {}: {}", args.join(" "), String::from_utf8_lossy(&run.stderr));
         for name in *names {
             assert_eq!(
-                columns(&out.join(name)),
-                columns(&Path::new(PRODUCTS).join(name)),
-                "tests/plot_products/{name} is stale: regenerate it with `ferro {} -i {TRAJ}`",
+                shape(&out.join(name)),
+                shape(&Path::new(PRODUCTS).join(name)),
+                "tests/plot_products/{name} is stale: regenerate it with \
+                 `ferro {} -i {TRAJ} -o <dir> --mkdir` and copy <dir>/{name} there",
                 args.join(" ")
             );
         }
     }
-    let kept = std::fs::read_dir(PRODUCTS).unwrap().count();
-    assert_eq!(kept, RUNS.iter().map(|(_, n)| n.len()).sum::<usize>(), "a kept product no command here writes");
-    let _ = std::fs::remove_dir_all(&out);
+    // Names, not a count of entries: a .DS_Store left by Finder is no product
+    let mut kept: Vec<String> = std::fs::read_dir(PRODUCTS).unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".csv"))
+        .collect();
+    kept.sort();
+    let mut listed: Vec<String> = RUNS.iter().flat_map(|(_, n)| n.iter().map(|n| n.to_string())).collect();
+    listed.sort();
+    assert_eq!(kept, listed, "a kept product no command here writes, or one missing");
 }
