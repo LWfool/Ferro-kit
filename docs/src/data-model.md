@@ -77,8 +77,9 @@ is an error in both directions.
 A frame has no total charge or spin multiplicity: no file format ferro reads records them per
 frame, and a job generator takes them as its own options (`ferro-py job --charge`).
 
-`temperature` and `step` are filled by the MD readers in the table below and are `None` for
-everything else (a POSCAR, a CIF, a relaxation). They live on the frame rather
+`temperature` and `step` are filled by the readers in the table below and are `None` for
+everything else (a POSCAR, a CIF). Those readers fill `step` whatever the run: a relaxation
+read from an OUTCAR or a dump has its ionic step or timestep too. They live on the frame rather
 than in arrays beside the trajectory because they are per-frame quantities:
 `select` / `--stride` must carry them along, and a parallel array would shift out
 of step with the frames without any error.
@@ -89,7 +90,7 @@ What fills them:
 |---|---|---|
 | CP2K out | `MD\| Temperature [K]`, the instantaneous column | `MD\| Step number` |
 | VASP OUTCAR | the value in `(temperature X K)` — despite the label it is the *ionic* temperature | ionic iteration |
-| QE pw.x out (`md`, `vc-md`) | — | pw.x's own `Entering Dynamics` number minus 1, so the first step of a run is 0 and a restarted md goes on from where the last one stopped |
+| QE pw.x out (`md`, `vc-md`) | — | pw.x's own `Entering Dynamics` number minus 1, so the first step of a run is 0 and a restarted md goes on from where the last one stopped; `None` before the first number printed |
 | LAMMPS dump | — | `ITEM: TIMESTEP` |
 | vasprun.xml | **derived**: `T = 2·E_kin/(3N·k_B)` from `<i name="kinetic">`, because the format does not print it | — |
 | extxyz | `Temperature=` when present (read only; the writer never emits it) | — |
