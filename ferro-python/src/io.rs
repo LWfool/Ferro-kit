@@ -208,7 +208,8 @@ fn read_output(
 
 /// Write a table in the format of ferro's other analysis products (`# ` metadata lines, a
 /// header, the data; NaN is written as an empty field). `columns` is
-/// `[(name, list of numbers or of strings)]`, all of the same length.
+/// `[(name, list of numbers or of strings)]`, all of the same length. A column of booleans
+/// (Python's or numpy's) is refused.
 #[pyfunction]
 #[pyo3(signature = (path, columns, meta = Vec::new()))]
 fn write_table(path: &str, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Vec<String>) -> PyResult<()> {
@@ -217,11 +218,17 @@ fn write_table(path: &str, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Vec<S
         table.meta_line(line);
     }
     for (name, values) in columns {
-        // A bool extracts as a number and was written as 1 / 0 (review 2026-11-22 D7-10). numpy's
-        // bool is not a Python bool, so its type name is checked too
+        // A bool extracts as a number and was written as 1 / 0 (review 2026-11-22 D7-10). An
+        // array (numpy, pandas) is judged once by its dtype; a list element by element, numpy's
+        // bool scalar by its type name, as it is not a Python bool. A bool inside anything else
+        // (a list of 0-d arrays, an object array) still goes through as a number
         let is_bool = |x: &Bound<'_, PyAny>| x.is_instance_of::<pyo3::types::PyBool>()
             || x.get_type().name().is_ok_and(|n| n.to_str().is_ok_and(|n| n == "bool" || n == "bool_"));
-        if values.try_iter().is_ok_and(|mut it| it.any(|x| x.is_ok_and(|x| is_bool(&x)))) {
+        let bools = match values.getattr("dtype") {
+            Ok(dtype) => dtype.getattr("kind").is_ok_and(|k| k.extract::<String>().is_ok_and(|k| k == "b")),
+            Err(_) => values.try_iter().is_ok_and(|mut it| it.any(|x| x.is_ok_and(|x| is_bool(&x)))),
+        };
+        if bools {
             return Err(pyerr(format!("column {name}: booleans are not written; give numbers or strings")));
         }
         if let Ok(v) = values.extract::<Vec<f64>>() {

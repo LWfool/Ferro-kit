@@ -137,7 +137,8 @@ in-place restart counts.
 
 Writes a CSV in the layout of every other ferro product: `# `-prefixed `meta` lines, a header,
 the data; NaN becomes an empty field.  `columns` is a list of `(name, values)`, each column all
-numbers or all strings, all of the same length.
+numbers or all strings, all of the same length.  A column of booleans (Python's or numpy's) is
+refused rather than written as 1 / 0.
 
 ### Building blocks for input generation
 
