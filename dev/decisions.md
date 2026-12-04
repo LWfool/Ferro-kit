@@ -168,6 +168,13 @@ A3-M-1 / A3-M-2 / A4-M-3 与 A5-M7 一并挂起，随重写修。
 - **D4-3 第一壳层截断取两峰之间的最小值**（2026-11-28 用户定，`md/shell.rs`）：原规则「峰后 3 Å 内的全局最低点」在 g(r) 仍下降时取到搜索末格（depth < 0.5 静默采用），还会越过真谷取更远处更低的点。改为：第一峰仍取 0.10 Å 滑动平均的全局最高点；**第二峰从 g 降到 1 以下、再回到 1 处开始**，谷取两者之间的最低点（零平台仍取最长零段中点）；回不到 1 即无谷、报错要数值，唯一例外是延伸到末端的零空隙（干净间隙）。**平滑保留**（用户提议去掉，未采纳：会退回 C3-1 单格尖峰当第一峰、43Z43P15A Al-O 峰尾零星零格当空隙两个实测 bug）。界线用 1 而非计划里「谷后回升 0.05」（用户先认可了 0.05）：单帧 `5Al_0003_1500K_f394` 的 Al-O 第一峰被噪声劈成 9.2 / 8.3 两个驼峰、凹口 1.64，0.05 判据把截断放进凹口（1.771 Å，CN 1.7 对 5.0）；「先降到峰高一半以下」也挡不住。四个真实 fixture 十组截断与改前逐位相同。同做法：MDSuite 先 Savitzky–Golay 平滑、找峰、在两峰之间取最小值。已知局限：第二峰不过 1 的体系（高温液体渐近趋 1）会报错。
 - **D5-1 merge 的 `--dir-suffix` 原样作目标名**（2026-11-29 用户定，`cmd/dataset/merge.rs`）：shuffle 模式给了 `--dir-suffix`、而 `split_targets` 会改掉这个名字时（`.foo` 加成 `.foo.train`、`.db` 被剥），按 `{name}{suffix}` 原样写，与屏幕首行、by-source 一致；`.train` 等划分后缀仍走 `write_split`（旧划分残留检查照旧）。被否的方案：只收划分后缀、其余报错。
 - **D8-1 radius 回稠密网格**（2026-11-29 用户定，`md/cube_radius.rs`）：球覆盖的体素多，逐帧 HashMap 比稠密网格重 7 倍、慢 2 倍（200³、`--radius 1.5`：2.84 GB / 1.8 s 对 396 MB / 1.1 s）。被否的方案：按体素数自适应切换。提交后审查（386d77a）指出逐帧一张网格 × 2 倍线程数在体素上限附近仍到几十 GB、且每帧清零整张网格，先改为每线程一张网格（5ad19ad），再审指出仍随线程数增长（64 线程 51 GB）且固定分段无法再平衡，最终改为**全部线程共用一张 `AtomicU64` 计数网格、逐帧分派**（988fa11；计数是整数，相加顺序不改产物的任何一位；上限处共 1.6 GB，与线程数无关）。density / velocity / force 仍是稀疏。
+- **2026-11-22 审查低级的用户定**（2026-12-04，批 1–6，`a319386` 等，逐条见 `plan/review-2026-11-22.md`）：
+  - **D3-10 dump 不写 `ITEM: UNITS`**（定不改，`2c9cfb6` 由 `789be97` 撤回）：MDAnalysis 的 LAMMPSDUMP reader 要求首行是 `ITEM: TIMESTEP`；只有坐标的 dump 也会记下随手给的 `--units`，之后用另一个读就报冲突。ferro 目前写的 dump 只有轨迹、不带力和速度，省一个读回时的 `--units` 不值。
+  - **D6-8 `--stride 0` 的报错不加 `--`**（结案）：库报错一律用不带 `--` 的参数名（`al6`、`f-max`），取值范围只由 `FilterParams::validate` 管（C-2），CLI 不另套一层。
+  - **D2-3 物种名等于元素时不填 label**：QE / CP2K 输入与输出 reader 统一；`Fe1` 这类才是 label。CIF reader 未动（站点名本身就是 label）。
+  - **D2-7 QE md 步号取 pw.x 的 `iteration`**：QE develop `dynamics_module.f90` 的 `verlet` 从 `md` 重启文件读回 `istep`，续算接着编号；ferro 自数时多段都从 0 起，collect 排段退化为文件序。vc-md 读 `it = N`（续算是否续号未核，读打印值不劣于自数）。
+  - **D6-5 像文件名的 `-o` 一律拒**：判据（convert 原有的格式扩展名 + POSCAR/CONTCAR，另加 `.csv`）挪进 `outpath::ensure_dir`，所有命令在询问或 `--mkdir` 建目录之前拒；已存在的同名目录照用。
+  - D3-6 extxyz 照写 `charges` / `magmoms` 并在手册写明 ASE 当计算结果读；D3-7 只补报错提示；D4-5 手册注明粗 `--dr` 的偏差（实测量级）不告警；D5-11 B 留在默认 Qn 集；D6-7 帮助页补半句、不改成也编号。
 - **D8-3 主 FORCE_EVAL 按 CP2K 的 `multiple_fe_list` 定**（2026-11-29，`readers/cp2k.rs`）：用户先定「首个为 `METHOD MIXED` 时放行」（7d8856f），再审指出 CP2K 不看 METHOD，用户批准核源码后改为照搬源码（cp2k 88442da4f9 `force_env_types.F` `multiple_fe_list`，`f77_interface.F` 取 `i_force_eval(1)` 的 `&SUBSYS`）：`FORCE_EVAL_ORDER` 长度等于 `&FORCE_EVAL` 数时主为其首项；少一项时主为未列出的那个（MIXED 写 `2 3` 即首个为主）；未写时默认 `1`，两个 `&FORCE_EVAL` 时主是第二个。主不是第一个即报错（ferro 只读第一个 `&SUBSYS`）。其他长度 CP2K 自己 `CPASSERT` 中止，ferro 按首项判。
 
 ## 手册迁出（2026-10-21 瘦身 D 组）
