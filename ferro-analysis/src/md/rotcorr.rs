@@ -141,8 +141,8 @@ const ZERO_NORM2: f64 = 1e-30;
 /// each lag over all valid (molecule, origin) pairs.
 ///
 /// Returns `Err` if the trajectory has fewer than 2 frames, `max_lag` is outside
-/// `1 ..= n_frames − 1`, no atom is of the center element, or no center has a
-/// neighbor within `rcut` in any frame.
+/// `1 ..= n_frames − 1`, no atom is of the center element or of the neighbor element, or no
+/// center has a neighbor within `rcut` in any frame.
 pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Result<RotCorrResult> {
     params.validate()?;
     check_frame_spacing(traj)?;

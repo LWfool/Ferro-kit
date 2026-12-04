@@ -89,7 +89,8 @@ impl TypeParams {
     ///
     /// An element is on the left of its pairs (former or modifier) or on the right (ligand),
     /// never both: `O-O`, or `P-O` with `O-P`, used to run with its atoms counted in both roles
-    /// (review 2026-11-13 C5-2).
+    /// (review 2026-11-13 C5-2). Nor is an element both a former and a modifier (review
+    /// 2026-11-22 D5-7).
     pub fn validate(&self) -> Result<()> {
         for ((a, b), &c) in self.cutoffs.iter().chain(&self.modifier_cutoffs) {
             crate::check::positive(&format!("{a}-{b} cutoff"), c)?;

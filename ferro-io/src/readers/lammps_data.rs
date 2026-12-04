@@ -114,8 +114,11 @@ fn parse_lammps_data(content: &str, style: AtomStyle) -> Result<(Trajectory, Vec
     // LAMMPS 的段可任意排序（read_data 文档），按段名定位；段内容到下一个段头为止。
     // 段头后的 `# style` 注释被 strip_comment 去掉，布局只由调用者给的 style 决定
     let section = |name: &str| (i..lines.len()).find(|&k| strip_comment(lines[k]) == name);
-    // Type labels in place of numeric types fail as "not an integer"; say why (review 2026-11-22 D2-8)
-    let labels = if section("Atom Type Labels").is_some() {
+    // Type labels in place of numeric types fail as "not an integer"; say why (review 2026-11-22 D2-8).
+    // Only for a type that is not a number: a bad `1.5` beside a labels section is no label
+    // (review of 1d5205b)
+    let has_labels = section("Atom Type Labels").is_some();
+    let labels = |tok: &str| if has_labels && tok.parse::<f64>().is_err() {
         "; type labels (the Atom Type Labels section) are not supported, write the types as numbers"
     } else { "" };
 
@@ -134,7 +137,7 @@ fn parse_lammps_data(content: &str, style: AtomStyle) -> Result<(Trajectory, Vec
                 _ => None,
             };
             let Some((tid, mass)) = entry else {
-                bail!("line {}: Masses entry '{line}' is not 'type mass'{labels}", k + 1);
+                bail!("line {}: Masses entry '{line}' is not 'type mass'{}", k + 1, labels(parts[0]));
             };
             // An element symbol in the comment wins: "# Fe" or "# Fe ...". A comment that is not one
             // (`# oxygen`, `# Ow`) used to become the element name; the mass decides instead, with a warning
@@ -213,7 +216,7 @@ fn parse_lammps_data(content: &str, style: AtomStyle) -> Result<(Trajectory, Vec
         }
         let q = q_at.map(real).transpose()?;
         let tp = parts[tp_at].parse::<usize>().with_context(|| format!(
-            "line {lineno}: column {} '{}' is not an integer type{labels}", tp_at + 1, parts[tp_at]))?;
+            "line {lineno}: column {} '{}' is not an integer type{}", tp_at + 1, parts[tp_at], labels(parts[tp_at])))?;
         atoms_raw.push((int(0)?, tp, q, pos));
     }
     if atoms_raw.len() != n_atoms {
@@ -566,6 +569,15 @@ Atoms # full
             .replace("Masses", &format!("{labels}Masses"));
         let err = format!("{:#}", read_lammps_data(&tmp("tl2.data", &text), AtomStyle::Atomic).unwrap_err());
         assert!(err.contains("Atom Type Labels"), "{err}");
+        // A bad numeric type is no label: no hint (review of 1d5205b)
+        let text = data_with("1 15.999\n2 1.008\n", "1 1.5 0 0 0\n2 2 1 0 0\n", "atomic")
+            .replace("Masses", &format!("{labels}Masses"));
+        let err = format!("{:#}", read_lammps_data(&tmp("tl3.data", &text), AtomStyle::Atomic).unwrap_err());
+        assert!(err.contains("not an integer type") && !err.contains("Atom Type Labels"), "{err}");
+        let text = data_with("1 15.999 2\n2 1.008\n", "1 1 0 0 0\n2 2 1 0 0\n", "atomic")
+            .replace("Masses", &format!("{labels}Masses"));
+        let err = format!("{:#}", read_lammps_data(&tmp("tl4.data", &text), AtomStyle::Atomic).unwrap_err());
+        assert!(err.contains("is not 'type mass'") && !err.contains("Atom Type Labels"), "{err}");
     }
 
     /// A comment that is not an element symbol used to become the element name.

@@ -268,9 +268,17 @@ fn merge_group(
 /// per frame, a missing label is a missing key.
 fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)], out_type: OutType) -> Result<()> {
     // A system lacking a label on some of its own frames is named first: alone in its group it
-    // used to pass through to the writer (review 2026-11-22 D5-5)
+    // used to pass through to the writer (review 2026-11-22 D5-5). The whole group is skipped
+    // for it, so the others are named too (review of 1d5205b)
     for (p, t) in members {
-        refuse_partial_labels(p, t, out_type)?;
+        refuse_partial_labels(p, t, out_type).map_err(|e| {
+            let others: Vec<String> = members.iter()
+                .filter(|(q, _)| q != p).map(|(q, _)| q.display().to_string()).collect();
+            match others.is_empty() {
+                true => e,
+                false => anyhow::anyhow!("{e}; its group also holds {}", others.join(", ")),
+            }
+        })?;
     }
     let (format, checked) = out_type.all_or_none_labels();
     let lacking = |has: Has| -> Vec<&PathBuf> {
@@ -599,7 +607,11 @@ mod tests {
         partial.frames[1].stress = None;
         let one = [(PathBuf::from("in/p"), partial)];
         let err = refuse_mixed_labels(&one, OutType::Deepmd).unwrap_err().to_string();
-        assert!(err.starts_with("in/p: 1 of its 2 frames lack a virial"), "{err}");
+        assert!(err.starts_with("in/p: 1 of its 2 frames lack a virial") && !err.contains("group"), "{err}");
+        // In a group, the systems skipped with it are named (review of 1d5205b)
+        let two = [one[0].clone(), (PathBuf::from("in/q"), id_system(&[9], &[0, 1, 2]))];
+        let err = refuse_mixed_labels(&two, OutType::Deepmd).unwrap_err().to_string();
+        assert!(err.starts_with("in/p: 1 of its 2 frames") && err.ends_with("; its group also holds in/q"), "{err}");
         // NEP holds no virial all-or-none, extxyz nothing
         refuse_mixed_labels(&one, OutType::Nep).unwrap();
         refuse_mixed_labels(&one, OutType::Extxyz).unwrap();
