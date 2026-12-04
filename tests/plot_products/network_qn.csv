@@ -1,0 +1,33 @@
+# ferro v0.4.0
+# Glass Network Topology — Qn speciation, ligand types, coordination numbers
+# ------------------------------------------------------------
+# cutoffs   : Al-O=2.4  P-O=2.3  Zn-O=2.6
+# fraction  : mean over frames; sd = sample std (ddof=1) of the
+#             per-frame fraction — a spread, not a standard error
+# [inputs]
+# file             frames  atoms  mean_qn  mean_n_bo               mean_cn                 status
+# 43Z43P15A_NPT_5  5       2004   P=0.95   Al=4.12 P=3.96 Zn=3.98  Al=4.12 P=4.00 Zn=3.98  ok
+# ------------------------------------------------------------
+# table   : Qn speciation — one row per (former, Qn).
+#           n = HOMONUCLEAR connections only (P-O-P for a P), following
+#           the literature's Q^n_m / P^n_(mAl,xB): the heteronuclear ones
+#           are the m values in network_qn_partner.csv, and the TOTAL
+#           bridge count is n + Sum(m), not n.  A P-Q1 row therefore
+#           still contains phosphorus with any number of P-O-Al bridges
+# label   : structural unit, <element>-Q<n>.  NOTE this is the UNIT
+#           vocabulary; the exported trajectory labels the same site as
+#           P_2 (atom vocabulary), which is what -x/-y select on
+# former  : network former element
+# qn      : homonuclear connections on the site (the literature's n)
+# count   : occurrences summed over all frames
+# fraction: mean over frames of that frame's fraction of this former
+# sd      : sample std (ddof=1) of the per-frame fraction; a spread
+#           between snapshots, NOT a standard error — MD frames correlate
+# note    : formers described by coordination number instead (Al, …) are
+#           absent here by design; read network_coordination.csv for them
+# ------------------------------------------------------------
+file,label,former,qn,count,fraction,sd
+43Z43P15A_NPT_5,P-Q0,P,0,465,2.5000000000e-1,0.0000000000e0
+43Z43P15A_NPT_5,P-Q1,P,1,1035,5.5645161290e-1,0.0000000000e0
+43Z43P15A_NPT_5,P-Q2,P,2,355,1.9086021505e-1,0.0000000000e0
+43Z43P15A_NPT_5,P-Q3,P,3,5,2.6881720430e-3,0.0000000000e0

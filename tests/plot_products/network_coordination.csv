@@ -1,0 +1,28 @@
+# ferro v0.4.0
+# Glass Network Topology — Qn speciation, ligand types, coordination numbers
+# ------------------------------------------------------------
+# cutoffs   : Al-O=2.4  P-O=2.3  Zn-O=2.6
+# fraction  : mean over frames; sd = sample std (ddof=1) of the
+#             per-frame fraction — a spread, not a standard error
+# [inputs]
+# file             frames  atoms  mean_qn  mean_n_bo               mean_cn                 status
+# 43Z43P15A_NPT_5  5       2004   P=0.95   Al=4.12 P=3.96 Zn=3.98  Al=4.12 P=4.00 Zn=3.98  ok
+# ------------------------------------------------------------
+# table   : coordination number distribution, one row per (element, cn).
+# element : every former AND every modifier — a modifier has no Qn, so
+#           this table is the whole of what describes it
+# cn      : ligands within the cutoff, counting bridging and non-bridging
+#           alike.  NOT the same quantity as network_qn.csv's qn, which
+#           counts homonuclear connections only (P-O-P for a P)
+# fraction: denominator is that element's atom count, so it sums to 1
+#           within each element
+# ------------------------------------------------------------
+file,element,cn,count,fraction,sd
+43Z43P15A_NPT_5,Al,4,590,8.9393939394e-1,1.4172944647e-2
+43Z43P15A_NPT_5,Al,5,63,9.5454545455e-2,1.5709425268e-2
+43Z43P15A_NPT_5,Al,6,7,1.0606060606e-2,4.1494133144e-3
+43Z43P15A_NPT_5,P,4,1860,1.0000000000e0,0.0000000000e0
+43Z43P15A_NPT_5,Zn,3,114,1.2258064516e-1,4.8446797101e-2
+43Z43P15A_NPT_5,Zn,4,723,7.7741935484e-1,2.8600937803e-2
+43Z43P15A_NPT_5,Zn,5,92,9.8924731183e-2,2.3311272461e-2
+43Z43P15A_NPT_5,Zn,6,1,1.0752688172e-3,2.4043741694e-3

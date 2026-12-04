@@ -1,0 +1,20 @@
+# ferro v0.4.0
+# Mean Squared Displacement (MSD)
+# ------------------------------------------------------------
+# max lag  = half of each input's frames (see [inputs])
+# origins  = all: lag m averages frames - m origins (FFT, Calandrini 2011)
+# unwrap   = TOR for periodic inputs: minimum image in the later frame's cell (Bullerjahn 2023)
+# axes     = Cartesian x/y/z; msd = msd_x + msd_y + msd_z
+# dt       = 1000 fs
+# elements = all
+# fit      = [0.2, 0.9] of each input's lag-time axis
+# D        = slope / 6 [Ang^2/fs]; x0.1 -> cm^2/s
+# d_err    = |D(first half) - D(second half)| of the window (gmx msd)
+# [inputs]
+# file             frames  atoms  max_lag  min_origins  t_lo  t_hi  points  slope      intercept  d_ang2_per_fs  d_err      r2      species    status
+# 43Z43P15A_NPT_5  5       2004   2        3            0     2000  3       6.8712e-5  0.01862    1.1452e-5      1.8618e-5  0.8195  O Al P Zn  ok
+# ------------------------------------------------------------
+file,time,msd,msd_x,msd_y,msd_z
+43Z43P15A_NPT_5,0.0000000000e0,0.0000000000e0,0.0000000000e0,0.0000000000e0,0.0000000000e0
+43Z43P15A_NPT_5,1.0000000000e3,1.2456452472e-1,3.7063650193e-2,4.1205361863e-2,4.6295512667e-2
+43Z43P15A_NPT_5,2.0000000000e3,1.3742353152e-1,4.1597676519e-2,4.4386064033e-2,5.1439790963e-2

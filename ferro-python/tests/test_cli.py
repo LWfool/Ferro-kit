@@ -41,6 +41,46 @@ def test_help_pages_match_parsers(make_parser, text):
     assert help_options(text) == parser_options(make_parser()), "帮助页与 argparse 的选项应一致"
 
 
+def option_blocks(text):
+    """The Parameters section as one list of lines per option: its line and the lines continuing it."""
+    section = text.split("Parameters:\n", 1)[1].split("\n\n", 1)[0]
+    blocks = []
+    for line in section.splitlines():
+        if line.lstrip().startswith("-"):
+            blocks.append([line])
+        elif blocks:
+            blocks[-1].append(line)
+    return blocks
+
+
+@pytest.mark.parametrize("make_parser, text", PAGES)
+def test_every_default_on_a_page_is_argparse_s_default(make_parser, text):
+    # As help_sync's every_default_on_a_page_is_clap_s_default (review 2026-11-22 D7-8): an option
+    # argparse gives a default shows it as [x]; one without (None) or a switch is not checked, its
+    # [x] describes what the code does without it. Except a None whose default is a constant in
+    # code, compared with that constant (conv analyze's thresholds)
+    from ferro.jobs import conv
+    constants = {f"--{k.replace('_', '-')}": v for k, v in conv.THRESHOLDS.items()} \
+        if make_parser is cli.conv_analyze_parser else {}
+    actions = {s: a for a in make_parser()._actions for s in a.option_strings}
+    seen = set()
+    for block in option_blocks(text):
+        longs = re.findall(r"(?<![\w-])--\w[\w-]*", re.split(r"\s{2,}", block[0].strip())[0])
+        action = actions.get(longs[0]) if longs else None
+        if action is None or isinstance(action.default, bool) or action.nargs == 0:
+            continue
+        d = constants.get(longs[0]) if action.default is None else action.default
+        if d is None:
+            continue
+        seen.add(longs[0])
+        written = [m.group(1) for line in block if (m := re.search(r"  \[([^]]*)\]$", line.rstrip()))]
+        assert written, f"{longs[0]} has the default {d!r} but its line shows none"
+        w = written[-1]
+        same = w == str(d) or (isinstance(d, (int, float)) and re.fullmatch(r"[-+.\deE]+", w) and float(w) == d)
+        assert same, f"{longs[0]} shows [{w}] but the default is {d!r}"
+    assert set(constants) <= seen, "an entry of the constants table matches no option"
+
+
 def test_overview_and_unknown_command(capsys):
     assert cli.main([]) == 0
     assert "config init" in capsys.readouterr().out
@@ -580,6 +620,27 @@ def test_plot_msd_draws_the_fit_over_its_window(tmp_path, capsys):
     scale = msd.TIME_SCALE[msd.CFG["time_unit"]]
     assert fit[0] == pytest.approx(10 * scale) and fit[-1] == pytest.approx(100 * scale), \
         "the fit line spans t_lo..t_hi only, in the figure's time unit"
+
+
+PRODUCTS = Path(__file__).resolve().parents[2] / "tests" / "plot_products"
+
+
+@pytest.mark.skipif(not can_plot(), reason="needs matplotlib, pandas, scienceplots and LaTeX")
+@pytest.mark.parametrize("args", [
+    ["gr", "gr_P-O.csv"], ["sq", "sq.csv"], ["angle", "angle_O-P-O.csv"], ["msd", "msd_all.csv"],
+    ["net", "qn", "network_qn.csv"], ["net", "cn", "network_coordination.csv"],
+    ["net", "bridge", "network_linkage.csv"], ["net", "linkmap", "network_linkage.csv"],
+])
+def test_every_figure_draws_a_real_product(tmp_path, capsys, args):
+    # The tests above write their csv by hand, so a column renamed in Rust left them green
+    # (review 2026-11-22 D7-7). These products are ferro's own; ferro-cli/tests/plot_products.rs
+    # keeps their column lines current
+    *figure, name = args
+    code, out, err = plot_run(tmp_path, [*figure, "-i", str(PRODUCTS / name)], capsys)
+    assert code == 0, err
+    stem = "_".join(figure)
+    assert {p.name for p in out.iterdir()} >= {f"{stem}.pdf", f"{stem}.png", f"{stem}_data.csv"}
+    assert len(data_rows(out / f"{stem}_data.csv")) > 0, "nothing was drawn"
 
 
 NET_TABLES_CSV = {
