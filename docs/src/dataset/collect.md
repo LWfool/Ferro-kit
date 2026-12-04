@@ -436,7 +436,8 @@ That is the line between the two commands: `collect` reassembles the pieces of
 **one** run, [`merge`](merge.md) combines **different** runs of the same
 composition.
 
-Files are ordered by their first `MD| Step number`, and each keeps its own
+Files are ordered by their first step number (CP2K's `MD| Step number`, pw.x's `Entering
+Dynamics` iteration, which a restarted md continues), and each keeps its own
 internal order. Sorting every frame globally would look more thorough, but a run
 restarted without a checkpoint numbers its steps from zero again, and a global
 sort would then interleave two real trajectories. The worst case here degrades

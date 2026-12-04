@@ -19,7 +19,23 @@ use std::sync::Mutex;
 
 use anyhow::{bail, Result};
 
-/// Makes sure `dir` is a usable directory, asking before creating it.
+/// Whether a `-o` yet to be made names a file rather than a directory: an extension of a
+/// format ferro writes or reads (`result.csv` is not one; see below), or `POSCAR` /
+/// `CONTCAR` with or without an extension (review 2026-11-22 D6-3). Not `Format::from_name`'s
+/// prefix rule, which reads POSCAR_frames as a POSCAR too: `-o poscars` / `-o POSCAR_frames`
+/// are natural directory names (review of 785aaf6). A `.csv`, the old habit of analysis
+/// commands, counts too.
+pub fn looks_like_a_file(dir: &Path) -> bool {
+    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
+    let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
+    let ext = dir.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    poscar || ext == "csv" || ferro_io::Format::from_name(Path::new(&format!("x.{ext}"))).is_some()
+}
+
+/// Makes sure `dir` is a usable directory, asking before creating it. A missing one whose name
+/// looks like a file (`result.csv`, `out.extxyz`) is refused before anything is asked or made:
+/// only convert used to refuse it, the other commands made a directory `result.csv/` (review
+/// 2026-11-22 D6-5, user decision).
 pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
     if dir.as_os_str().is_empty() {
         return Ok(());
@@ -29,6 +45,10 @@ pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
             bail!("-o '{}' exists and is not a directory", dir.display());
         }
         return Ok(());
+    }
+    if looks_like_a_file(dir) {
+        bail!("-o is the output directory, and '{}' looks like a file name; products are named \
+               by the command (see its Output section)", dir.display());
     }
     if !mkdir && !approved(dir)? {
         bail!("no output directory: '{}' was not created", dir.display());
@@ -116,6 +136,26 @@ mod tests {
         ensure_dir(&d, true).unwrap();
         assert!(d.is_dir());
         let _ = std::fs::remove_dir_all(tmp("a"));
+    }
+
+    /// A missing -o named like a file is refused even with --mkdir, for every command; an
+    /// existing directory of that name is used, and POSCAR_frames is a directory name
+    /// (review 2026-11-22 D6-5)
+    #[test]
+    fn a_missing_dir_named_like_a_file_is_refused() {
+        for name in ["result.csv", "out.extxyz", "POSCAR", "CONTCAR.relaxed"] {
+            let d = tmp("named").join(name);
+            let _ = std::fs::remove_dir_all(&d);
+            let e = ensure_dir(&d, true).unwrap_err().to_string();
+            assert!(e.contains("looks like a file name") && !d.exists(), "{name}: {e}");
+        }
+        let d = tmp("old.csv");
+        std::fs::create_dir_all(&d).unwrap();
+        ensure_dir(&d, true).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        let d = tmp("named").join("POSCAR_frames");
+        ensure_dir(&d, true).unwrap();
+        let _ = std::fs::remove_dir_all(tmp("named"));
     }
 
     /// A file where a directory belongs is a mistake worth naming, not something to

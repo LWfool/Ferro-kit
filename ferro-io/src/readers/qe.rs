@@ -162,7 +162,11 @@ fn parse_qe(content: &str) -> Result<Trajectory> {
         if atom.effective_mass().map_or(true, |t| (t - mass).abs() > crate::SAME_MASS_TOL) {
             atom.mass = Some(mass);
         }
-        atom.label = Some(label);
+        // Only a species name that is not the element is a label, as qe_out fills it (review
+        // 2026-11-22 D2-3, user decision)
+        if atom.element != label {
+            atom.label = Some(label);
+        }
         frame.add_atom(atom);
     }
     if let Some(nat) = sys.get("nat")
@@ -489,6 +493,8 @@ CELL_PARAMETERS {angstrom}
         assert_eq!((f.atom(1).element, f.atom(1).mass), ("H", Some(2.014)));
         assert_eq!(f.atom(0).mass, None, "O at the table's mass stays implicit");
         assert!((f.cell.as_ref().unwrap().lengths()[0] - 10.0).abs() < 1e-12);
+        // a species named as its element is no label, as qe_out reads it (review 2026-11-22 D2-3)
+        assert_eq!((f.atom(0).label, f.atom(1).label), (None, Some("H1")));
     }
 
     /// A species line without its mass is an error naming it; it used to be skipped, and the

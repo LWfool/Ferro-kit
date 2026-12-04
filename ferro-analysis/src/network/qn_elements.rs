@@ -19,9 +19,12 @@ use std::collections::BTreeSet;
 
 /// Formers reported with a Qn speciation by default, sorted.
 ///
-/// Deliberately short.  An element earns a place here only when the Qn notation for it
-/// is standard in the glass literature *and* its coordination is effectively fixed —
-/// the two conditions that make a single digit sufficient.
+/// Deliberately short.  An element earns a place here when the Qn notation for it is
+/// standard in the glass literature.  For P and Si the coordination is effectively fixed,
+/// so the digit is all there is to say; B is the exception, three- or four-coordinate
+/// (B[3] / B[4]), and is kept because borate Qn is still the usual notation: its CN is in
+/// `network_coordination.csv` and the `cn_*` columns, and `--qn` without B reports it by CN
+/// instead (review 2026-11-22 D5-11, user decision).
 pub const QN_ELEMENTS: &[&str] = &["B", "P", "Si"];
 
 /// [`QN_ELEMENTS`] as an owned set, for use as a [`super::TypeParams`] default.

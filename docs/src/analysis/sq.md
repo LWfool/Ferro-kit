@@ -14,6 +14,11 @@ $$S_{\alpha\beta}(q) = 1 + \frac{4\pi\rho}{q} \sum_{r_i} r_i \left[g_{\alpha\bet
 
 where $\rho = N/V$ is the total number density.
 
+The sum takes each $g(r)$ bin at its centre, so a coarse `--dr` biases $S(q)$ without any warning;
+keep the default unless the run is only a quick look.  Measured on `70Z30P00A_NVT_5` (X-ray total,
+$q$ from 1 to 25 Å⁻¹) against `--dr 0.002`, the largest difference is about $5\times10^{-4}$ at
+`--dr 0.02`, $2\times10^{-3}$ at `0.05` and $6\times10^{-3}$ at `0.1`.
+
 **Variable cell (NPT).** The transform is taken per frame and averaged: $\rho\,[g(r) - 1]$ above
 stands for $\langle \rho_f\,[g_f(r) - 1] \rangle$ over the frames, with $\rho_f = N/V_f$ and $g_f$
 normalised by the same $V_f$ (see [g(r)](gr.md)). The volume cancels in $\rho_f\,g_f$, so this is

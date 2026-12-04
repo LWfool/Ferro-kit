@@ -96,6 +96,10 @@ fixed, one number says everything about how it is connected.  Al does not meet t
 | other network formers (Al, …) | **no** | **coordination number** | the `coordination` table |
 | modifiers (Zn, …) | no | no suffix | the `coordination` table |
 
+B is in the default list although its coordination is not fixed (B[3] / B[4]): borate $Q^n$ is still the usual
+notation, and B's coordination number is in the `coordination` table and the `cn_*` columns of `linkage`
+all the same.  Leave B out of `--qn` to have it labelled by its coordination number, as Al is.
+
 The list is a **default**: `--qn Si,Al` replaces it as a whole rather than adding to it — whether an element
 counts as a $Q^n$ network former is a property of the system: in aluminosilicates people do report $Q^n(m\mathrm{Si})$ for Al.
 

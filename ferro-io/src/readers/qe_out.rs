@@ -289,7 +289,7 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
     stats.version_note = version_note(stats.version.as_deref());
 
     let is_anchor = |l: &str| l.trim() == "Self-consistent Calculation";
-    let mut steps = Steps { frames: Vec::new(), header: None, k: 0, is_md, has_stress };
+    let mut steps = Steps { frames: Vec::new(), header: None, k: 0, next_step: 0, first_last: None, is_md, has_stress };
     // Lines from the previous step's anchor (or the start of the file) on; `base` is
     // the file line number of window[0], `pending` the anchor whose step waits
     let mut window: Vec<String> = Vec::new();
@@ -322,7 +322,7 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
     }
     stats.n_steps = steps.k;
     if is_md {
-        stats.steps = Some((0, steps.k as i64 - 1));
+        stats.steps = steps.first_last;
     }
     let frames = steps.frames;
 
@@ -351,6 +351,10 @@ struct Steps {
     header: Option<(usize, f64, Matrix3<f64>, Sites)>,
     /// Index of the next step
     k: usize,
+    /// The step number the next step takes when its window prints none
+    next_step: i64,
+    /// First and last step number met, for `AimdStats::steps`
+    first_last: Option<(i64, i64)>,
     is_md: bool,
     has_stress: bool,
 }
@@ -362,6 +366,20 @@ impl Steps {
     fn parse(&mut self, lines: &[&str], a: usize, base: usize, stats: &mut AimdStats) -> Result<()> {
         let k = self.k;
         self.k += 1;
+        // The step number is pw.x's own: `Entering Dynamics: iteration = N` (vc-md `; it = N`),
+        // printed after this step's forces as it moves on, so this step is N - 1. A restarted
+        // md reads istep back from its restart file and goes on counting (dynamics_module.f90,
+        // QE develop 2025), which counting the steps here lost (review 2026-11-22 D2-7, user
+        // decision). A window that prints none (a run cut off) follows the step before.
+        let step = (a..lines.len())
+            .find_map(|i| {
+                let rest = lines[i].trim_start().strip_prefix("Entering Dynamics")?;
+                rest.split('=').nth(1)?.split_whitespace().next()?.parse::<i64>().ok()
+            })
+            .map_or(self.next_step, |n| n - 1);
+        self.next_step = step + 1;
+        // The span the file covers, every step counted, as cp2k_md records it
+        self.first_last = Some((self.first_last.map_or(step, |(f, _)| f), step));
         let (nat, alat, cell, atoms) = self.header.as_mut().expect("the header is read at the first anchor");
         let (nat, alat) = (*nat, *alat);
         let hi = lines.len();
@@ -415,7 +433,7 @@ impl Steps {
         frame.set_forces(forces)?;
         frame.stress = stress;
         if self.is_md {
-            frame.step = Some(k as i64);
+            frame.step = Some(step);
         }
         self.frames.push(frame);
         stats.n_kept += 1;
@@ -491,6 +509,22 @@ mod tests {
         assert_eq!(traj.frames.iter().map(|f| f.step).collect::<Vec<_>>(), [0, 1, 2, 3, 4].map(Some));
         let m = |k: usize| traj.frames[k].cell.as_ref().unwrap().matrix;
         assert!((1..5).all(|k| m(k) == m(0)), "md 不变胞");
+    }
+
+    /// A restarted md goes on counting (pw.x reads istep back from its restart file): the step
+    /// numbers are pw.x's, not counted from 0 again (review 2026-11-22 D2-7)
+    #[test]
+    fn a_restarted_md_keeps_pw_x_s_step_numbers() {
+        let mut text = fixture("qe75_md.out");
+        for n in (1..=5).rev() {
+            text = text.replace(&format!("iteration =     {n}\n"), &format!("iteration =     {}\n", n + 5));
+        }
+        let (traj, st) = parse_qe_out(&text).unwrap();
+        assert_eq!(traj.frames.iter().map(|f| f.step).collect::<Vec<_>>(), [5, 6, 7, 8, 9].map(Some));
+        assert_eq!(st.steps, Some((5, 9)));
+        // vc-md prints `it = N`
+        let (traj, st) = parse_qe_out(&fixture("qe75_vcmd.out")).unwrap();
+        assert_eq!((traj.frames[4].step, st.steps), (Some(4), Some((0, 4))));
     }
 
     #[test]

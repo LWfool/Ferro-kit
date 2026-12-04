@@ -200,7 +200,11 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
         let position = if scaled { unit_cell.fractional_to_cartesian(v) } else { v * coord_scale };
 
         let mut atom = Atom::new(elem, position);
-        atom.label = Some(label);
+        // Only a kind name that is not the element is a label, as the output readers fill it
+        // (review 2026-11-22 D2-3, user decision)
+        if atom.element != label {
+            atom.label = Some(label);
+        }
         frame.add_atom(atom);
     }
 
@@ -509,6 +513,17 @@ mod tests {
 ";
 
     use crate::testutil::write_tmp as tmp;
+
+    /// A kind name is a label only when it is not the element, as the output readers fill it
+    /// (review 2026-11-22 D2-3)
+    #[test]
+    fn a_kind_named_as_its_element_is_no_label() {
+        let water = parse_cp2k(WATER_INP).unwrap();
+        assert!(water.frames[0].atoms().all(|a| a.label.is_none()));
+        let fe = parse_cp2k(FE_INP).unwrap();
+        let labels: Vec<_> = fe.frames[0].atoms().map(|a| a.label.map(str::to_string)).collect();
+        assert_eq!(labels, [Some("Fe1".to_string()), Some("Fe2".to_string())]);
+    }
 
     /// A cell or coordinates kept in another file (CELL_FILE_NAME, &TOPOLOGY COORD_FILE_NAME)
     /// are named in the error (review 2026-11-22 D2-6).

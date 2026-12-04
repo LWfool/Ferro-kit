@@ -226,6 +226,17 @@ command line alike; regenerate it rather than migrating it.
   files).
 - `ferro net`: the edge-sharing warning says its count is summed over frames.
 - Analysis tables: a `\r` in a header line starts a new `#` line, as `\n` does.
+- QE pw.x md / vc-md output: `step` is pw.x's own step (its `Entering Dynamics` number minus 1).
+  A restarted md continues pw.x's numbering, so `dataset collect` now orders restart segments by
+  it; they used to all start at 0 and fell back to file order.
+- QE and CP2K input: a species / kind named as its element (`O`, `Fe`) no longer becomes a site
+  label, as the pw.x and CP2K output readers already read it; `Fe1` / `O_b` still do. A CIF written
+  from such an input names its sites `O1`, `O2`, … instead of `O`, `O_2`, ….
+- A file named `POSCAR_*` / `CONTCAR_*` with another format's extension (`POSCAR_left.cif`) is
+  still read as a POSCAR; when that fails, the error now names `--format-in` / `format=`.
+- `-o` that does not exist yet and looks like a file (`result.csv`, `out.extxyz`, `POSCAR`) is
+  refused by every command, `--mkdir` or not; only `convert` refused it, the others made a
+  directory of that name.
 
 ### Code review fixes (2026-11-13)
 

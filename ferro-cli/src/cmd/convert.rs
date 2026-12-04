@@ -81,21 +81,15 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     crate::batch::check_suffix(args.suffix.as_deref())?;
     // The old habit `-o out.extxyz` would now make a directory of that name, and the
     // reader of out.extxyz meets "is a directory" far from the command that did it.
-    // Only a -o yet to be made: an existing directory of any name is used as it is.
-    // `-o POSCAR` / `-o CONTCAR.relaxed` name a file without a format extension (review
-    // 2026-11-22 D6-3). Not `Format::from_name`'s prefix rule, which reads POSCAR_frames as a
-    // POSCAR too: `-o poscars` / `-o POSCAR_frames` are natural directory names (review of 785aaf6)
-    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
-    let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
-    let by_ext = dir.extension()
-        .is_some_and(|e| ferro_io::Format::from_name(Path::new(&format!("x.{}", e.to_string_lossy()))).is_some());
+    // Only a -o yet to be made: an existing directory of any name is used as it is. The test is
+    // `outpath::ensure_dir`'s; checked here too for the hint that fits convert
     // An existing file is no directory to write into: said before a long trajectory is read,
     // not after (review 2026-11-22 D6-4), in `outpath::ensure_dir`'s words. A -o under a file
     // (`notes.txt/out`) or a dangling link still waits for ensure_dir (review of 9147a33)
     if dir.exists() && !dir.is_dir() {
         bail!("-o '{}' exists and is not a directory", dir.display());
     }
-    if !dir.exists() && (poscar || by_ext) {
+    if !dir.exists() && crate::outpath::looks_like_a_file(dir) {
         bail!(
             "-o is the output directory, and '{}' looks like a file name; products are named \
              after the input, e.g. `-o {} --format-out {ext}`",

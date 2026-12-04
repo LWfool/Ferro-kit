@@ -75,7 +75,7 @@ Output:
   DIR/<input>[_<SUFFIX>].<EXT>, overwritten if present (noted). A format that
   holds one structure (Write = one per file) gives one file per frame,
   numbered by the ORIGINAL frame index: DIR/traj_0002.cif; the index follows
-  -s, DIR/traj_700K_0002.cif.
+  -s, DIR/traj_700K_0002.cif. A single frame selected is not numbered.
 
 Examples:
   ferro convert -i input.cif -o . --format-out vasp

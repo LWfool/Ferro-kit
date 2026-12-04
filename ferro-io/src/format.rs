@@ -282,7 +282,19 @@ pub struct ReadReport {
 /// an incomplete last step); the counts are in the report, and a file with no
 /// usable frame is an error.
 pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
-    read_as(path, Format::detect(path)?, opts)
+    let format = Format::detect(path)?;
+    read_as(path, format, opts).map_err(|e| {
+        // A POSCAR / CONTCAR prefix wins over the extension, so ferro's own `POSCAR_left.cif`
+        // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7)
+        let ext = path.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
+        match Format::from_name(Path::new(&format!("x.{ext}"))) {
+            Some(other) if format == Format::Poscar && other != Format::Poscar => e.context(format!(
+                "{} was read as a POSCAR for its name; if it is {} (its extension), say so \
+                 (CLI: --format-in {ext}, Python: format=\"{ext}\")",
+                path.display(), other.name())),
+            _ => e,
+        }
+    })
 }
 
 /// Reads `path` as the given format.
@@ -880,6 +892,18 @@ mod tests {
         let after: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
         assert_eq!(after, before, "the earlier products were changed or removed");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a .part file was left behind");
+    }
+
+    /// A CIF named `POSCAR_*.cif` is read as a POSCAR for its prefix; the failure names the
+    /// way out, which reads it (review 2026-11-22 D3-7)
+    #[test]
+    fn a_cif_with_a_poscar_name_fails_naming_format_in() {
+        let dir = tmp_dir("poscar_named_cif");
+        let path = dir.join("POSCAR_left.cif");
+        write_cif(&one_atom_traj(), &path).unwrap();
+        let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
+        assert!(e.contains("--format-in cif") && e.contains("format=\"cif\""), "{e}");
+        assert_eq!(read_as(&path, Format::Cif, &ReadOptions::default()).unwrap().0.n_frames(), 1);
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,

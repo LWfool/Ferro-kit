@@ -229,6 +229,10 @@ Things that trip people up:
   Writing to `.xyz` still produces plain XYZ (no cell); write `.extxyz` to keep the cell.
   A frame with a periodic cell written to XYZ gets a note that its cell is dropped (`ferro convert`,
   `ferro build`, ferro-py `write`).
+- **Extended XYZ writes charges and magnetic moments as `charges` / `magmoms`.**  ASE reads those
+  two columns as calculator results (`atoms.calc`), not as `initial_charges` / `initial_magmoms`: in ASE
+  a Bader charge is then `atoms.get_charges()`, and `atoms.get_initial_charges()` is zero (ASE 3.29).
+  ferro reads charges from `charges`, `charge` or `initial_charges`, and magnetic moments from `magmoms`.
 - **POSCAR, CIF, PDB and LAMMPS data store a cell but no `pbc`**, and read back periodic along all
   three axes. A frame that is not (a slab, `T T F`, or a molecule in a box) gets a note when written to
   them; extended XYZ and LAMMPS dump keep `pbc`.

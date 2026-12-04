@@ -89,7 +89,7 @@ What fills them:
 |---|---|---|
 | CP2K out | `MD\| Temperature [K]`, the instantaneous column | `MD\| Step number` |
 | VASP OUTCAR | the value in `(temperature X K)` — despite the label it is the *ionic* temperature | ionic iteration |
-| QE pw.x out (`calculation='md'`) | — | counted by ferro from 0 in the order the steps appear |
+| QE pw.x out (`md`, `vc-md`) | — | pw.x's own `Entering Dynamics` number minus 1, so the first step of a run is 0 and a restarted md goes on from where the last one stopped |
 | LAMMPS dump | — | `ITEM: TIMESTEP` |
 | vasprun.xml | **derived**: `T = 2·E_kin/(3N·k_B)` from `<i name="kinetic">`, because the format does not print it | — |
 | extxyz | `Temperature=` when present (read only; the writer never emits it) | — |
@@ -223,7 +223,7 @@ any source, not only the ones `ferro net` writes.
 |---|---|
 | LAMMPS dump reader | an `element` column (without one, a `typelabel` column) written as `P_3` is split into `element="P"` + `label="P_3"`; the mapping is reported once as a `FerroNote` |
 | extxyz reader | its own `label:S:1` column |
-| CIF / CP2K inp / QE reader | their own site names (`O1`, `Fe1`) — note these do **not** follow the `<element>_<suffix>` convention |
+| CIF / CP2K inp / QE reader | their own site names (`O1`, `Fe1`) — note these do **not** follow the `<element>_<suffix>` convention.  The CP2K and QE inputs fill it only when the kind / species name differs from the element, as their output readers do |
 | CP2K single-point out reader | the `&KIND` name (from the `ATOMIC KIND INFORMATION` block), filled **only when it differs from the element**.  Several kinds per element is common practice (`Fe1`/`Fe2` carrying two magnetic-moment guesses), and substituted systems have been seen where the kind name is simply another element symbol — so `element` always takes the real element from the coordinate table, and the kind name goes into `label` only |
 | `ferro net --export-traj` | the classification goes into `label`, `element` stays the element |
 
