@@ -16,9 +16,11 @@ use crate::error::{ChemError, Result};
 #[derive(Debug, Clone)]
 pub struct Cell {
     pub matrix: Matrix3<f64>,
-    /// 盒子原点（LAMMPS 的 lo），构造器一律填 0。只有认原点的格式（LAMMPS dump / data）
-    /// 读写它；分数坐标、wrap、最小镜像与全部分析都**不用**它（同 ASE 的 `celldisp`）。
-    /// 读入时把坐标平移到原点 0 会扰动 NPT 的 MSD，已否决（审查 M5），故原点作为数据带着走
+    /// Box origin (LAMMPS's lo); every constructor sets 0. LAMMPS dump / data read and write it;
+    /// the POSCAR, CIF, QE, CP2K and cube writers, whose formats have none, write positions
+    /// relative to it. Fractional coordinates, wrapping, the minimum image and every analysis do
+    /// **not** use it (as ASE's `celldisp`). Shifting positions to origin 0 on read would disturb
+    /// an NPT MSD, rejected (review M5), so the origin travels with the data
     pub origin: Vector3<f64>,
 }
 
@@ -55,9 +57,10 @@ impl Cell {
             gamma.to_radians(),
         );
         // cos(90°) in floating point is 6e-17, not 0: a cubic cell got off-diagonal terms of
-        // 6e-17·L, written out as 3.7e-13. A right angle is set to 0 exactly, as ASE does
-        // (review 2026-11-22 D1-4)
-        let cos = |deg: f64, rad: f64| if deg == 90.0 { 0.0 } else { rad.cos() };
+        // 6e-17·L, written out as 3.7e-13. A right angle is set to 0 exactly (review 2026-11-22
+        // D1-4), within 1e-8°: `angles()` gives 90.00000000000001 back from such a cell. ASE does
+        // the same within 2 ulp of 90, too tight for an angle read from text
+        let cos = |deg: f64, rad: f64| if (deg - 90.0).abs() < 1e-8 { 0.0 } else { rad.cos() };
         let cos_a = cos(alpha, al);
         let cos_b = cos(beta, be);
         let cos_g = cos(gamma, ga);
@@ -267,6 +270,9 @@ mod tests {
         let m = Cell::from_lengths_angles(5.0, 6.0, 7.0, 90.0, 100.0, 90.0).unwrap().matrix;
         assert_eq!((m[(1, 0)], m[(2, 1)]), (0.0, 0.0));
         assert!(m[(2, 0)] < -1.0);
+        // An angle back from `angles()` is a right angle too (review of 72ea41c)
+        let m = Cell::from_lengths_angles(5.0, 5.0, 5.0, 90.00000000000001, 89.99999999999999, 90.0).unwrap().matrix;
+        assert_eq!(m, Matrix3::from_diagonal_element(5.0));
     }
 
     #[test]

@@ -756,7 +756,7 @@ mod tests {
         }).unwrap();
         let meta = result.meta_lines().join("\n");
         // the window as given, 0.125 not 0.12 (review 2026-11-22 D4-7)
-        assert!(meta.contains("fit      = [0.125, 1] "), "缺拟合窗口比例:\n{meta}");
+        assert!(meta.contains("fit      = [0.125, 1] "), "fit window missing:\n{meta}");
         // 拟合出的数与原子数逐文件不同，写进共享区就会让第一个文件冒充全批
         // Checked by line rather than by searching for D in some number format, which
         // passes whatever the meta prints as long as it picks another format

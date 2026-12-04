@@ -62,12 +62,15 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
 
     let groups = group_by_directory(&inputs);
     // A run directory already named *.db, without -o, is its own destination: with --overwrite
-    // the system went in among the .out files (review 2026-11-22 D5-4)
+    // the system went in among the .out files (review 2026-11-22 D5-4). So is one under an -o
+    // that is its parent. A parameter error: the whole batch fails before anything is read,
+    // rather than that group being skipped as a failed input
     if !inspect {
         for group in &groups {
             let dest = collect_dest(args.output.as_deref(), group);
             if dest.canonicalize().ok().is_some_and(|d| group.dir.canonicalize().ok() == Some(d)) {
-                bail!("{} would be written into itself, the directory of its own outputs; give -o",
+                let fix = if args.output.is_some() { "give another -o" } else { "give -o" };
+                bail!("{} would be written into itself, the directory of its own outputs; {fix}",
                       dest.display());
             }
         }
@@ -680,8 +683,12 @@ mod tests {
             format_in: None,
         };
         let err = run_collect(&args).unwrap_err().to_string();
-        assert!(err.contains("would be written into itself") && err.contains("-o"), "{err}");
+        assert!(err.contains("would be written into itself") && err.contains("; give -o"), "{err}");
         assert_eq!(std::fs::read_dir(&run).unwrap().count(), 1, "the run directory was touched");
+        // Under an -o that is its parent: the hint is another -o (review of 72ea41c)
+        let args = CollectCmd { output: Some(root.clone()), ..args };
+        let err = run_collect(&args).unwrap_err().to_string();
+        assert!(err.contains("would be written into itself") && err.contains("give another -o"), "{err}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
