@@ -105,13 +105,12 @@ pub fn build_network_graph(
     for (li, &la) in ligand_global.iter().enumerate() {
         local_ligand[la] = Some(li);
     }
-    let cut2 = cutoff * cutoff;
     for (fi, &fa) in former_global.iter().enumerate() {
-        let fpos = frame.positions()[fa];
-        for (la, _, _) in nlist.neighbors_of(fa) {
+        // The distance the neighbour list measured, tested as classify tests it (review R4-8,
+        // reopened as 2026-11-22 D5-9: this copy still measured every pair again)
+        for (la, d, _) in nlist.neighbors_of(fa) {
             let Some(li) = local_ligand[la] else { continue };
-            let diff = cell.minimum_image(frame.positions()[la] - fpos);
-            if diff.norm_squared() < cut2 {
+            if d < cutoff {
                 f_l_adj[fi].push(li);
                 l_f_adj[li].push(fi);
             }

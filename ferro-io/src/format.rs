@@ -511,20 +511,31 @@ pub fn write_numbered(
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
     }
     assert_eq!(numbers.len(), traj.n_frames(), "one number per frame");
-    let mut written = Vec::with_capacity(numbers.len());
-    for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(numbered_paths(path, format, numbers)) {
+    // Each frame goes to `<file>.part` first, and the files take their names only once every
+    // frame is written. A refusal leaves nothing behind, as a single-file write does (review
+    // R2-3), and no longer takes an earlier run's products with it: deleting the frames
+    // already written deleted what they had overwritten (review 2026-11-22 D3-11)
+    let files = numbered_paths(path, format, numbers);
+    let mut parts: Vec<PathBuf> = Vec::with_capacity(numbers.len());
+    for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(&files) {
+        let mut part = file.clone().into_os_string();
+        part.push(".part");
+        let part = PathBuf::from(part);
         let one = Trajectory { frames: vec![frame.clone()], metadata: traj.metadata.clone() };
-        if let Err(e) = write_one(&one, &file, format, opts) {
-            // A refusal leaves nothing behind, as a single-file write does: the frames
-            // already written go too (review R2-3)
-            for f in &written {
-                let _ = std::fs::remove_file(f);
+        let written = write_one(&one, &part, format, opts);
+        parts.push(part);
+        if let Err(e) = written {
+            for p in &parts {
+                let _ = std::fs::remove_file(p);
             }
             return Err(e.context(format!("writing frame {n} to {}", file.display())));
         }
-        written.push(file);
     }
-    Ok(WriteReport { files: written, warnings })
+    for (part, file) in parts.iter().zip(&files) {
+        std::fs::rename(part, file)
+            .with_context(|| format!("cannot rename {} to {}", part.display(), file.display()))?;
+    }
+    Ok(WriteReport { files, warnings })
 }
 
 /// The files [`write_numbered`] writes frames numbered `numbers` to: `path` itself when
@@ -858,6 +869,17 @@ mod tests {
         let e = write(&traj, &dir.join("conf.data"), &WriteOptions::default()).unwrap_err();
         assert!(format!("{e:#}").contains("have a charge"), "{e:#}");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "files were left behind");
+
+        // An earlier run's products survive a refused rewrite (review 2026-11-22 D3-11)
+        let mut good = one_atom_traj();
+        good.frames.push(good.frames[0].clone());
+        let files = write(&good, &dir.join("conf.data"), &WriteOptions::default()).unwrap().files;
+        let before: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        traj.frames[0].positions_mut()[0].x = 0.5;
+        write(&traj, &dir.join("conf.data"), &WriteOptions::default()).unwrap_err();
+        let after: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
+        assert_eq!(after, before, "the earlier products were changed or removed");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a .part file was left behind");
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,

@@ -332,7 +332,9 @@ impl MsdResult {
         });
         match p.fit_range {
             Some((lo, hi)) => {
-                v.push(format!("fit      = [{lo:.2}, {hi:.2}] of each input's lag-time axis"));
+                // as given: two decimals turned 0.125 into 0.12, a different window when copied
+                // into a rerun (review 2026-11-22 D4-7)
+                v.push(format!("fit      = [{lo}, {hi}] of each input's lag-time axis"));
                 v.push("D        = slope / 6 [Ang^2/fs]; x0.1 -> cm^2/s".to_string());
                 v.push("d_err    = |D(first half) - D(second half)| of the window (gmx msd)".to_string());
             }
@@ -749,11 +751,12 @@ mod tests {
     fn test_meta_lines_hold_only_batch_shared_values() {
         let traj = make_traj_linear(10.0, 0.2, 6);
         let result = calc_msd(&traj, &MsdParams {
-            fit_range: Some((0.0, 1.0)),
+            fit_range: Some((0.125, 1.0)),
             dt: 1.0, ..MsdParams::default()
         }).unwrap();
         let meta = result.meta_lines().join("\n");
-        assert!(meta.contains("fit      = [0.00, 1.00]"), "缺拟合窗口比例:\n{meta}");
+        // the window as given, 0.125 not 0.12 (review 2026-11-22 D4-7)
+        assert!(meta.contains("fit      = [0.125, 1] "), "缺拟合窗口比例:\n{meta}");
         // 拟合出的数与原子数逐文件不同，写进共享区就会让第一个文件冒充全批
         // Checked by line rather than by searching for D in some number format, which
         // passes whatever the meta prints as long as it picks another format

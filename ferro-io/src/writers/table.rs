@@ -43,8 +43,10 @@ fn write_csv(table: &Table, path: &Path) -> Result<()> {
     let mut w = BufWriter::new(file);
 
     // A meta line holding a newline is written as several, each behind its own `#`
-    // (review R2-6)
-    for line in table.meta.iter().flat_map(|l| l.split('\n')) {
+    // (review R2-6); `\r\n` and a lone `\r` break a line too (review 2026-11-22 D3-9)
+    let lines = table.meta.iter().flat_map(|l| l.split('\n'))
+        .flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r'));
+    for line in lines {
         if line.is_empty() {
             writeln!(w, "#")?;
         } else {
@@ -139,12 +141,13 @@ mod tests {
     fn test_hash_carriage_return_and_newlines_cannot_break_the_layout() {
         let p = tmp("ferro_table_hash.csv");
         let mut t = Table::new();
-        t.meta_line("first\nsecond")
+        // a `\r` in a meta line breaks it as a newline does (review 2026-11-22 D3-9)
+        t.meta_line("first\nsecond\r\nthird\rfourth")
             .push_text("a,b", vec!["run#2".into()])
             .push_text("c", vec!["x\ry".into()]);
         write_table(&t, &p, TableFormat::Csv).unwrap();
         let s = std::fs::read_to_string(&p).unwrap();
-        assert_eq!(s, "# first\n# second\n\"a,b\",c\n\"run#2\",\"x\ry\"\n");
+        assert_eq!(s, "# first\n# second\n# third\n# fourth\n\"a,b\",c\n\"run#2\",\"x\ry\"\n");
         let _ = std::fs::remove_file(&p);
     }
 }

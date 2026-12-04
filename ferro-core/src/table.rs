@@ -93,13 +93,18 @@ impl Table {
         self.cols.iter().find(|(n, _)| n == name).map(|(_, c)| c)
     }
 
-    /// Checks that every column has the same length.
+    /// Checks that every column has the same length and a name of its own.
     ///
     /// Writers call this before touching the filesystem, so a ragged table fails loudly
-    /// instead of producing a half-written file.
+    /// instead of producing a half-written file. Two columns of one name wrote one header
+    /// twice, and `concat_union`, which finds columns by name, silently dropped the second
+    /// (review 2026-11-22 D3-8).
     pub fn validate(&self) -> Result<()> {
         let n = self.n_rows();
-        for (name, col) in &self.cols {
+        for (i, (name, col)) in self.cols.iter().enumerate() {
+            if self.cols[..i].iter().any(|(m, _)| m == name) {
+                return Err(ChemError(format!("two columns are named '{name}'")));
+            }
             if col.len() != n {
                 return Err(ChemError(format!(
                     "column '{name}' has {} rows, expected {n} (from column '{}')",
@@ -253,6 +258,16 @@ mod tests {
         let err = t.validate().unwrap_err();
         let err = err.to_string();
         assert!(err.contains("'extra'"), "error should name the bad column: {err}");
+    }
+
+    /// Review 2026-11-22 D3-8: a second column of one name is refused, also by `concat_union`
+    /// (which validates every part), where it used to vanish
+    #[test]
+    fn test_validate_catches_a_repeated_name() {
+        let mut t = sample();
+        t.push_num("r", vec![3.0, 4.0]);
+        assert!(t.validate().unwrap_err().to_string().contains("two columns are named 'r'"));
+        assert!(Table::concat_union("file_in", vec![("x".into(), t)]).is_err());
     }
 
     #[test]

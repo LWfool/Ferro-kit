@@ -76,7 +76,9 @@ pub fn write_cif(trajectory: &Trajectory, path: &Path) -> Result<()> {
             }
         };
         used.insert(label.clone());
-        let frac = to_frac * atom.position;
+        // Relative to the cell origin (a LAMMPS lo), which CIF has no place for; the rule of the
+        // POSCAR, QE and CP2K writers (review 2026-11-22 D3-5)
+        let frac = to_frac * (atom.position - cell.origin);
         writeln!(
             w,
             "{:<8} {:<4} {:>14.10} {:>14.10} {:>14.10}",
@@ -114,6 +116,19 @@ mod tests {
     use crate::readers::cif::read_cif;
     use ferro_core::{Atom, Frame, Trajectory};
     use nalgebra::Vector3;
+
+    /// A box origin (a LAMMPS lo) is taken off, as POSCAR does (review 2026-11-22 D3-5)
+    #[test]
+    fn positions_are_written_relative_to_the_cell_origin() {
+        let mut cell = ferro_core::Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
+        cell.origin = Vector3::new(-5.0, -5.0, -5.0);
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("O", Vector3::new(-4.0, 0.0, 4.5)));
+        let path = crate::testutil::tmp_path("ferro_cif_origin.cif");
+        write_cif(&Trajectory::from_frame(frame), &path).unwrap();
+        let p = read_cif(&path).unwrap().frames[0].positions()[0];
+        assert!((p - Vector3::new(1.0, 5.0, 9.5)).norm() < 1e-8, "{p}");
+    }
 
     /// `_atom_site_label` must be unique and one token. An automatic label used to take a
     /// name an explicit label held, a repeated explicit label was written twice, and a

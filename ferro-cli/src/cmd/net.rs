@@ -238,8 +238,10 @@ fn note_missing_qn_tables(params: &TypeParams) {
 fn warn_edge_sharing(results: &[(batch::Input, Resolved)]) {
     for (input, (r, _)) in results {
         if r.n_edge_sharing == 0 { continue; }
+        // A sum over frames (NetworkResult::n_edge_sharing): a pair that shares an edge in
+        // every frame counts once per frame (review 2026-11-22 D5-6)
         crate::report::warn(input.path.display(), format!(
-            "{} former pair(s) share 2+ ligands (edge-sharing); Qn assumes corner sharing, so one \
+            "former pairs share 2+ ligands (edge-sharing) {} time(s), summed over frames; Qn assumes corner sharing, so one \
              neighbour here yields two bridges. Edge sharing is very rare in phosphates — check the \
              cutoffs first", r.n_edge_sharing));
     }

@@ -54,9 +54,13 @@ impl Cell {
             beta.to_radians(),
             gamma.to_radians(),
         );
-        let cos_a = al.cos();
-        let cos_b = be.cos();
-        let cos_g = ga.cos();
+        // cos(90°) in floating point is 6e-17, not 0: a cubic cell got off-diagonal terms of
+        // 6e-17·L, written out as 3.7e-13. A right angle is set to 0 exactly, as ASE does
+        // (review 2026-11-22 D1-4)
+        let cos = |deg: f64, rad: f64| if deg == 90.0 { 0.0 } else { rad.cos() };
+        let cos_a = cos(alpha, al);
+        let cos_b = cos(beta, be);
+        let cos_g = cos(gamma, ga);
         let sin_g = ga.sin();
 
         let cx = cos_b;
@@ -252,6 +256,17 @@ mod tests {
 
     fn cubic(a: f64) -> Cell {
         Cell::from_lengths_angles(a, a, a, 90.0, 90.0, 90.0).unwrap()
+    }
+
+    /// Right angles give exact zeros off the diagonal (review 2026-11-22 D1-4); a monoclinic
+    /// cell keeps its 90° pairs zero too
+    #[test]
+    fn right_angles_are_exact() {
+        let m = Cell::from_lengths_angles(6100.0, 6100.0, 6100.0, 90.0, 90.0, 90.0).unwrap().matrix;
+        assert_eq!(m, Matrix3::from_diagonal_element(6100.0));
+        let m = Cell::from_lengths_angles(5.0, 6.0, 7.0, 90.0, 100.0, 90.0).unwrap().matrix;
+        assert_eq!((m[(1, 0)], m[(2, 1)]), (0.0, 0.0));
+        assert!(m[(2, 0)] < -1.0);
     }
 
     #[test]

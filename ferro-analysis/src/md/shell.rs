@@ -61,7 +61,9 @@ pub fn first_shell_cutoffs(
 
 /// The peak/trough search itself, split out so it can be tested on a synthetic curve.
 fn shell_from_curve(r: &[f64], g: &[f64]) -> Option<ShellCutoff> {
-    if r.len() != g.len() || r.len() < 3 {
+    // calc_gr gives one g value per r bin (review 2026-11-22 D4-8: the length test was unreachable)
+    debug_assert_eq!(r.len(), g.len());
+    if r.len() < 3 {
         return None;
     }
     // No shell unless the raw curve rises above 1. Checked before smoothing: a narrow

@@ -212,6 +212,20 @@ command line alike; regenerate it rather than migrating it.
   bonds cancel); `build box` shows a non-ASCII character of the formula whole; ferro-py
   `elements=[]` is refused as an empty list. In the Rust library, a `TypeParams` naming an
   element both as a former and as a modifier is an error.
+- A right angle gives exact zeros in a cell built from lengths and angles: POSCAR / CIF of a
+  cubic cell no longer carry off-diagonal terms such as `3.7e-13`.
+- CIF output takes the box origin (a LAMMPS `xlo ylo zlo`) off the positions, as POSCAR, QE and
+  CP2K input already did; a dump with a non-zero origin used to give fractional coordinates
+  shifted by it.
+- One file per frame (`convert` to POSCAR, CIF, LAMMPS data): when a frame is refused, the files
+  of an earlier run with the same names are kept; they used to be deleted with this run's.
+- `ferro traj msd`: the `fit` header line gives the window as given (`[0.125, 0.9]`, not
+  `[0.12, 0.90]`), so it can be copied into a rerun.
+- `ferro dataset collect` without `-o` refuses a run directory already named `*.db`, which
+  would be its own destination (with `--overwrite`, the system was written in among the `.out`
+  files).
+- `ferro net`: the edge-sharing warning says its count is summed over frames.
+- Analysis tables: a `\r` in a header line starts a new `#` line, as `\n` does.
 
 ### Code review fixes (2026-11-13)
 

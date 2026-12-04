@@ -61,6 +61,17 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
     let fmt = args.format_in;
 
     let groups = group_by_directory(&inputs);
+    // A run directory already named *.db, without -o, is its own destination: with --overwrite
+    // the system went in among the .out files (review 2026-11-22 D5-4)
+    if !inspect {
+        for group in &groups {
+            let dest = collect_dest(args.output.as_deref(), group);
+            if dest.canonicalize().ok().is_some_and(|d| group.dir.canonicalize().ok() == Some(d)) {
+                bail!("{} would be written into itself, the directory of its own outputs; give -o",
+                      dest.display());
+            }
+        }
+    }
     // (source, reason, inputs it kept out of every system). The count is in input
     // files, which is what main reports; a directory entry carries only the files
     // not already listed one by one, so no input is counted twice
@@ -648,6 +659,29 @@ mod tests {
             &[("a.out", failed), ("b.out", sp_text(true)), ("c.out", sp_text(false))]);
         assert_eq!(read.unwrap().n_frames(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A run directory named *.db, without -o, would be its own destination: refused before
+    /// anything is read or written, --overwrite or not (review 2026-11-22 D5-4)
+    #[test]
+    fn a_run_directory_named_db_is_not_its_own_destination() {
+        let root = std::env::temp_dir().join(format!("ferro_collect_self_dest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let run = root.join("run.db");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("sp.out"), sp_text(true)).unwrap();
+        let args = CollectCmd {
+            input: vec![run.join("sp.out")],
+            output: None,
+            mkdir: false,
+            overwrite: true,
+            out_type: CollectType::Deepmd,
+            format_in: None,
+        };
+        let err = run_collect(&args).unwrap_err().to_string();
+        assert!(err.contains("would be written into itself") && err.contains("-o"), "{err}");
+        assert_eq!(std::fs::read_dir(&run).unwrap().count(), 1, "the run directory was touched");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// One directory per single point (the VASP SP layout): a directory whose only

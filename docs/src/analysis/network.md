@@ -572,8 +572,9 @@ Special cases:
 | Both elements occur but g(r) never rises above 1 | that input fails (skipped, exit code 1): give the cutoff as a number |
 
 An automatic cutoff that reaches further than the usual hand-picked value can make formers share two
-ligands, and the warning `former pair(s) share 2+ ligands (edge-sharing)` then fires: on `43Z43P15A`,
-Al-O = 2.571 Å gives 3 such pairs where 2.4 Å gives none.  Look at the g(r) before reading it as structure.
+ligands, and the warning `former pairs share 2+ ligands (edge-sharing) N time(s), summed over frames`
+then fires (a pair that shares an edge in every frame counts once per frame): on `43Z43P15A`,
+Al-O = 2.571 Å gives 3 where 2.4 Å gives none.  Look at the g(r) before reading it as structure.
 
 ## Comparing with experiment
 
