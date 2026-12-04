@@ -226,9 +226,6 @@ command line alike; regenerate it rather than migrating it.
   files).
 - `ferro net`: the edge-sharing warning says its count is summed over frames.
 - Analysis tables: a `\r` in a header line starts a new `#` line, as `\n` does.
-- LAMMPS dump output written with known units (`--units`, `ferro net --export-traj`) starts
-  with `ITEM: UNITS`, as `dump_modify units yes` writes it, so it reads back without `--units`.
-  ASE 3.29 reads such a file.
 
 ### Code review fixes (2026-11-13)
 

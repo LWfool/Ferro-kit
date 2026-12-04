@@ -102,12 +102,6 @@ pub fn write_lammps_dump(
         _ => convert_energy(1.0, EnergyUnit::EV, EnergyUnit::KcalPerMol),
     };
 
-    // Once, before the first snapshot, as LAMMPS's `dump_modify units yes` writes it, so the
-    // file reads back without --units (review 2026-11-22 D3-10)
-    if let Some(u) = units {
-        let name = LammpsUnits::NAMES.iter().find(|(_, x)| *x == u).expect("every unit is named").0;
-        writeln!(w, "ITEM: UNITS\n{name}")?;
-    }
     for (ts, frame) in trajectory.frames.iter().enumerate() {
         let n = frame.n_atoms();
 
@@ -265,29 +259,6 @@ mod tests {
         let f = loaded.first().unwrap();
         assert_eq!(f.n_atoms(), 2);
         assert_eq!(f.atom(0).element, "Fe");
-    }
-
-    /// The units are written as `ITEM: UNITS` once, before the first snapshot, so the file
-    /// reads back without them; none are written when they are not known (review 2026-11-22
-    /// D3-10). ASE 3.29 reads such a file.
-    #[test]
-    fn the_units_are_written_once_and_read_back() {
-        let mut traj = bcc_traj();
-        for f in &mut traj.frames {
-            let n = f.n_atoms();
-            f.set_forces(Some(vec![Vector3::new(1.0, 2.0, 3.0); n])).unwrap();
-        }
-        let path = crate::testutil::tmp_path(&format!("units_rt_{}.dump", std::process::id()));
-        write_lammps_dump(&traj, &path, Some(LammpsUnits::Metal), false).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.starts_with("ITEM: UNITS\nmetal\nITEM: TIMESTEP\n"), "{text}");
-        assert_eq!(text.matches("ITEM: UNITS").count(), 1);
-        let back = read_lammps_dump(&path, None).unwrap().0;
-        assert_eq!(back.frames[1].forces().unwrap()[0], Vector3::new(1.0, 2.0, 3.0));
-
-        write_lammps_dump(&bcc_traj(), &path, None, false).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("UNITS"));
-        let _ = std::fs::remove_file(&path);
     }
 
     /// An explicit mass (an isotope) survives a dump round trip; the other atoms get their
