@@ -174,6 +174,7 @@ A3-M-1 / A3-M-2 / A4-M-3 与 A5-M7 一并挂起，随重写修。
   - **D2-3 物种名等于元素时不填 label**：QE / CP2K 输入与输出 reader 统一；`Fe1` 这类才是 label。CIF reader 未动（站点名本身就是 label）。
   - **D2-7 QE md 步号取 pw.x 的 `iteration`**：QE develop `dynamics_module.f90` 的 `verlet` 从 `md` 重启文件读回 `istep`，续算接着编号；ferro 自数时多段都从 0 起，collect 排段退化为文件序。vc-md 读 `it = N`（续算是否续号未核，读打印值不劣于自数）。
   - **D6-5 像文件名的 `-o` 一律拒**：判据（convert 原有的格式扩展名 + POSCAR/CONTCAR，另加 `.csv`）挪进 `outpath::ensure_dir`，所有命令在询问或 `--mkdir` 建目录之前拒；已存在的同名目录照用。
+  - 提交后审查的用户定（2026-12-04）：直角容差 1e-8°；QE 首窗无编号步号为 None、collect 把无步号的段排在最后；`-o` 以 `/` 结尾一律当目录；`.part` 同名不防
   - D3-6 extxyz 照写 `charges` / `magmoms` 并在手册写明 ASE 当计算结果读；D3-7 只补报错提示；D4-5 手册注明粗 `--dr` 的偏差（实测量级）不告警；D5-11 B 留在默认 Qn 集；D6-7 帮助页补半句、不改成也编号。
 - **D8-3 主 FORCE_EVAL 按 CP2K 的 `multiple_fe_list` 定**（2026-11-29，`readers/cp2k.rs`）：用户先定「首个为 `METHOD MIXED` 时放行」（7d8856f），再审指出 CP2K 不看 METHOD，用户批准核源码后改为照搬源码（cp2k 88442da4f9 `force_env_types.F` `multiple_fe_list`，`f77_interface.F` 取 `i_force_eval(1)` 的 `&SUBSYS`）：`FORCE_EVAL_ORDER` 长度等于 `&FORCE_EVAL` 数时主为其首项；少一项时主为未列出的那个（MIXED 写 `2 3` 即首个为主）；未写时默认 `1`，两个 `&FORCE_EVAL` 时主是第二个。主不是第一个即报错（ferro 只读第一个 `&SUBSYS`）。其他长度 CP2K 自己 `CPASSERT` 中止，ferro 按首项判。
 
