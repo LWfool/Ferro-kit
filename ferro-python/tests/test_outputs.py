@@ -1,5 +1,6 @@
 """读计算输出（能量、力、应力）与写表：收敛测试 ferro-py conv 依赖的 Rust 接口。"""
 
+import numpy as np
 import pytest
 
 import ferro
@@ -43,6 +44,11 @@ def test_write_table(tmp_path):
         ferro.write_table(str(path), [("a", [1.0]), ("b", [1.0, 2.0])])
     with pytest.raises(RuntimeError, match="all numbers or all strings"):
         ferro.write_table(str(path), [("a", [1.0, "x"])])
+    # a bool used to be written as 1 / 0 (review 2026-11-22 D7-10)
+    with pytest.raises(RuntimeError, match="booleans are not written"):
+        ferro.write_table(str(path), [("a", [True, False])])
+    with pytest.raises(RuntimeError, match="booleans are not written"):
+        ferro.write_table(str(path), [("a", np.array([1.0, 2.0]) > 1.5)])
 
 
 def test_read_output_carries_every_stat():
