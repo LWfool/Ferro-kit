@@ -200,6 +200,18 @@ command line alike; regenerate it rather than migrating it.
   `typelabel` column (force-field types such as `c3`). DeePMD checks only the types `type.raw` uses,
   and names dpdata's `TYPE_0` placeholder. The writers of these formats write the element in symbol
   case (`fe` as `Fe`), so ferro reads back what it writes.
+- `ferro dataset filter -o` / `merge`: a DeePMD system whose `set.*` directories differ in a label
+  (a `virial.npy` in `set.000` but not in `set.001`) is refused as it is read, naming it; `filter`
+  used to filter it first and fail at the write, `merge` to let it through to the writer when it
+  was alone in its group. A read-only `filter` still reads it, and its note says on how many
+  frames the label is missing.
+- `ferro build supercell --dry-run` checks a `--format-out` that is given.
+- Clearer errors: a CP2K input that takes its cell or coordinates from another file
+  (`CELL_FILE_NAME`, `COORD_FILE_NAME`) names it; LAMMPS data with type labels says they are not
+  supported; `traj rotcorr` with a `--neighbor` element not in the frame says so (it said the
+  bonds cancel); `build box` shows a non-ASCII character of the formula whole; ferro-py
+  `elements=[]` is refused as an empty list. In the Rust library, a `TypeParams` naming an
+  element both as a former and as a modifier is an error.
 
 ### Code review fixes (2026-11-13)
 

@@ -123,9 +123,12 @@ fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
             let e = stack.last_mut().expect("bottom frame is never popped").entry(elem).or_insert(0);
             *e = e.checked_add(count).ok_or_else(|| overflow(formula))?;
         } else {
+            // the whole char, not its first byte; every byte before it is ASCII, so `i` is
+            // also its character position
+            let c = formula[i..].chars().next().expect("i is inside the formula");
             return Err(ChemError(format!(
                 "unexpected character '{}' at position {} in '{}'",
-                b as char, i, formula
+                c, i, formula
             )));
         }
     }
@@ -572,6 +575,14 @@ mod tests {
         for bad in ["Ca3(PO4", "Ca3PO4)2", "Ca3(PO4]2", "Ca3()2", "Ca0", "(PO4)0", "ca3"] {
             assert!(parse_formula(bad).is_err(), "'{bad}' should be rejected");
         }
+    }
+
+    /// A non-ASCII character is shown whole, not as its first byte (a subscript two
+    /// used to show as 'â').
+    #[test]
+    fn a_non_ascii_character_is_named_whole() {
+        let err = parse_formula("H\u{2082}O").unwrap_err().to_string();
+        assert!(err.contains("unexpected character '\u{2082}' at position 1"), "{err}");
     }
 
     // ── 数据库外公式回退 ─────────────────────────────────────────────────────

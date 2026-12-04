@@ -135,9 +135,11 @@ pub fn make_supercell(frame: &Frame, nx: usize, ny: usize, nz: usize) -> Result<
     // a slab made into several slabs (review 2026-10-30 A4-L11)
     for ((axis, n), periodic) in ["a", "b", "c"].iter().zip([nx, ny, nz]).zip(frame.pbc) {
         if n > 1 && !periodic {
+            // pbc written as PeriodicCell::new writes it
+            let pbc = frame.pbc.map(|p| if p { "T" } else { "F" }).join(" ");
             return Err(ChemError(format!(
                 "cannot replicate {n} times along {axis}: the frame is not periodic along it \
-                 (pbc = {:?}); give 1 replica for that axis", frame.pbc)));
+                 (pbc = \"{pbc}\"); give 1 replica for that axis")));
         }
     }
 
@@ -202,6 +204,7 @@ mod tests {
         assert_eq!(make_supercell(&slab, 2, 2, 1).unwrap().n_atoms(), 8);
         let err = make_supercell(&slab, 1, 1, 2).unwrap_err().to_string();
         assert!(err.contains("along c") && err.contains("not periodic"), "{err}");
+        assert!(err.contains("pbc = \"T T F\""), "{err}");
     }
 
     /// `--min-length` a whole number of cells: 5.65 * 3 / 5.65 is 3.0000000000000004, which

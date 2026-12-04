@@ -100,6 +100,13 @@ impl TypeParams {
                 "{e} is named both on the left of a pair (former or modifier) and on the right \
                  (ligand); an element takes one role")));
         }
+        // The CLI routes each element into one table; a library caller can name it in both
+        // (review 2026-11-22 D5-7)
+        let modifiers = self.modifiers();
+        if let Some(e) = self.formers().into_iter().find(|e| modifiers.contains(e)) {
+            return Err(ferro_core::ChemError(format!(
+                "{e} is named both as a former and as a modifier; an element takes one role")));
+        }
         Ok(())
     }
 
@@ -638,6 +645,8 @@ mod tests {
             (vec![pair("O", "O")], vec![]),
             (vec![pair("P", "O"), pair("O", "P")], vec![]),
             (vec![pair("P", "O")], vec![pair("Na", "O"), pair("O", "Na")]),
+            // former and modifier at once (review 2026-11-22 D5-7)
+            (vec![pair("Al", "O")], vec![pair("Al", "F")]),
         ] {
             let p = TypeParams::new(formers.into_iter().collect(), modifiers.into_iter().collect());
             let err = p.validate().err().map(|e| e.to_string()).unwrap_or_default();

@@ -279,6 +279,10 @@ fn one_input(
     batch::check_suffix(out_args.suffix.as_deref())?;
     check_read_args(input, read)?;
     let ext = (!dry_run).then(|| out_args.ext(input, read)).transpose()?;
+    // A --format-out that is given is checked under --dry-run too (review 2026-11-22 D6-6)
+    if let (true, Some(f)) = (dry_run, &out_args.format_out) {
+        format_out(f)?;
+    }
     let label = &batch::unique_labels(inputs)[0];
     if ext.is_some() {
         out_args.out().prepare()?;

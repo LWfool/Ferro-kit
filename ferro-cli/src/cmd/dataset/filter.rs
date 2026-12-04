@@ -333,19 +333,30 @@ fn filter_one(
 ) -> Result<FilterOne> {
     let (traj, warnings) = read_deepmd_npy(sys)?;
     crate::report::notices(sys, &warnings);
+    if args.output.is_some() {
+        refuse_partial_labels(sys, &traj, args.out_type)?;
+    }
 
     // --al6 不带值：从这个 system 自己的 Al-O RDF 取第一壳层的外沿。
     // 逐 system 各算各的 —— 成分不同，壳层位置本来就不同
     let mut params = params.clone();
     // 审查 D-4：-f / -s 默认开着，无 virial 的数据集很常见。用户没给时，缺该标签的 system
     // 只关掉这一条并说明；显式给了才交给 filter_frames 按「给了阈值却缺标签」报错
-    if args.s_max.is_none() && params.s_max > 0.0 && traj.frames.iter().any(|f| f.stress.is_none()) {
+    // " on N of M frames" when some frames have the label (a read-only run of a system whose
+    // sets differ), nothing when none has it (review 2026-11-22 D5-5)
+    let lacking_on = |n: usize| if n == traj.frames.len() { String::new() }
+                                else { format!(" on {n} of {} frames", traj.frames.len()) };
+    let n = traj.frames.iter().filter(|f| f.stress.is_none()).count();
+    if args.s_max.is_none() && params.s_max > 0.0 && n > 0 {
         params.s_max = 0.0;
-        crate::report::note(sys.display(), "no virial; the default stress criterion is off for it");
+        crate::report::note(sys.display(), format!("no virial{}; the default stress criterion is off for it",
+                                                   lacking_on(n)));
     }
-    if args.f_max.is_none() && params.f_max > 0.0 && traj.frames.iter().any(|f| f.forces().is_none()) {
+    let n = traj.frames.iter().filter(|f| f.forces().is_none()).count();
+    if args.f_max.is_none() && params.f_max > 0.0 && n > 0 {
         params.f_max = 0.0;
-        crate::report::note(sys.display(), "no forces; the default force criterion is off for it");
+        crate::report::note(sys.display(), format!("no forces{}; the default force criterion is off for it",
+                                                   lacking_on(n)));
     }
     // A system without Al or without O has no Al-O pair to judge: the criterion is off for it
     // and its frames stay, as ferro net skips an input lacking the pair (review 2026-11-13 C4-7)
@@ -470,6 +481,38 @@ fn print_table(t: &ferro_core::Table) {
 mod tests {
     use super::*;
     use super::super::test_ids::*;
+
+    /// A system whose set.001 has no virial.npy while set.000 has one is refused as it is read
+    /// when an output is written, naming it; the writer used to refuse it after the filtering.
+    /// Read-only, it is filtered with the stress criterion off (review 2026-11-22 D5-5)
+    #[test]
+    fn a_system_whose_sets_differ_in_labels_is_refused_before_filtering() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: FilterCmd,
+        }
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ferro_filter_partial_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sys = root.join("in/sys");
+        ferro_io::write_deepmd_npy(&id_system(&[0], &[0, 1, 2]), &sys).unwrap();
+        let mut bare = id_system(&[1], &[0, 1, 2]);
+        bare.frames[0].stress = None;
+        ferro_io::write_deepmd_npy(&bare, &root.join("bare")).unwrap();
+        std::fs::rename(root.join("bare/set.000"), sys.join("set.001")).unwrap();
+
+        let (inp, out) = (root.join("in"), root.join("out"));
+        let argv = ["filter", "-i", inp.to_str().unwrap(), "-o", out.to_str().unwrap(), "--mkdir"];
+        assert_eq!(run_filter(&Wrap::try_parse_from(argv).unwrap().cmd).unwrap(), 1);
+        assert!(!out.join("sys").exists(), "a refused system is not written");
+        let err = refuse_partial_labels(&sys, &read_deepmd_npy(&sys).unwrap().0, OutType::Deepmd)
+            .unwrap_err().to_string();
+        assert!(err.contains("1 of its 2 frames lack a virial"), "{err}");
+        let argv = ["filter", "-i", inp.to_str().unwrap()];
+        assert_eq!(run_filter(&Wrap::try_parse_from(argv).unwrap().cmd).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// `--al6` is parsed by clap: bare means `auto`, anything else must be a number
     /// (review 2026-11-06 D15: the string "auto" used to be interpreted in three places)

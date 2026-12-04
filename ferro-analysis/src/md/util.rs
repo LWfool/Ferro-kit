@@ -69,6 +69,11 @@ pub(crate) fn par_map_in_order<T: Sync, R: Send>(
 /// take only the count (the first frame's, which they report) and the error: they do not
 /// check `same_atoms`, and they filter by element again in every frame.
 pub(crate) fn select_atoms(frame: &Frame, elements: Option<&[String]>) -> Result<Vec<usize>> {
+    // An empty list (ferro-py `elements=[]`) used to read "no atom of element  in the first
+    // frame" (review 2026-11-22 D7-10)
+    if elements.is_some_and(|els| els.is_empty()) {
+        return Err(ChemError("the element list is empty: name at least one, or none for every atom".into()));
+    }
     let picked: Vec<usize> = frame.atoms().enumerate()
         .filter(|(_, a)| elements.is_none_or(|els| els.iter().any(|e| e == a.element)))
         .map(|(i, _)| i)
@@ -299,6 +304,16 @@ mod tests {
     use super::*;
     use ferro_core::Atom;
     use nalgebra::Matrix3;
+
+    /// An empty element list says so, not "no atom of element  …" (review 2026-11-22 D7-10)
+    #[test]
+    fn an_empty_element_list_says_so() {
+        let mut f = Frame::new();
+        f.add_atom(Atom::new("O", nalgebra::Vector3::zeros()));
+        let e = select_atoms(&f, Some(&[])).unwrap_err().to_string();
+        assert!(e.contains("element list is empty"), "{e}");
+        assert_eq!(select_atoms(&f, None).unwrap(), vec![0]);
+    }
 
     #[test]
     fn selected_elements_are_in_atomic_number_order() {

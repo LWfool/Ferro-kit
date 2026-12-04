@@ -94,6 +94,44 @@ impl OutType {
             Self::Extxyz => Some(StressKey::Stress),
         }
     }
+
+    /// What the output is called, and the labels it holds for every frame or for none:
+    /// DeePMD all four, NEP (GPUMD) energy and forces. extxyz has none: it is written per
+    /// frame, a missing label is a missing key.
+    fn all_or_none_labels(self) -> (&'static str, &'static [(&'static str, Has)]) {
+        const LABELS: [(&str, Has); 4] = [
+            ("energy", |f| f.energy.is_some()),
+            ("forces", |f| f.forces().is_some()),
+            ("a virial", |f| f.stress.is_some()),
+            // As the DeePMD writer's nopbc: no cell, or periodic along no axis
+            ("a periodic box", |f| f.cell.is_some() && f.pbc != [false; 3]),
+        ];
+        match self {
+            Self::Deepmd => ("a DeePMD set", &LABELS),
+            Self::Nep => ("a NEP training set", &LABELS[..2]),
+            Self::Extxyz => ("an extxyz file", &[]),
+        }
+    }
+}
+
+/// Whether a frame carries one label, for [`OutType::all_or_none_labels`].
+type Has = fn(&ferro_core::Frame) -> bool;
+
+/// Refuses a system that carries one of the labels `out_type` holds all-or-none on some of its
+/// frames only. DeePMD itself loads a system set by set, so `set.*` directories that differ are
+/// legal input; ferro's writers are not, and used to refuse it only after the work was done
+/// (review 2026-11-22 D5-5). For `filter` and `merge`, on each system as it was read.
+fn refuse_partial_labels(sys: &Path, traj: &Trajectory, out_type: OutType) -> Result<()> {
+    let (format, labels) = out_type.all_or_none_labels();
+    for (what, has) in labels {
+        let n = traj.frames.iter().filter(|f| !has(f)).count();
+        if n > 0 && n < traj.frames.len() {
+            bail!("{}: {n} of its {} frames lack {what} (its set.* directories differ), which {format} \
+                   holds for every frame or none; split it by set first",
+                  sys.display(), traj.frames.len());
+        }
+    }
+    Ok(())
 }
 
 /// The three split parts, in output order.

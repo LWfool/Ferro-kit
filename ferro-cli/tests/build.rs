@@ -146,6 +146,18 @@ fn supercell_dry_run_needs_no_output_directory_or_format() {
     assert!(!o.exists(), "a dry run created -o");
 }
 
+/// A --format-out that is given is still checked under --dry-run (review 2026-11-22 D6-6)
+#[test]
+fn supercell_dry_run_checks_a_given_output_format() {
+    let d = scratch("sc_dry_fmt");
+    let input = triclinic(&d);
+    let out = ferro(&["build", "supercell", "-i", input.to_str().unwrap(), "--dims", "2", "1", "1",
+                      "--dry-run", "--format-out", "outcar", "-o", d.to_str().unwrap()]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(err.contains("--format-out"), "{err}");
+}
+
 /// A parameter error, so it fails before the (missing) input is read.
 #[test]
 fn supercell_min_atoms_over_the_cap_fails_before_reading() {

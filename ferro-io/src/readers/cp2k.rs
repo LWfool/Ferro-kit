@@ -144,7 +144,21 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
     };
 
     // ── &COORD ────────────────────────────────────────────────────────────────
-    let (coord_start, coord_end) = top_level_section(subsys, "&coord")?.context("&COORD not found")?;
+    let Some((coord_start, coord_end)) = top_level_section(subsys, "&coord")? else {
+        // CP2K can take them from another file (&TOPOLOGY COORD_FILE_NAME); name it rather than
+        // just say &COORD is missing (review 2026-11-22 D2-6)
+        let file = top_level_section(subsys, "&topology")?.and_then(|(t, end)| {
+            subsys[t + 1..end].iter().find_map(|l| {
+                let mut p = l.split_whitespace();
+                p.next().filter(|k| k.eq_ignore_ascii_case("coord_file_name")).and(p.next())
+            })
+        });
+        match file {
+            Some(f) => bail!("&COORD not found: the coordinates are in {f} (&TOPOLOGY COORD_FILE_NAME), \
+                              which ferro does not open; read that file, or write &COORD into the input"),
+            None => bail!("&COORD not found"),
+        }
+    };
     let coord_section: &[&str] = &subsys[coord_start..=coord_end];
 
     // &COORD 的两个关键字。UNIT 默认 angstrom；SCALED 默认假、单写即真
@@ -251,6 +265,7 @@ fn parse_cell_section(section: &[&str]) -> Result<(Cell, [bool; 3], [usize; 3])>
     // PERIODIC：X Y Z XY XZ YZ XYZ NONE，缺省 XYZ（input_cp2k_subsys.F）
     let mut pbc = [true; 3];
     let mut symmetry: Option<String> = None;
+    let mut cell_file: Option<&str> = None;
 
     // CP2K 的 &CELL 没有 UNIT 关键字：单位逐关键字写在数值前，`A [bohr] 10 0 0`，
     // 缺省 angstrom / deg（input_cp2k_subsys.F 的 unit_str）
@@ -297,6 +312,7 @@ fn parse_cell_section(section: &[&str]) -> Result<(Cell, [bool; 3], [usize; 3])>
                 "&CELL has no UNIT keyword in CP2K; give the unit per keyword, e.g. A [bohr] 10 0 0"
             ),
             "symmetry" => symmetry = vals.first().map(|v| v.to_uppercase()),
+            "cell_file_name" => cell_file = vals.first().copied(),
             _ => {}
         }
     }
@@ -305,6 +321,10 @@ fn parse_cell_section(section: &[&str]) -> Result<(Cell, [bool; 3], [usize; 3])>
         Cell::from_matrix(Matrix3::from_row_slice([a, b, c].as_flattened()))
     } else if let Some([a, b, c]) = abc {
         Cell::from_lengths_angles(a, b, c, angles[0], angles[1], angles[2])?
+    } else if let Some(f) = cell_file {
+        // review 2026-11-22 D2-6
+        bail!("cannot parse &CELL: the cell is in {f} (CELL_FILE_NAME), which ferro does not open; \
+               write A/B/C vectors or ABC lengths into &CELL")
     } else {
         bail!("cannot parse &CELL: need A/B/C vectors or ABC lengths")
     };
@@ -489,6 +509,22 @@ mod tests {
 ";
 
     use crate::testutil::write_tmp as tmp;
+
+    /// A cell or coordinates kept in another file (CELL_FILE_NAME, &TOPOLOGY COORD_FILE_NAME)
+    /// are named in the error (review 2026-11-22 D2-6).
+    #[test]
+    fn external_cell_and_coordinate_files_are_named() {
+        let text = WATER_INP.replace("ABC 10.0 10.0 10.0", "CELL_FILE_NAME box.cell");
+        let err = format!("{:#}", parse_cp2k(&text).unwrap_err());
+        assert!(err.contains("box.cell") && err.contains("CELL_FILE_NAME"), "{err}");
+
+        let start = WATER_INP.find("    &COORD").unwrap();
+        let end = WATER_INP.find("  &END SUBSYS").unwrap();
+        let text = format!("{}    &TOPOLOGY\n      COORD_FILE_NAME water.xyz\n      COORD_FILE_FORMAT XYZ\n    \
+                            &END TOPOLOGY\n{}", &WATER_INP[..start], &WATER_INP[end..]);
+        let err = format!("{:#}", parse_cp2k(&text).unwrap_err());
+        assert!(err.contains("water.xyz") && err.contains("COORD_FILE_NAME"), "{err}");
+    }
 
     #[test]
     fn test_section_names_match_whole_words() {

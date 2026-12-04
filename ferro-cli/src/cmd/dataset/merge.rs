@@ -267,19 +267,12 @@ fn merge_group(
 /// names those that lack it (review 2026-11-13 C4-5). extxyz is not checked: it is written
 /// per frame, a missing label is a missing key.
 fn refuse_mixed_labels(members: &[(PathBuf, ferro_core::Trajectory)], out_type: OutType) -> Result<()> {
-    type Has = fn(&ferro_core::Frame) -> bool;
-    let labels: [(&str, Has); 4] = [
-        ("energy", |f| f.energy.is_some()),
-        ("forces", |f| f.forces().is_some()),
-        ("a virial", |f| f.stress.is_some()),
-        // As the writer's nopbc: no cell, or periodic along no axis
-        ("a periodic box", |f| f.cell.is_some() && f.pbc != [false; 3]),
-    ];
-    let (format, checked) = match out_type {
-        OutType::Deepmd => ("a DeePMD set", &labels[..]),
-        OutType::Nep => ("a NEP training set", &labels[..2]),
-        OutType::Extxyz => return Ok(()),
-    };
+    // A system lacking a label on some of its own frames is named first: alone in its group it
+    // used to pass through to the writer (review 2026-11-22 D5-5)
+    for (p, t) in members {
+        refuse_partial_labels(p, t, out_type)?;
+    }
+    let (format, checked) = out_type.all_or_none_labels();
     let lacking = |has: Has| -> Vec<&PathBuf> {
         members.iter().filter(|(_, t)| !t.frames.iter().all(has)).map(|(p, _)| p).collect()
     };
@@ -596,6 +589,20 @@ mod tests {
         let pair = [(a.clone(), boxed), (b.clone(), boxless)];
         refuse_mixed_labels(&pair, OutType::Deepmd).unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A system lacking a label on some of its own frames is refused even alone in its group,
+    /// where the cross-system check let it through to the writer (review 2026-11-22 D5-5)
+    #[test]
+    fn a_system_partially_labelled_on_its_own_is_refused() {
+        let mut partial = id_system(&[7, 8], &[0, 1, 2]);
+        partial.frames[1].stress = None;
+        let one = [(PathBuf::from("in/p"), partial)];
+        let err = refuse_mixed_labels(&one, OutType::Deepmd).unwrap_err().to_string();
+        assert!(err.starts_with("in/p: 1 of its 2 frames lack a virial"), "{err}");
+        // NEP holds no virial all-or-none, extxyz nothing
+        refuse_mixed_labels(&one, OutType::Nep).unwrap();
+        refuse_mixed_labels(&one, OutType::Extxyz).unwrap();
     }
 
     /// Review R7-1: `-i in -i in/a` found system `a` under both roots and merged it twice.

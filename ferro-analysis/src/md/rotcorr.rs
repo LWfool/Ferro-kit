@@ -155,6 +155,9 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
     // 确定参与计算的 center 原子下标（按第一帧筛选）
     let ref_frame = &traj.frames[0];
     let center_indices = select_atoms(ref_frame, Some(std::slice::from_ref(&params.center)))?;
+    // Only for its error: a misspelled neighbour element said "bonds cancel" in Sum mode
+    // (review 2026-11-22 D4-6)
+    select_atoms(ref_frame, Some(std::slice::from_ref(&params.neighbor)))?;
 
     let rcut2 = params.rcut * params.rcut;
 
@@ -378,6 +381,18 @@ mod tests {
     /// The Default with the O-H pair the tests below follow: the Default names none (D3)
     fn water() -> RotCorrParams {
         RotCorrParams { center: "O".into(), neighbor: "H".into(), ..Default::default() }
+    }
+
+    /// A neighbour element absent from the frame is named as such in both modes, as bondlife
+    /// does, not reported as cancelling bonds (review 2026-11-22 D4-6)
+    #[test]
+    fn a_missing_neighbor_element_is_named() {
+        let traj = make_fixed_orientation(3);
+        for vector in [RotVector::Sum, RotVector::Bond] {
+            let p = RotCorrParams { dt: 1.0, neighbor: "Hx".into(), vector, ..water() };
+            let e = calc_rotcorr(&traj, &p).unwrap_err().to_string();
+            assert!(e.contains("no atom of element Hx"), "{e}");
+        }
     }
 
     /// 构建单水分子轨迹，所有帧取向相同（O 在原点，两个 H 固定）
