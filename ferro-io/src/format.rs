@@ -526,8 +526,15 @@ pub fn write_numbered(
     // Each frame goes to `<file>.part` first, and the files take their names only once every
     // frame is written. A refusal leaves nothing behind, as a single-file write does (review
     // R2-3), and no longer takes an earlier run's products with it: deleting the frames
-    // already written deleted what they had overwritten (review 2026-11-22 D3-11)
+    // already written deleted what they had overwritten (review 2026-11-22 D3-11). A file of
+    // the user's own named `<file>.part` is overwritten and removed: not guarded, as no tool
+    // ferro reads from writes such names (user decision, review of the D3-11 fix)
     let files = numbered_paths(path, format, numbers);
+    // A name a rename cannot take (a directory) is refused before any frame is written: the
+    // renames used to stop there, with the frames before it replaced and the rest left as .part
+    if let Some(dir) = files.iter().find(|f| f.is_dir()) {
+        bail!("cannot write frame to {}: it is a directory", dir.display());
+    }
     let mut parts: Vec<PathBuf> = Vec::with_capacity(numbers.len());
     for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(&files) {
         let mut part = file.clone().into_os_string();
@@ -543,9 +550,13 @@ pub fn write_numbered(
             return Err(e.context(format!("writing frame {n} to {}", file.display())));
         }
     }
-    for (part, file) in parts.iter().zip(&files) {
-        std::fs::rename(part, file)
-            .with_context(|| format!("cannot rename {} to {}", part.display(), file.display()))?;
+    for (i, (part, file)) in parts.iter().zip(&files).enumerate() {
+        if let Err(e) = std::fs::rename(part, file) {
+            for p in &parts[i..] {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e).with_context(|| format!("cannot rename {} to {}", part.display(), file.display()));
+        }
     }
     Ok(WriteReport { files, warnings })
 }
@@ -891,6 +902,16 @@ mod tests {
         write(&traj, &dir.join("conf.data"), &WriteOptions::default()).unwrap_err();
         let after: Vec<String> = files.iter().map(|f| std::fs::read_to_string(f).unwrap()).collect();
         assert_eq!(after, before, "the earlier products were changed or removed");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a .part file was left behind");
+
+        // A frame's name taken by a directory is refused before any file is replaced: the
+        // renames used to stop there, the frames before it replaced and the rest left as .part
+        let blocked = files[1].clone();
+        std::fs::remove_file(&blocked).unwrap();
+        std::fs::create_dir(&blocked).unwrap();
+        let e = write(&good, &dir.join("conf.data"), &WriteOptions::default()).unwrap_err();
+        assert!(format!("{e:#}").contains("is a directory"), "{e:#}");
+        assert_eq!(std::fs::read_to_string(&files[0]).unwrap(), before[0], "a product was replaced");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a .part file was left behind");
     }
 
