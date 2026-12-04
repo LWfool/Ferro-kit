@@ -48,9 +48,9 @@
 //!
 //! # Units
 //!
-//! Energy and stress carry their unit in the text and it is read from there.
-//! Forces are printed in atomic units (Hartree/Bohr) in both block formats, the
-//! new one saying so in its header and the old one not.
+//! Energy, stress and forces carry their unit in the text and it is read from there:
+//! the force table names it in its header in both block formats (`[hartree/bohr]` in
+//! 2025+, `[a.u.]` before, `[eV/angstrom]` under `FORCE_UNIT`); see `force_factor`.
 //!
 //! The stress tensor keeps CP2K's own sign (positive = compression), matching
 //! [`ferro_core::Frame::stress`].

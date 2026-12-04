@@ -14,6 +14,14 @@ $$S_{\alpha\beta}(q) = 1 + \frac{4\pi\rho}{q} \sum_{r_i} r_i \left[g_{\alpha\bet
 
 where $\rho = N/V$ is the total number density.
 
+**Variable cell (NPT).** The transform is taken per frame and averaged: $\rho\,[g(r) - 1]$ above
+stands for $\langle \rho_f\,[g_f(r) - 1] \rangle$ over the frames, with $\rho_f = N/V_f$ and $g_f$
+normalised by the same $V_f$ (see [g(r)](gr.md)). The volume cancels in $\rho_f\,g_f$, so this is
+evaluated exactly from two averages, $\langle \rho_f g_f \rangle$ (pure counts) and
+$\langle \rho_f \rangle = N\langle 1/V_f \rangle$, without one transform per frame. Transforming
+the averaged $g(r)$ with the mean density would leave covariance terms; for a fixed cell the two
+are identical.
+
 ### Weighted Total S(q)
 
 For experimental comparison, the total S(q) can be weighted by scattering factors.

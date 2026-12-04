@@ -37,7 +37,8 @@ use ferro_core::Frame;
 /// Only the lengths of the in-plane vectors are compared, not their shape: a `frame_b`
 /// whose in-plane cell differs in shape from `frame_a`'s (hexagonal on orthorhombic) can
 /// reach outside the merged cell, and folded back its atoms may overlap its own images.
-/// `frame_b`'s `pbc` is not consulted (review 2026-10-30 A4-L11).
+/// `frame_b`'s `pbc` only decides how its own atoms are folded; the result's `pbc`
+/// and the gap count do not consult it (review 2026-10-30 A4-L11).
 ///
 /// The atoms of `frame_a` come first, then those of `frame_b`, each with its label,
 /// mass, magnetic moment and charge. The result takes `frame_a`'s `pbc` and a box origin

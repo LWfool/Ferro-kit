@@ -26,9 +26,9 @@ Each atom in the cluster receives one of the following labels:
 | Label | Meaning |
 |---|---|
 | `P0` / `P1` / `P2` / `P3` | Former atom with its individual $Q^n$ |
-| `Of` | Free (non-bridging) oxygen bonded to exactly one former |
-| `On` | Non-bridging oxygen bonded to one former + one modifier |
-| `Ob` | Bridging oxygen shared by two formers |
+| `Of` | Free oxygen, bonded to no former |
+| `On` | Non-bridging oxygen, bonded to exactly one former (modifiers are not counted) |
+| `Ob` | Bridging oxygen, bonded to two or more formers |
 | `OBO`/`Zn` | Modifier cation (if `modifier` is set) |
 
 ### Signature

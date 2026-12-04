@@ -206,10 +206,11 @@ Conventions:
   -o is always a DIRECTORY; a missing one is asked about, or made by --mkdir
   (convert makes it). Analysis products are named
     <-o dir>/<command>[_<table>][_<selection>][_<input>][_<suffix>].<ext>
-  where <input> appears on per-input products (map, bader, net --export-traj)
-  and -s gives <suffix>; convert names its product after the input,
-  <input>[_<suffix>].<EXT>. A command typed without -i prints its own page;
-  -h gives the short table.
+  where <input> appears on per-input products (map, bader, build,
+  net --export-traj) and -s gives <suffix>; build box, with no input, writes
+  box[_<suffix>].vasp unless --format-out names another; convert names its
+  product after the input, <input>[_<suffix>].<EXT>. A command typed without
+  -i prints its own page; -h gives the short table.
 
 Full documentation:  ferro doc cli-reference"#,
         env!("CARGO_PKG_VERSION")

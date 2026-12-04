@@ -167,6 +167,8 @@ $n_\text{homo}$ is the `qn_a` / `qn_b` column: homonuclear connections, as in th
 - **The `linkage` display column**: a human-readable form such as `Al_4-O-P_2`, where the number follows
   each one's own convention ($Q^n$ for $Q^n$ network formers, coordination number for the rest), in the same
   vocabulary as the labels of the exported trajectory.  **Filter on the numeric columns**; do not take this one apart with a regex.
+  The display name is **not unique**: a non-$Q^n$ end shows only its CN, so `Al_4-O-P_0` may head two rows
+  whose Al ends differ in `qn_a` (its Al–O–Al count), and rows are sorted by the numeric fields, so those two need not be adjacent.
 - **The `ligand` column**: the element of the atom in the middle of the bridge.  With several ligand species
   `Al-O-P` and `Al-F-P` are two different bridges and never share a row — merging their counts would report a number no experiment can correspond to.
 - **Canonical half**: a linkage has no direction, so the two ends are sorted by `(element, homonuclear connection count, CN)` with the smaller first, and each pair is stored once.

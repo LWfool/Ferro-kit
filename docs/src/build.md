@@ -137,7 +137,8 @@ the in-plane sizes differ a lot.
   different in-plane shape (hexagonal on orthorhombic) can stick out of the merged
   cell, and its atoms folded back may overlap B's own images. Check the result, or
   bring both blocks to one in-plane cell first.
-- The result is periodic as A is; B's `pbc` is not consulted.
+- The result is periodic as A is; B's `pbc` only decides how B's own atoms are
+  folded (an atom of B outside its cell along a non-periodic axis is an error).
 - The output format is A's unless `--format-out` says otherwise.
 - The reading flags apply to both inputs, except `--type-map`: it goes to the LAMMPS
   dump among them, so a dump without element names can be merged with a POSCAR.

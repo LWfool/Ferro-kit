@@ -77,7 +77,7 @@ is an error in both directions.
 A frame has no total charge or spin multiplicity: no file format ferro reads records them per
 frame, and a job generator takes them as its own options (`ferro-py job --charge`).
 
-`temperature` and `step` are filled by the AIMD readers and are `None` for
+`temperature` and `step` are filled by the MD readers in the table below and are `None` for
 everything else (a POSCAR, a CIF, a relaxation). They live on the frame rather
 than in arrays beside the trajectory because they are per-frame quantities:
 `select` / `--stride` must carry them along, and a parallel array would shift out
@@ -89,12 +89,14 @@ What fills them:
 |---|---|---|
 | CP2K out | `MD\| Temperature [K]`, the instantaneous column | `MD\| Step number` |
 | VASP OUTCAR | the value in `(temperature X K)` — despite the label it is the *ionic* temperature | ionic iteration |
+| QE pw.x out (`calculation='md'`) | — | counted by ferro from 0 in the order the steps appear |
+| LAMMPS dump | — | `ITEM: TIMESTEP` |
 | vasprun.xml | **derived**: `T = 2·E_kin/(3N·k_B)` from `<i name="kinetic">`, because the format does not print it | — |
 | extxyz | `Temperature=` when present (read only; the writer never emits it) | — |
 
 ### Sign of the stress
 
-`stress` is always **positive = compression** (the sign CP2K / VASP / QE print), stored row-major.
+`stress` is always **positive = compression** (the sign CP2K / VASP / QE print), kept as a full 3×3 matrix (row = tensor row); a writer takes its nine numbers row by row.
 The virial follows from it directly and **without a sign flip**: `virial = stress × V` (eV),
 which is exactly what DeePMD, QUIP and GPUMD call `virial`.
 
@@ -138,7 +140,7 @@ write it. `make_supercell` and `add_vacuum` keep it; every other constructor set
 | `volume() -> f64` | Cell volume [Å³] |
 | `fractional_to_cartesian(f)` | f·M |
 | `cartesian_to_fractional(c)` | c·M^{-1} |
-| `wrap_position(c)` | Fold Cartesian position into [0, L) |
+| `wrap_position(c)` | Fold Cartesian position into the cell: fractional coordinates in [0, 1] (ignores `pbc` and `origin`) |
 | `minimum_image(v)` | Apply minimum-image convention to vector v |
 
 ### Coordinate Conventions

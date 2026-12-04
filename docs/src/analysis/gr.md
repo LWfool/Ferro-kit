@@ -22,6 +22,12 @@ $$g_{\alpha\beta}(r_i) = \frac{C_{\alpha\beta}(r_i)}{4\pi r_i^2 \Delta r \cdot \
 
 The bin centre is $r_i = r_\text{min} + (i + 0.5) \Delta r$.
 
+**Variable cell (NPT).** $V$ is taken per frame: each frame's histogram $C_f$ is normalised with
+its own volume $V_f$ and the per-frame $g_f(r)$ are averaged, $g(r) = \frac{1}{N_\text{frames}}\sum_f g_f(r)$.
+Normalising the summed histogram by the mean volume instead would leave a covariance term between
+the counts and $V_f$; for a fixed cell the two are identical. CN(r) counts neighbours and needs no
+volume.
+
 ### Coordination Number CN(r)
 
 The cumulative coordination number gives the average number of neighbours within distance $r$.

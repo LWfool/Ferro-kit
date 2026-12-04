@@ -112,10 +112,6 @@ mod tests {
         assert!((a - 2.87).abs() < 1e-10);
     }
 
-    /// 元素交错时坐标按元素分组写出，速度必须跟着同一个顺序走。
-    ///
-    /// 断言写出的文本而非读回：用速度的 x 分量给每个原子编号（等于它的 x 坐标 / 10），
-    /// 坐标块第 k 行与速度块第 k 行必须是同一个原子
     /// A box origin (a LAMMPS lo) is taken off: POSCAR has no place for it
     #[test]
     fn positions_are_written_relative_to_the_cell_origin() {
@@ -129,6 +125,12 @@ mod tests {
         assert!((f[0] - 0.1).abs() < 1e-12 && (f[1] - 0.5).abs() < 1e-12 && (f[2] - 0.95).abs() < 1e-12, "{line}");
     }
 
+    /// With elements interleaved, positions are written grouped by element and the
+    /// velocities must follow the same order.
+    ///
+    /// Asserts on the written text rather than a read-back: the x component of each
+    /// velocity numbers its atom (its x coordinate / 10), so line k of the position block
+    /// and line k of the velocity block must be the same atom
     #[test]
     fn test_interleaved_elements_keep_velocity_with_its_atom() {
         let cell = Cell::from_lengths_angles(10.0, 10.0, 10.0, 90.0, 90.0, 90.0).unwrap();
