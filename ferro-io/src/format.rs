@@ -286,10 +286,11 @@ pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)>
     read_as(path, format, opts).map_err(|e| {
         // A POSCAR / CONTCAR prefix wins over the extension, so ferro's own `POSCAR_left.cif`
         // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7) by its
-        // label, which is not the extension for most formats (`.data` is `lammps/data`)
+        // label, which is not the extension for most formats (`.data` is `lammps/data`). Not
+        // for a file that is not there: no format reads it
         let ext = path.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
         let other = Format::from_name(Path::new(&format!("x.{ext}")))
-            .filter(|&o| format == Format::Poscar && o != Format::Poscar);
+            .filter(|&o| format == Format::Poscar && o != Format::Poscar && path.is_file());
         match other.and_then(|o| Format::LABELS.iter().find(|(_, f)| *f == o)) {
             Some(&(label, other)) => e.context(format!(
                 "{} was read as a POSCAR for its name; if it is {} (its extension), say so \
@@ -934,6 +935,10 @@ mod tests {
         write_one(&one_atom_traj(), &path, Format::LammpsData, &WriteOptions::default()).unwrap();
         let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
         assert!(e.contains("--format-in lammps/data") && e.contains("format=\"lammps/data\""), "{e}");
+
+        // A file that is not there gets no hint: no format would read it (review of 6fac5c7)
+        let e = format!("{:#}", read(&dir.join("POSCAR_x.data"), &ReadOptions::default()).unwrap_err());
+        assert!(!e.contains("--format-in") && !e.contains("format="), "{e}");
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,
