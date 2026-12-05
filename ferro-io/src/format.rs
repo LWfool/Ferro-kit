@@ -287,10 +287,12 @@ pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)>
         // A POSCAR / CONTCAR prefix wins over the extension, so ferro's own `POSCAR_left.cif`
         // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7) by its
         // label, which is not the extension for most formats (`.data` is `lammps/data`). Not
-        // for a file that is not there: no format reads it
+        // for a file that cannot be opened: no format reads it. A `type_map` refusal also gets
+        // the hint, but only a direct library caller sees it: the CLI and Python check
+        // `type_map` against the format before calling here
         let ext = path.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
         let other = Format::from_name(Path::new(&format!("x.{ext}")))
-            .filter(|&o| format == Format::Poscar && o != Format::Poscar && path.is_file());
+            .filter(|&o| format == Format::Poscar && o != Format::Poscar && std::fs::File::open(path).is_ok());
         match other.and_then(|o| Format::LABELS.iter().find(|(_, f)| *f == o)) {
             Some(&(label, other)) => e.context(format!(
                 "{} was read as a POSCAR for its name; if it is {} (its extension), say so \
@@ -939,6 +941,21 @@ mod tests {
         // A file that is not there gets no hint: no format would read it (review of 6fac5c7)
         let e = format!("{:#}", read(&dir.join("POSCAR_x.data"), &ReadOptions::default()).unwrap_err());
         assert!(!e.contains("--format-in") && !e.contains("format="), "{e}");
+
+        // Nor does one that is there but cannot be opened (review of aa098bb)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("POSCAR_locked.data");
+            write_one(&one_atom_traj(), &path, Format::LammpsData, &WriteOptions::default()).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            // root opens it anyway; the hint is then right, so there is nothing to check
+            if std::fs::File::open(&path).is_err() {
+                let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
+                assert!(!e.contains("--format-in") && !e.contains("format="), "{e}");
+            }
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,

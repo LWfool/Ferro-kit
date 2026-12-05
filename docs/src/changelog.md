@@ -235,7 +235,7 @@ command line alike; regenerate it rather than migrating it.
   label, as the pw.x and CP2K output readers already read it; `Fe1` / `O_b` still do. A CIF written
   from such an input names its sites `O1`, `O2`, … instead of `O`, `O_2`, ….
 - A file named `POSCAR_*` / `CONTCAR_*` with another format's extension (`POSCAR_left.cif`) is
-  still read as a POSCAR; when the file is there and that fails, the error now names `--format-in` / `format=` with the
+  still read as a POSCAR; when the file opens and that fails, the error now names `--format-in` / `format=` with the
   format's label (`lammps/data`).
 - `-o` that does not exist yet and looks like a file (`result.csv`, `out.extxyz`, `POSCAR`) is
   refused by every command, `--mkdir` or not; only `convert` refused it, the others made a
