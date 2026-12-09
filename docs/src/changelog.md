@@ -36,6 +36,9 @@ command line alike; regenerate it rather than migrating it.
   error of a misread `POSCAR_*.cif` carried is gone with the misreading.
 - Unchanged: `--format-in` wins over everything; an `OUTCAR`, `vasprun.xml` or `.out` is recognised by
   its program banner; a directory holding `type.raw` is a DeePMD system; any other name is an error.
+- ferro-py `write(traj, path, format=None)`: `format` may be left out again, and the format then
+  comes from `path` by the same rules (`ferro.write(t, "POSCAR_x.cif")` writes a CIF). Given, it still
+  wins over the path. `ferro convert` still requires `--format-out`: its `-o` is a directory.
 
 ### Output that changed
 

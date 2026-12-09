@@ -456,8 +456,8 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
   另需 LaTeX；`import ferro` 不加载 matplotlib。样式 `['science','vibrant']`，产物目录共用
   `labels.csv`（`key,label,show`，行序即显示顺序），每张图旁写 `<name>_data.csv`）
 
-测试：`ferro-python/tests/` 的 pytest（个数见文件顶部），本地用 maturin 编 wheel、
-`pip install --no-deps --target <scratch>` 后 `PYTHONPATH=<scratch> python -m pytest`。
+测试：`ferro-python/tests/` 的 pytest（个数见文件顶部），本地用 maturin 编 wheel、装进固定的 uv 环境
+`~/.local/share/uv/envs/ferro-test` 后跑（2026-12-09 起，命令见 `memory.md`「ferro-python 的 pytest 环境」）。
 GitHub Actions（`.github/workflows/python-wheels.yml`）编 manylinux2014 x86_64 与 macOS arm64
 wheel，并在 Python 3.11 / 3.13 上用编好的 wheel 跑 pytest，2026-10-16 `903de96` 全绿。
 **2026-10-17 起只在推 `v*` tag 或手动触发时跑**（用户定：平时推送构建没有意义）；同一 ref 的新一轮

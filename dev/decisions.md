@@ -954,6 +954,8 @@ D3-7 的修法只是在报错上挂 `--format-in` 提示，提示本身又连修
   第 2 行声明 `Lattice=` / `Properties=` 时给一条 Note 并点名 `--format-in extxyz`（Claude 提议、用户同意）——
   只是提醒，不改读法。代价：GPUMD 的 `train.xyz`、本仓 `dataset --type nep` 的产物读回要加 `--format-in extxyz`
 - **`convert` 仍必须给 `--format-out`**（用户定）：`-o` 是目录，没有用户写的名字可认
+- **Python `write` 的 `format` 改回可选**（用户定，推翻下一节的「必填」）：给了以它为准；不给按
+  `Format::for_output(path)`，即同一套扩展名 → 前缀，认不出或只读报错。必填的起因（前缀压过扩展名）已不存在
 
 ### 写出格式一律由用户显式给出：`convert --format`、Python `write(format=)`（2026-10-24，用户定） （现 `--format-out`）
 
@@ -964,8 +966,8 @@ Python `write(t, "POSCAR_x.cif")` 同病。
 - ~~**不改 `from_name` 的优先级**：读侧靠它识别 `POSCAR.0001`、`CONTCAR_relaxed` 这类名字，让扩展名
   优先会把 `POSCAR.data` 之类改认成别的格式，影响面是全部读入~~（2026-12-09 推翻，见下一节）
 - **写侧：用户给的格式只经 `Format::for_extension` 解析，再显式传给 `write_numbered`**。
-  Python `write` 的 `format` 改为必填（用户定），`path` 的扩展名与 `format` 不一致时不检查、
-  以 `format` 为准 —— `"POSCAR"` 这类无扩展名的路径必须能用（用户认可）
+  Python `write` 的 `format` 改为必填（用户定；2026-12-09 改回可选，见上一节），`path` 的扩展名与
+  `format` 不一致时不检查、以 `format` 为准 —— `"POSCAR"` 这类无扩展名的路径必须能用（用户认可）
 - Rust 的 `ferro_io::write` 仍按文件名推断：只剩库内与 `build` 调用，产物名都由 ferro 自己拼
   （`build` 以 `<op>_` 开头，碰不到前缀规则）
 - `for_extension` 是 `build` / `convert` / Python 三处「拼 `x.{ext}` 交给 `for_output`」的合并（R6 第三处）

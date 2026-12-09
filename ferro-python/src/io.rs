@@ -149,8 +149,9 @@ fn read(
 /// Writes a trajectory to `path` in `format`, an extension as for `ferro convert --format-out`
 /// ("cif", "vasp", "extxyz", ...).
 ///
-/// The format is never read off `path`: a name starting POSCAR / CONTCAR would pass for a
-/// POSCAR whatever its extension, and `path` may have none (`"POSCAR"`, format="vasp").
+/// Without `format`, the format comes from `path`: its extension, else a POSCAR / CONTCAR
+/// prefix (`"POSCAR"`), else an error; given, `format` wins over whatever `path` says
+/// (user decision 2026-12-09).
 /// xyz, extxyz, pdb, lammpstrj/dump hold a whole trajectory; cif, vasp/poscar/pos
 /// and data/lmp/lammps hold one structure, so several frames go to one file each,
 /// numbered by frame (`conf.cif` -> `conf_0000.cif`, ...). xyz stores no cell: a frame
@@ -160,16 +161,19 @@ fn read(
 /// some atoms of a frame carry is an error, never filled with 0; `drop_partial=True`
 /// leaves it out (LAMMPS data, whose charge column is mandatory, then writes 0 for all).
 #[pyfunction]
-#[pyo3(signature = (traj, path, format, units = None, drop_partial = false))]
+#[pyo3(signature = (traj, path, format = None, units = None, drop_partial = false))]
 fn write(
     py: Python<'_>,
     traj: &PyTrajectory,
     path: &str,
-    format: &str,
+    format: Option<&str>,
     units: Option<&str>,
     drop_partial: bool,
 ) -> PyResult<()> {
-    let fmt = Format::for_extension(format).map_err(pyerr)?;
+    let fmt = match format {
+        Some(f) => Format::for_extension(f),
+        None => Format::for_output(Path::new(path)),
+    }.map_err(pyerr)?;
     let opts = ferro_io::WriteOptions { units: parse_units(units)?, drop_partial };
     let numbers: Vec<usize> = (0..traj.inner.n_frames()).collect();
     let report = py.detach(|| ferro_io::write_numbered(&traj.inner, Path::new(path), fmt, &opts, &numbers)).map_err(pyerr)?;

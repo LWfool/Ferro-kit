@@ -32,19 +32,30 @@ def test_vasp_names_are_poscar(tmp_path, name):
     assert ferro.read(str(path)).symbols(0) == t.symbols(0), f"{name} should read back as POSCAR"
 
 
-def test_format_is_explicit_and_never_read_off_the_path(tmp_path):
+def test_format_wins_over_the_path_and_else_comes_from_it(tmp_path):
+    """User decision 2026-12-09: `format` when given, else the path's extension, else a
+    POSCAR / CONTCAR prefix, else an error."""
     t = ferro.read(str(NVT)).tail(1)
-    # A POSCAR-prefixed name with another extension is written in the format asked for
-    path = tmp_path / "POSCAR_x.cif"
-    ferro.write(t, str(path), format="cif")
-    assert path.read_text().count("data_") == 1, "format='cif' must write CIF"
-    # A leading dot and upper case are the same format name
+    # Given: whatever the path says
     ferro.write(t, str(tmp_path / "a.out"), format=".EXTXYZ")
     assert "Properties=" in (tmp_path / "a.out").read_text().splitlines()[1]
+    ferro.write(t, str(tmp_path / "b.cif"), format="vasp")
+    assert (tmp_path / "b.cif").read_text() == ferro.poscar_string(t)
     with pytest.raises(ferro.FerroError, match="unsupported output format"):
-        ferro.write(t, str(tmp_path / "b.xyz"), format="nosuchfmt")
-    with pytest.raises(TypeError):
-        ferro.write(t, str(tmp_path / "c.xyz"))
+        ferro.write(t, str(tmp_path / "c.xyz"), format="nosuchfmt")
+    # Not given: the extension first, so a POSCAR-prefixed .cif is CIF
+    ferro.write(t, str(tmp_path / "POSCAR_x.cif"))
+    assert (tmp_path / "POSCAR_x.cif").read_text().count("data_") == 1, "the extension must win"
+    ferro.write(t, str(tmp_path / "d.EXTXYZ"))
+    assert "Properties=" in (tmp_path / "d.EXTXYZ").read_text().splitlines()[1]
+    # then the prefix, for a name whose extension says nothing
+    ferro.write(t, str(tmp_path / "POSCAR"))
+    assert (tmp_path / "POSCAR").read_text() == ferro.poscar_string(t)
+    for name, match in [("e.out", "unsupported output format"), ("noext", "cannot determine format"),
+                        ("f.inp", "read-only")]:
+        with pytest.raises(ferro.FerroError, match=match):
+            ferro.write(t, str(tmp_path / name))
+        assert not (tmp_path / name).exists(), name
 
 
 @pytest.mark.parametrize("name, fmt, made", [

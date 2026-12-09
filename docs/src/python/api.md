@@ -98,13 +98,14 @@ A dump without an `element` or `typelabel` column reads its atoms as `X1`, `X2`,
 names them, exactly as `--type-map` on the command line.  A type missing from the map, an
 unknown symbol, or `type_map` on anything but a dump is an error.
 
-### `write(traj, path, format, units=None, drop_partial=False)`
+### `write(traj, path, format=None, units=None, drop_partial=False)`
 
 Writes in `format`, an extension as for `ferro convert --format-out` (case and a leading dot do not
 matter): `xyz`, `extxyz`, `pdb`, `cif`, `vasp`/`poscar`/`pos` (POSCAR format),
-`data`/`lmp`/`lammps`, `lammpstrj`/`dump`.  `format` is required and `path` is never consulted for
-it — `"POSCAR"` with `format="vasp"` is fine, and `"POSCAR_x.cif"` with `format="cif"` is CIF, not
-the POSCAR its prefix would suggest.  QE (`in`/`qe`/`qein`) and CP2K (`inp`/`restart`) inputs,
+`data`/`lmp`/`lammps`, `lammpstrj`/`dump`.  Given, `format` wins over whatever `path` says
+(`"b.cif"` with `format="vasp"` is a POSCAR).  Without it the format comes from `path` as `read` takes
+it: the extension first, then a `POSCAR` / `CONTCAR` prefix for a name whose extension says nothing
+(`"POSCAR_x.cif"` is CIF, `"POSCAR"` a POSCAR); a path that names no writable format is an error.  QE (`in`/`qe`/`qein`) and CP2K (`inp`/`restart`) inputs,
 the program outputs and DeePMD directories are read-only.  Writing velocities or forces to a dump requires `units`.
 
 `xyz`, `extxyz`, `pdb` and the dump hold a whole trajectory in one file. CIF, POSCAR and
