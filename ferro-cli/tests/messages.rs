@@ -194,7 +194,7 @@ fn reader_notice_carries_source_and_line() {
 #[test]
 fn info_without_a_mass_leaves_out_the_density() {
     let d = scratch("nomass");
-    let xyz = d.join("unknown.xyz");
+    let xyz = d.join("unknown.extxyz");
     std::fs::write(&xyz, "2\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3\nO 0 0 0\nXx 1 0 0\n").unwrap();
     let out = ferro(&["info", "-i", xyz.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));

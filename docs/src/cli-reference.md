@@ -163,10 +163,18 @@ runs (two `OUTCAR`s) can share one `-o`; an existing product is overwritten, wit
 is created only once there are frames to write, and a `-o` yet to be made that reads as a file name is refused: one ending in a
 format extension (`-o out.extxyz`), or `POSCAR` / `CONTCAR` alone or followed by a dot
 (`-o POSCAR`, `-o CONTCAR.relaxed`; `-o poscars` is a directory).
-The input format is decided by the **file name**, unless `--format-in` names it.
-The one exception: a name that says nothing about its format — an `OUTCAR`, a
-`vasprun.xml`, a CP2K or pw.x `.out` log — is recognised by the program banner inside, and a
-directory holding `type.raw` is a DeePMD system.
+The input format is decided in this order, the first that answers wins:
+
+1. `--format-in`, when given;
+2. the **extension**, in any case;
+3. a `POSCAR` / `CONTCAR` prefix, for a name whose extension says nothing (`POSCAR`,
+   `CONTCAR_relaxed`, `POSCAR.0001`) — so `POSCAR_left.cif` is a CIF;
+4. a directory holding `type.raw` is a DeePMD system;
+5. a name that says nothing about its format — an `OUTCAR`, a `vasprun.xml`, a CP2K or pw.x
+   `.out` log — is recognised by the program banner inside.
+
+Nothing else is read off the content, and a name none of these recognise is an error.  A file
+that fails to read as the format so decided is an error too: no other format is tried.
 
 ```bash
 ferro convert                              # without -i: prints the table below
@@ -179,11 +187,11 @@ ferro convert -i traj.lammpstrj -o cifs --format-out cif --units metal   # cifs/
 | Format | Recognised by | `--format-in` | Read | Write | Frames written |
 |---|---|---|:-:|:-:|---|
 | XYZ | `.xyz` | `xyz` | y | y | all |
-| extended XYZ | `.extxyz`, or a `.xyz` whose comment line declares `Lattice=` / `Properties=` | `extxyz` | y | y | all |
+| extended XYZ | `.extxyz` | `extxyz` | y | y | all |
 | PDB | `.pdb` | `pdb` | y | y | all (MODEL records) |
 | LAMMPS dump | `.dump` `.lammpstrj` | `lammps/dump` | y | y | all |
 | CIF | `.cif` | `cif` | y | y | **one per file** |
-| VASP | `.vasp` `.poscar` `.pos`, or a `POSCAR*` / `CONTCAR*` prefix | `vasp/poscar` | y | y | **one per file** |
+| VASP | `.vasp` `.poscar` `.pos`, or a `POSCAR*` / `CONTCAR*` prefix when the extension says nothing | `vasp/poscar` | y | y | **one per file** |
 | LAMMPS data | `.lammps` `.data` `.lmp` | `lammps/data` | y | y | **one per file** |
 | QE (pw.x) | `.in` `.qe` `.qein` | `qe/in` | y | — | — |
 | CP2K input | `.inp` | `cp2k/inp` | y | — | — |
@@ -223,10 +231,12 @@ Things that trip people up:
   `traj_0000.cif` … `traj_0499.cif`, the index being the original frame number.  CIF is split too, although the format
   allows several `data_` blocks in one file: VESTA and Materials Studio show only the first block.
   Thin the frames out with `--stride` / `--number`.
-- **A `.xyz` can be extended XYZ.**  ASE, GPUMD's `train.xyz`, CP2K's EXTXYZ output and ferro's own
-  `dataset --type nep|extxyz` all write extended XYZ under `.xyz`, so a `.xyz` whose comment line (line 2)
-  declares `Lattice=` or `Properties=` is read with the extended XYZ reader; anything else stays plain XYZ.
-  Writing to `.xyz` still produces plain XYZ (no cell); write `.extxyz` to keep the cell.
+- **A `.xyz` is read as plain XYZ, even when it holds extended XYZ.**  ASE, GPUMD's `train.xyz`, CP2K's
+  EXTXYZ output and ferro's own `dataset --type nep|extxyz` all write extended XYZ under `.xyz`; read as
+  plain XYZ, it keeps its atoms and positions and loses the cell, energy, forces and every other column.
+  When its comment line (line 2) declares `Lattice=` or `Properties=`, a note says so; give
+  `--format-in extxyz` to read it whole.  Writing to `.xyz` likewise produces plain XYZ (no cell); write
+  `.extxyz` to keep the cell.
   A frame with a periodic cell written to XYZ gets a note that its cell is dropped (`ferro convert`,
   `ferro build`, ferro-py `write`).
 - **Extended XYZ writes charges and magnetic moments as `charges` / `magmoms`.**  ASE reads those
@@ -249,6 +259,7 @@ Things that trip people up:
   write a non-periodic structure as `.xyz` or `.extxyz`.
 - VASP files often have no extension, so **both the prefix and the extension are recognised**: `POSCAR`,
   `CONTCAR`, `conf.vasp`, `conf.poscar` and `conf.pos` all go through the same reader/writer pair.
+  The extension comes first: `POSCAR_left.cif` is a CIF, `POSCAR.data` a LAMMPS data file.
 - **A LAMMPS data file needs `--atom-style atomic|charge|full`.**  The layout of the `Atoms` section cannot
   be read off the file: the `Atoms # full` comment is optional, and the column count is ambiguous
   (`charge` and `molecular` both have 6 columns).  Ferro guesses neither, and ignores the comment even

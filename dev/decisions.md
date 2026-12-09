@@ -939,14 +939,30 @@ ferro 做的是 ①–③，C-D1 后仍缺：多解取「总和最大」而非�
 - **给了 `--format-in` 就不嗅探**（`read_as`），与 collect 不同：collect 的嗅探留着是为 NOTE 与「OUTCAR +
   vasprun.xml 同目录」守卫（见 2026-09-22 一节），单文件读入没有这两样需求
 
+### 读写格式：扩展名优先，不看内容（2026-12-09，用户定）
+
+起因：审查 D3-7 —— ferro 自己产出的 `POSCAR_left.cif` 因前缀先于扩展名而按 POSCAR 读、失败；
+D3-7 的修法只是在报错上挂 `--format-in` 提示，提示本身又连修三轮（`.data` 标签、文件不存在、打不开）。
+用户定从根上改：没给格式时**统一先认扩展名**，`--format-in` / `--format-out` 给了就以它为准。
+
+- **读入顺序**：`--format-in` → 扩展名（不分大小写）→ `POSCAR` / `CONTCAR` 前缀（只在扩展名认不出时，
+  `POSCAR`、`CONTCAR_relaxed`、`POSCAR.0001` 照旧是 VASP）→ 含 `type.raw` 的目录 → 名字认不出时读程序横幅 →
+  报错。按认出的格式读失败即报错，不换格式重试。D3-7 的提示随病根一起删
+- **不看内容**（用户定）：唯一保留的是程序横幅（OUTCAR / vasprun.xml / `.out`），用户问过「OUTCAR 能否导出
+  dump」、实测可以后定为保留；`dataset collect` 与 Python `read_output` 的嗅探不受影响
+- **`.xyz` 一律按纯 XYZ 读**（用户定，在「报错」与「照 XYZ 读」中选了后者）：extxyz 内容的晶胞与属性列丢失。
+  第 2 行声明 `Lattice=` / `Properties=` 时给一条 Note 并点名 `--format-in extxyz`（Claude 提议、用户同意）——
+  只是提醒，不改读法。代价：GPUMD 的 `train.xyz`、本仓 `dataset --type nep` 的产物读回要加 `--format-in extxyz`
+- **`convert` 仍必须给 `--format-out`**（用户定）：`-o` 是目录，没有用户写的名字可认
+
 ### 写出格式一律由用户显式给出：`convert --format`、Python `write(format=)`（2026-10-24，用户定） （现 `--format-out`）
 
 起因：`convert` 改为产物沿用输入名后，`-i POSCAR --format extxyz` 写出的是 POSCAR —— 产物名
 `POSCAR.extxyz` 交给 `write` 重新推断格式，`Format::from_name` 先认 POSCAR / CONTCAR 前缀。
 Python `write(t, "POSCAR_x.cif")` 同病。
 
-- **不改 `from_name` 的优先级**：读侧靠它识别 `POSCAR.0001`、`CONTCAR_relaxed` 这类名字，让扩展名
-  优先会把 `POSCAR.data` 之类改认成别的格式，影响面是全部读入
+- ~~**不改 `from_name` 的优先级**：读侧靠它识别 `POSCAR.0001`、`CONTCAR_relaxed` 这类名字，让扩展名
+  优先会把 `POSCAR.data` 之类改认成别的格式，影响面是全部读入~~（2026-12-09 推翻，见下一节）
 - **写侧：用户给的格式只经 `Format::for_extension` 解析，再显式传给 `write_numbered`**。
   Python `write` 的 `format` 改为必填（用户定），`path` 的扩展名与 `format` 不一致时不检查、
   以 `format` 为准 —— `"POSCAR"` 这类无扩展名的路径必须能用（用户认可）

@@ -931,7 +931,7 @@ spglib 530 条 Hall 符号全部一致；530 条 H-M 设置符号 518 条一致�
 
 | 位置 | 陷阱 | 正确做法 |
 |---|---|---|
-| 写出格式 | 拼好 `DIR/<输入名>.<EXT>` 再交给 `write` / `for_output` 从文件名推断 | `Format::from_name` **先认 POSCAR / CONTCAR 前缀、后看扩展名**：`-i POSCAR --format-out extxyz` 写出的是 POSCAR，`--format nosuchfmt` 也照样通过。用户给的格式只经 `Format::for_extension` 解析，再经 `write_numbered(…, format, …)` 显式传入。Python `write` 同理，`format` 必填（判据见 `decisions.md`「写出格式一律由用户显式给出」） |
+| 写出格式 | 拼好 `DIR/<输入名>.<EXT>` 再交给 `write` / `for_output` 从文件名推断 | 2026-12-09 前 `Format::from_name` **先认 POSCAR / CONTCAR 前缀、后看扩展名**：`-i POSCAR --format-out extxyz` 写出的是 POSCAR，`--format nosuchfmt` 也照样通过。现已改为扩展名优先（用户定），但 convert 仍只认 `--format-out`：经 `Format::for_extension` 解析，再经 `write_numbered(…, format, …)` 显式传入，未知格式在建目录、读输入之前就拒（判据见 `decisions.md`「读写格式：扩展名优先，不看内容」） |
 | 产物名取 stem | `input.file_stem()` | `.` / `..` / `../` 没有 `file_name`，退回整条路径会拼出隐藏文件、甚至逃出 `-o`；DeePMD 目录的 `data.000` 被当扩展名剥掉。先 `canonicalize`，目录取 `file_name`、文件取 `file_stem` |
 | 同文件检查 | 在 `-o` 建出来之前比较 resolved 路径 | `-o new/..` 尚不存在时 canonicalize 失败、退回原文比较而漏过，输入被覆盖。建目录之后再比；按帧拆分时产物是 `x_NNNN`，不比 |
 | 建目录时机 | 不询问就建的目录放在读输入之前 | 输错 `-i` 或选不到帧会留下空目录。`convert` 在选出帧之后才 `ensure_dir`（询问式的命令仍在读之前，见 `outpath.rs` 模块文档） |

@@ -21,8 +21,9 @@ pub fn read_extxyz(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
 /// declares `Lattice=` or `Properties=` (keys are case-insensitive, as in the reader).
 ///
 /// ASE, GPUMD (`train.xyz`), CP2K's EXTXYZ output and ferro's own `dataset --type
-/// nep|extxyz` all write extended XYZ under the `.xyz` extension. Routing those through
-/// the plain reader silently drops the cell, energy, forces, stress and velocities.
+/// nep|extxyz` all write extended XYZ under the `.xyz` extension. A `.xyz` is read as plain
+/// XYZ all the same (user decision 2026-12-09), which drops the cell, energy, forces, stress
+/// and velocities; `ferro_io::read` uses this to say so.
 pub fn is_extxyz(path: &Path) -> Result<bool> {
     // 只读前两行，不为判格式把整条轨迹读进来
     let Some(comment) = super::util::text_lines(path)?.nth(1).transpose()? else {

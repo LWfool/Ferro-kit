@@ -59,8 +59,8 @@ impl OutArgs {
     }
 
     /// The extension of the product made from `input`: `--format-out`, else that of the format
-    /// the input is read as (`--format-in`, else what `Format::detect` finds, so an extended XYZ
-    /// `.xyz` gives `.extxyz`). The input's own extension stays when its name declares that
+    /// the input is read as (`--format-in`, else what `Format::detect` finds, so `--format-in
+    /// extxyz` on a `.xyz` gives `.extxyz`). The input's own extension stays when its name declares that
     /// same format (`.data` stays `.data`); `POSCAR` / `CONTCAR` give `vasp`. Checked to be
     /// writable, so a read-only input format (OUTCAR, a QE input) fails before anything is read.
     fn ext(&self, input: &Path, read: &ReadArgs) -> Result<String> {

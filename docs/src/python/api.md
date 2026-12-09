@@ -65,14 +65,16 @@ Frame indices are 0-based; out-of-range raises `IndexError`.
 
 ### `read(path, units=None, atom_style=None, type_map=None, format=None) -> Trajectory`
 
-Format auto-detected from the file name / extension (any case), with the same table as
+Without `format`, the format comes from the extension (any case); a `POSCAR` / `CONTCAR` prefix
+counts only when the extension says nothing (`"POSCAR_left.cif"` is CIF); a name that says nothing
+at all is read by its program banner; anything else is an error.  The same rules and table as
 `ferro convert`:
 
 | Extension / name | Format |
 |---|---|
-| `.xyz` / `.extxyz` | XYZ / extended XYZ |
+| `.xyz` / `.extxyz` | XYZ / extended XYZ; a `.xyz` holding extended XYZ is read as plain XYZ (cell and properties dropped), with a `FerroNote` naming `format="extxyz"` |
 | `.pdb` / `.cif` | PDB / CIF |
-| `POSCAR*` / `CONTCAR*` / `.vasp` / `.poscar` / `.pos` | VASP |
+| `.vasp` / `.poscar` / `.pos`, or `POSCAR*` / `CONTCAR*` when the extension says nothing | VASP |
 | `.in` / `.qe` / `.qein` | Quantum ESPRESSO input |
 | `.inp` / `.restart` | CP2K input / restart |
 | `.lammpstrj` / `.dump` | LAMMPS dump; **`units` (`"real"` or `"metal"`) is required when it has velocity/force columns**, since a dump does not record its unit system — unless it carries `ITEM: UNITS` (`dump_modify units yes`), which is used and must agree with `units` |

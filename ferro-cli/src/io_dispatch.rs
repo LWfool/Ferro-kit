@@ -78,13 +78,13 @@ pub fn supported_formats() -> String {
         "  Format       Detected by                         --format-in     Write
   -----------------------------------------------------------------------------
 {rows}
-  Without --format-in the format comes from the file NAME: an extension in
-  any case, or a POSCAR/CONTCAR prefix. Then from the content:
-  - a .xyz whose line 2 declares Lattice= or Properties= is extended XYZ;
-    writing .xyz still gives plain XYZ, use extxyz to keep the cell
-  - a name that says nothing (OUTCAR, vasprun.xml, .out) is read by its
-    program banner; frames whose SCF did not converge are dropped
-  - a directory holding type.raw is a DeePMD system
+  The input format, first answer wins: --format-in; the extension, in any
+  case; a POSCAR/CONTCAR prefix when the extension says nothing
+  (POSCAR_x.cif is CIF); a directory holding type.raw is DeePMD; a name that
+  says nothing (OUTCAR, vasprun.xml, .out) is read by its program banner,
+  dropping frames whose SCF did not converge. Anything else is an error.
+  A .xyz is plain XYZ even when it holds extended XYZ (a note says so):
+  give --format-in extxyz to keep its cell.
   Write: `all` = one file holds the trajectory; `one per file` = one file
   per frame (thin with --stride / --number); `-` = read-only, generate a
   CP2K / QE input with `ferro-py job -s cp2k|qe`."

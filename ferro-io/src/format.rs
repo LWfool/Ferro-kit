@@ -107,7 +107,7 @@ impl Format {
     pub fn detected_by(self) -> &'static str {
         match self {
             Format::Xyz => ".xyz",
-            Format::Extxyz => ".extxyz  .xyz*",
+            Format::Extxyz => ".extxyz",
             Format::Pdb => ".pdb",
             Format::LammpsDump => ".dump  .lammpstrj",
             Format::Cif => ".cif",
@@ -157,16 +157,12 @@ impl Format {
     /// The format a file NAME declares, without touching the disk; `None` when the
     /// name says nothing (an OUTCAR, a `.out`, an unknown extension).
     ///
-    /// A POSCAR / CONTCAR prefix comes first, for VASP files with no extension;
-    /// extensions are compared case-insensitively.
+    /// The extension comes first, in any case; a POSCAR / CONTCAR prefix decides only
+    /// a name whose extension says nothing (`POSCAR`, `CONTCAR_relaxed`, `POSCAR.0001`),
+    /// so ferro's own `POSCAR_left.cif` is a CIF (user decision 2026-12-09).
     pub fn from_name(path: &Path) -> Option<Format> {
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        let upper = name.to_uppercase();
-        if upper.starts_with("POSCAR") || upper.starts_with("CONTCAR") {
-            return Some(Format::Poscar);
-        }
-        let ext = path.extension().and_then(|e| e.to_str())?.to_lowercase();
-        Some(match ext.as_str() {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+        let by_ext = match ext.as_str() {
             "xyz" => Format::Xyz,
             "extxyz" => Format::Extxyz,
             "pdb" => Format::Pdb,
@@ -177,16 +173,18 @@ impl Format {
             "in" | "qe" | "qein" => Format::QeInput,
             "inp" => Format::Cp2kInput,
             "restart" => Format::Cp2kRestart,
-            _ => return None,
-        })
+            _ => {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
+                return (name.starts_with("POSCAR") || name.starts_with("CONTCAR")).then_some(Format::Poscar);
+            }
+        };
+        Some(by_ext)
     }
 
-    /// The format to read `path` as: the name first, the content as fallback.
-    ///
-    /// Two looks inside: a `.xyz` whose comment line declares `Lattice=` or
-    /// `Properties=` is extended XYZ (ASE and GPUMD write it that way), and a file
-    /// whose name says nothing is identified by its program banner, because VASP
-    /// writes `OUTCAR` with no extension and `.out` belongs to no one program.
+    /// The format to read `path` as: the name, else, for a name that says nothing, the
+    /// program banner — VASP writes `OUTCAR` with no extension and `.out` belongs to no
+    /// one program. Nothing else is read off the content: a `.xyz` is plain XYZ whatever
+    /// its line 2 declares (user decision 2026-12-09; [`read`] notes an extended XYZ inside).
     pub fn detect(path: &Path) -> Result<Format> {
         if path.is_dir() {
             if is_deepmd_system(path) {
@@ -195,7 +193,6 @@ impl Format {
             bail!("{} is a directory but not a DeePMD system (no type.raw)", path.display());
         }
         match Format::from_name(path) {
-            Some(Format::Xyz) if is_extxyz(path)? => Ok(Format::Extxyz),
             Some(f) => Ok(f),
             None => {
                 let sniffed = sniff(path).map(Format::Aimd);
@@ -283,24 +280,16 @@ pub struct ReadReport {
 /// usable frame is an error.
 pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
     let format = Format::detect(path)?;
-    read_as(path, format, opts).map_err(|e| {
-        // A POSCAR / CONTCAR prefix wins over the extension, so ferro's own `POSCAR_left.cif`
-        // is read as a POSCAR; when that fails, name the way out (review 2026-11-22 D3-7) by its
-        // label, which is not the extension for most formats (`.data` is `lammps/data`). Not
-        // for a file that cannot be opened: no format reads it. A `type_map` refusal also gets
-        // the hint, but only a direct library caller sees it: the CLI and Python check
-        // `type_map` against the format before calling here
-        let ext = path.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
-        let other = Format::from_name(Path::new(&format!("x.{ext}")))
-            .filter(|&o| format == Format::Poscar && o != Format::Poscar && std::fs::File::open(path).is_ok());
-        match other.and_then(|o| Format::LABELS.iter().find(|(_, f)| *f == o)) {
-            Some(&(label, other)) => e.context(format!(
-                "{} was read as a POSCAR for its name; if it is {} (its extension), say so \
-                 (CLI: --format-in {label}, Python: format=\"{label}\")",
-                path.display(), other.name())),
-            None => e,
-        }
-    })
+    let (traj, mut report) = read_as(path, format, opts)?;
+    // A `.xyz` is plain XYZ by its name; an extended XYZ inside has just lost its cell and
+    // per-atom properties, which is said rather than left silent (user decision 2026-12-09)
+    if format == Format::Xyz && is_extxyz(path)? {
+        report.warnings.push(Notice::note(Some(2),
+            "line 2 declares Lattice= or Properties=, but a .xyz is read as plain XYZ: the cell \
+             and every column past the positions are dropped; to keep them, read it as extended \
+             XYZ (CLI: --format-in extxyz, Python: format=\"extxyz\")"));
+    }
+    Ok((traj, report))
 }
 
 /// Reads `path` as the given format.
@@ -406,8 +395,8 @@ pub fn write(traj: &Trajectory, path: &Path, opts: &WriteOptions) -> Result<Writ
 /// [`write()`] in a given `format`, naming the per-frame files by `numbers` instead of
 /// by position — `ferro convert` numbers them by the frame they came from in the input.
 ///
-/// The format is not read off `path`: `convert` names its product after the input, and
-/// [`Format::from_name`] takes a `POSCAR_x.extxyz` for a POSCAR whatever `--format-out` said.
+/// The format is given, not read off `path`: the caller already has it (`--format-out`,
+/// Python `write(format=)`), and a name such as `POSCAR` declares no other.
 pub fn write_numbered(
     traj: &Trajectory,
     path: &Path,
@@ -660,43 +649,41 @@ mod tests {
         }
     }
 
-    /// An extxyz inside a `.xyz` must go to the extxyz reader, or the cell, energy,
-    /// forces and velocities are all dropped without a word.
+    /// A `.xyz` is plain XYZ by its name, whatever its content (user decision 2026-12-09). An
+    /// extended XYZ inside (ASE, GPUMD's `train.xyz`, ferro's own `dataset --type nep`) keeps
+    /// its atoms and positions and loses the rest, so the read says so and names the way out.
     #[test]
-    fn xyz_extension_holding_extxyz() {
+    fn an_extended_xyz_named_xyz_is_read_as_plain_xyz_with_a_note() {
         let dir = tmp_dir("xyz");
-        let read = |name: &str, text: &str| {
+        let note_of = |name: &str, text: &str| {
             let p = dir.join(name);
             std::fs::write(&p, text).unwrap();
-            read_plain(&p).unwrap()
+            assert_eq!(Format::detect(&p).unwrap(), Format::Xyz, "{name}");
+            let (t, report) = read(&p, &ReadOptions::default()).unwrap();
+            assert!(t.frames[0].cell.is_none(), "{name}: plain XYZ has no cell");
+            let notes: Vec<String> = report.warnings.iter().map(|n| format!("{:?} {}", n.line, n.message)).collect();
+            notes.join("\n")
         };
 
-        // ASE: Lattice + Properties, with forces, velocities and energy
-        let t = read("ase.xyz", "1\nLattice=\"5 0 0 0 5 0 0 0 5\" \
-            Properties=species:S:1:pos:R:3:forces:R:3:velocities:R:3 energy=-1.5 pbc=\"T T T\"\n\
-            Si 0 0 0 0.1 0.2 0.3 0.01 0.02 0.03\n");
-        let f = &t.frames[0];
-        assert!(f.cell.is_some(), "Lattice should become the cell");
-        assert!(f.forces().is_some() && f.velocities().is_some(), "forces and velocities must survive");
-        assert_eq!(f.energy, Some(-1.5));
+        // ASE: Lattice + Properties; GPUMD's lower-case keys
+        let ase = "1\nLattice=\"5 0 0 0 5 0 0 0 5\" \
+            Properties=species:S:1:pos:R:3:forces:R:3 energy=-1.5 pbc=\"T T T\"\nSi 0 0 0 0.1 0.2 0.3\n";
+        for (name, text) in [
+            ("ase.xyz", ase),
+            ("gpumd.xyz", "1\nlattice=\"5 0 0 0 5 0 0 0 5\" \
+                properties=species:S:1:pos:R:3:force:R:3 energy=-2.0\nSi 0 0 0 0.1 0.2 0.3\n"),
+        ] {
+            let n = note_of(name, text);
+            assert!(n.starts_with("Some(2) ") && n.contains("--format-in extxyz") && n.contains("format=\"extxyz\""), "{name}: {n}");
+        }
+        // Named as extended XYZ, it reads whole
+        let p = dir.join("ase.txt");
+        std::fs::write(&p, ase).unwrap();
+        let f = &read_as(&p, Format::Extxyz, &ReadOptions::default()).unwrap().0.frames[0];
+        assert!(f.cell.is_some() && f.forces().is_some() && f.energy == Some(-1.5));
 
-        // GPUMD's train.xyz often uses lower-case keys
-        let t = read("gpumd.xyz", "1\nlattice=\"5 0 0 0 5 0 0 0 5\" \
-            properties=species:S:1:pos:R:3:force:R:3 energy=-2.0\nSi 0 0 0 0.1 0.2 0.3\n");
-        assert!(t.frames[0].cell.is_some() && t.frames[0].forces().is_some(), "lower-case keys are extxyz too");
-
-        // The .xyz ferro's own `dataset --type nep` writes reads back losslessly
-        let p = dir.join("self.xyz");
-        let mut src = one_atom_traj();
-        src.frames[0].set_forces(Some(vec![Vector3::new(0.1, -0.2, 0.3)])).unwrap();
-        crate::writers::write_extxyz_with(&src, &p, StressKey::Stress, false).unwrap();
-        let back = read_plain(&p).unwrap();
-        assert!(back.frames[0].cell.is_some() && back.frames[0].forces().is_some(), "own extxyz must read back");
-
-        // Plain XYZ, including a CP2K trajectory comment with `=` in it, stays XYZ
-        let t = read("plain.xyz", "2\ni = 0, time = 0.000, E = -1.0\nO 0 0 0\nH 0 0 1\n");
-        assert_eq!(t.frames[0].n_atoms(), 2);
-        assert!(t.frames[0].cell.is_none());
+        // Plain XYZ, including a CP2K trajectory comment with `=` in it, gets no note
+        assert_eq!(note_of("plain.xyz", "2\ni = 0, time = 0.000, E = -1.0\nO 0 0 0\nH 0 0 1\n"), "");
     }
 
     /// The read-only formats are refused on write, and leave no empty file behind.
@@ -921,41 +908,30 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "a .part file was left behind");
     }
 
-    /// A CIF named `POSCAR_*.cif` is read as a POSCAR for its prefix; the failure names the
-    /// way out, which reads it (review 2026-11-22 D3-7)
+    /// The extension comes before the POSCAR / CONTCAR prefix (user decision 2026-12-09), so
+    /// ferro's own `POSCAR_left.cif` is a CIF (review 2026-11-22 D3-7); the prefix decides only
+    /// a name whose extension says nothing, as VASP writes them. Reading and writing alike.
     #[test]
-    fn a_cif_with_a_poscar_name_fails_naming_format_in() {
+    fn the_extension_wins_over_a_poscar_prefix() {
+        for (name, want) in [
+            ("POSCAR_left.cif", Some(Format::Cif)), ("POSCAR.data", Some(Format::LammpsData)),
+            ("CONTCAR.xyz", Some(Format::Xyz)), ("poscar_x.EXTXYZ", Some(Format::Extxyz)),
+            ("POSCAR", Some(Format::Poscar)), ("CONTCAR_relaxed", Some(Format::Poscar)),
+            ("POSCAR.0001", Some(Format::Poscar)), ("CONTCAR.out", Some(Format::Poscar)),
+            ("run1_POSCAR", None),
+        ] {
+            assert_eq!(Format::from_name(Path::new(name)), want, "{name}");
+        }
+        assert_eq!(Format::for_output(Path::new("POSCAR_x.extxyz")).unwrap(), Format::Extxyz);
+
         let dir = tmp_dir("poscar_named_cif");
         let path = dir.join("POSCAR_left.cif");
         write_cif(&one_atom_traj(), &path).unwrap();
-        let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
-        assert!(e.contains("--format-in cif") && e.contains("format=\"cif\""), "{e}");
-        assert_eq!(read_as(&path, Format::Cif, &ReadOptions::default()).unwrap().0.n_frames(), 1);
-
-        // The hint gives the label --format-in takes, not the extension (review of a319386)
+        assert_eq!(read_plain(&path).unwrap().n_frames(), 1);
         let path = dir.join("POSCAR_left.data");
         write_one(&one_atom_traj(), &path, Format::LammpsData, &WriteOptions::default()).unwrap();
-        let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
-        assert!(e.contains("--format-in lammps/data") && e.contains("format=\"lammps/data\""), "{e}");
-
-        // A file that is not there gets no hint: no format would read it (review of 6fac5c7)
-        let e = format!("{:#}", read(&dir.join("POSCAR_x.data"), &ReadOptions::default()).unwrap_err());
-        assert!(!e.contains("--format-in") && !e.contains("format="), "{e}");
-
-        // Nor does one that is there but cannot be opened (review of aa098bb)
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let path = dir.join("POSCAR_locked.data");
-            write_one(&one_atom_traj(), &path, Format::LammpsData, &WriteOptions::default()).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-            // root opens it anyway; the hint is then right, so there is nothing to check
-            if std::fs::File::open(&path).is_err() {
-                let e = format!("{:#}", read(&path, &ReadOptions::default()).unwrap_err());
-                assert!(!e.contains("--format-in") && !e.contains("format="), "{e}");
-            }
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        }
+        let opts = ReadOptions { atom_style: Some(AtomStyle::Full), ..Default::default() };
+        assert_eq!(read(&path, &opts).unwrap().0.frames[0].element(0), "Si");
     }
 
     /// `.vasp` / `.pos` go through the same reader and writer as a POSCAR name,
@@ -988,9 +964,8 @@ mod tests {
 
     /// `detected_by` (the format matrix) and `from_name` are two hand-written tables of the
     /// same names; they drifted once (CONTCAR, review 2026-11-06 A3-4). Every name the matrix
-    /// shows must be recognised by `from_name` as that format. `.xyz*` is the exception the
-    /// star marks: the name only says XYZ, the content decides on extended XYZ. Names that
-    /// `from_name` knows but the matrix does not list are not caught here.
+    /// shows must be recognised by `from_name` as that format. Names that `from_name` knows
+    /// but the matrix does not list are not caught here.
     #[test]
     fn every_name_in_the_format_matrix_is_recognised_by_from_name() {
         for f in Format::ALL {
@@ -998,7 +973,6 @@ mod tests {
                 let (name, want) = match tok {
                     _ if tok.starts_with("banner") || tok.starts_with('(') => continue,
                     _ if f == Format::Deepmd => continue,
-                    ".xyz*" => ("a.xyz".to_string(), Format::Xyz),
                     _ if tok.starts_with('.') => (format!("a{tok}"), f),
                     _ => (tok.replace('*', "_1"), f),
                 };

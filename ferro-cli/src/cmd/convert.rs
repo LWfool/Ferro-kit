@@ -66,10 +66,9 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
             dir.display()
         );
     };
-    // The format comes from --format-out alone, never from the product name: that name is
-    // the input's, and `Format::from_name` takes anything starting POSCAR / CONTCAR for
-    // a POSCAR whatever its extension. Checked here, so an unknown format is refused
-    // before the directory is made or the input read (review D-M15)
+    // The format comes from --format-out alone, which convert requires (user decision
+    // 2026-12-09): -o is a directory, so no name of the user's declares one. Checked here, so
+    // an unknown format is refused before the directory is made or the input read (review D-M15)
     let (ext, format) = crate::io_dispatch::format_out(given)?;
 
     // Parameter errors fail before the first file is read: a trajectory can be several

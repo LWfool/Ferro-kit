@@ -24,6 +24,19 @@ command line alike; regenerate it rather than migrating it.
   take the frame number as `frame=`, like `Trajectory`'s accessors; `frame_index=` is a
   TypeError. Positional calls are unchanged.
 
+### Input format: the extension first, nothing guessed from the content
+
+- **Edit your command lines:** a `.xyz` holding extended XYZ (ASE, GPUMD's `train.xyz`, ferro's own
+  `dataset --type nep|extxyz`) is read as plain XYZ: atoms and positions only, the cell, energy, forces
+  and every other column dropped, with a note. Give `--format-in extxyz` (Python `format="extxyz"`),
+  or name the file `.extxyz`. It used to be recognised by its line 2.
+- The extension comes before a `POSCAR` / `CONTCAR` prefix: `POSCAR_left.cif` is read as a CIF,
+  `POSCAR.data` as a LAMMPS data file (it needs `--atom-style`). The prefix decides only a name whose
+  extension says nothing (`POSCAR`, `CONTCAR_relaxed`, `POSCAR.0001`). The `--format-in` hint the
+  error of a misread `POSCAR_*.cif` carried is gone with the misreading.
+- Unchanged: `--format-in` wins over everything; an `OUTCAR`, `vasprun.xml` or `.out` is recognised by
+  its program banner; a directory holding `type.raw` is a DeePMD system; any other name is an error.
+
 ### Output that changed
 
 - `ferro dataset merge --mode shuffle --dir-suffix EXT` names its set with `EXT` as given, as
@@ -234,9 +247,6 @@ command line alike; regenerate it rather than migrating it.
 - QE and CP2K input: a species / kind named as its element (`O`, `Fe`) no longer becomes a site
   label, as the pw.x and CP2K output readers already read it; `Fe1` / `O_b` still do. A CIF written
   from such an input names its sites `O1`, `O2`, … instead of `O`, `O_2`, ….
-- A file named `POSCAR_*` / `CONTCAR_*` with another format's extension (`POSCAR_left.cif`) is
-  still read as a POSCAR; when the file opens and that fails, the error now names `--format-in` / `format=` with the
-  format's label (`lammps/data`).
 - `-o` that does not exist yet and looks like a file (`result.csv`, `out.extxyz`, `POSCAR`) is
   refused by every command, `--mkdir` or not; only `convert` refused it, the others made a
   directory of that name. End it with `/` (`-o train.data/`) to have a directory of that name.

@@ -71,9 +71,9 @@ fn supercell_and_vacuum_refuse_a_trajectory() {
     }
 }
 
-/// The product takes the format the input was read as (`--format-in`, or an extended XYZ
-/// inside a `.xyz`), not the one its name says (review 2026-10-30 H6). An extended XYZ
-/// `.xyz` used to come out as plain XYZ, its cell lost; `--format-in` was ignored.
+/// The product takes the format the input was read as (`--format-in`), not the one its name
+/// says (review 2026-10-30 H6); `--format-in` used to be ignored. A `.xyz` is plain XYZ by its
+/// name whatever it holds (user decision 2026-12-09), so an extended XYZ inside needs it too.
 #[test]
 fn supercell_writes_the_format_the_input_was_read_as() {
     let d = scratch("sc_format_in");
@@ -91,7 +91,7 @@ fn supercell_writes_the_format_the_input_was_read_as() {
         args.extend_from_slice(extra);
         ok(&ferro(&args));
     };
-    run("a.xyz", &[]);
+    run("a.xyz", &["--format-in", "extxyz"]);
     run("b.txt", &["--format-in", "extxyz"]);
     run("c.lmp", &["--format-in", "extxyz"]);
     for stem in ["a", "b", "c"] {
