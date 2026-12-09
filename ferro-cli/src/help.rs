@@ -58,7 +58,7 @@ pub fn print_convert() {
 Parameters:
   -i, --input  FILE       Input file
   -o, --output DIR        Output directory, created if missing
-      --format-out EXT    Format to write: cif, vasp, extxyz, ...
+      --format-out EXT    Format to write (required): see the table below
   -s, --suffix SUFFIX     Batch tag, the last segment of the product name
       --start  N          First frame to take (0-based, inclusive)         [0]
       --end    N          Last frame to take (0-based, INCLUSIVE)       [last]
@@ -73,7 +73,7 @@ Parameters:
 
 Output:
   DIR/<input>[_<SUFFIX>].<EXT>, overwritten if present (noted). A format that
-  holds one structure (Write = one per file) gives one file per frame,
+  holds one structure (`*` in the table) gives one file per frame,
   numbered by the ORIGINAL frame index: DIR/traj_0002.cif; the index follows
   -s, DIR/traj_700K_0002.cif. A single frame selected is not numbered.
 

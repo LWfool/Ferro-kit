@@ -184,23 +184,26 @@ ferro convert -i traj.lammpstrj -o out --format-out extxyz --units metal
 ferro convert -i traj.lammpstrj -o cifs --format-out cif --units metal   # cifs/traj_0000.cif ...
 ```
 
-| Format | Recognised by | `--format-in` | Read | Write | Frames written |
-|---|---|---|:-:|:-:|---|
-| XYZ | `.xyz` | `xyz` | y | y | all |
-| extended XYZ | `.extxyz` | `extxyz` | y | y | all |
-| PDB | `.pdb` | `pdb` | y | y | all (MODEL records) |
-| LAMMPS dump | `.dump` `.lammpstrj` | `lammps/dump` | y | y | all |
-| CIF | `.cif` | `cif` | y | y | **one per file** |
-| VASP | `.vasp` `.poscar` `.pos`, or a `POSCAR*` / `CONTCAR*` prefix when the extension says nothing | `vasp/poscar` | y | y | **one per file** |
-| LAMMPS data | `.lammps` `.data` `.lmp` | `lammps/data` | y | y | **one per file** |
-| QE (pw.x) | `.in` `.qe` `.qein` | `qe/in` | y | — | — |
-| CP2K input | `.inp` | `cp2k/inp` | y | — | — |
-| CP2K restart | `.restart` | `cp2k/restart` | y | — | — |
-| VASP OUTCAR | banner (an `OUTCAR` has no extension) | `vasp/outcar` | y | — | — |
-| vasprun.xml | banner (`.xml`) | `vasp/xml` | y | — | — |
-| CP2K output | banner (`.out`), MD or single point by its run type | `cp2k/md` `cp2k/sp` | y | — | — |
-| QE output | banner (`.out`), pw.x only | `qe/pw` | y | — | — |
-| DeePMD | a directory holding `type.raw` | `deepmd/npy` | y | — | — |
+| Format | Recognised by | `--format-in` | `--format-out` | Frames written |
+|---|---|---|---|---|
+| XYZ | `.xyz` | `xyz` | `xyz` | all |
+| extended XYZ | `.extxyz` | `extxyz` | `extxyz` | all |
+| PDB | `.pdb` | `pdb` | `pdb` | all (MODEL records) |
+| LAMMPS dump | `.dump` `.lammpstrj` | `lammps/dump` | `dump` `lammpstrj` | all |
+| CIF | `.cif` | `cif` | `cif` | **one per file** |
+| VASP | `.vasp` `.poscar` `.pos`, or a `POSCAR*` / `CONTCAR*` prefix when the extension says nothing | `vasp/poscar` | `vasp` `poscar` `pos` | **one per file** |
+| LAMMPS data | `.lammps` `.data` `.lmp` | `lammps/data` | `data` `lmp` `lammps` | **one per file** |
+| QE (pw.x) | `.in` `.qe` `.qein` | `qe/in` | — (read-only) | — |
+| CP2K input | `.inp` | `cp2k/inp` | — (read-only) | — |
+| CP2K restart | `.restart` | `cp2k/restart` | — (read-only) | — |
+| VASP OUTCAR | banner (an `OUTCAR` has no extension) | `vasp/outcar` | — (read-only) | — |
+| vasprun.xml | banner (`.xml`) | `vasp/xml` | — (read-only) | — |
+| CP2K output | banner (`.out`), MD or single point by its run type | `cp2k/md` `cp2k/sp` | — (read-only) | — |
+| QE output | banner (`.out`), pw.x only | `qe/pw` | — (read-only) | — |
+| DeePMD | a directory holding `type.raw` | `deepmd/npy` | — (read-only) | — |
+
+Every format is read.  `--format-out` takes any value of its row, in any case and with or without
+a leading dot; the product keeps it as its extension (`--format-out lmp` gives `DIR/traj.lmp`).
 
 Extensions are compared **case-insensitively**: `CONF.XYZ` is XYZ, `OUT.CIF` is CIF.
 `--format-in FMT` takes the name in the `--format-in` column and reads the input as that
