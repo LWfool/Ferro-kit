@@ -404,7 +404,7 @@ pub fn write(traj: &Trajectory, path: &Path, opts: &WriteOptions) -> Result<Writ
 /// by position — `ferro convert` numbers them by the frame they came from in the input.
 ///
 /// The format is given, not read off `path`: the caller already has it (`--format-out`,
-/// Python `write(format=)`), and a name such as `POSCAR` declares no other.
+/// Python `write(format=)`); [`write()`] is the call that takes it from the name.
 pub fn write_numbered(
     traj: &Trajectory,
     path: &Path,

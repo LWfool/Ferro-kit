@@ -170,13 +170,15 @@ fn write(
     units: Option<&str>,
     drop_partial: bool,
 ) -> PyResult<()> {
-    let fmt = match format {
-        Some(f) => Format::for_extension(f),
-        None => Format::for_output(Path::new(path)),
-    }.map_err(pyerr)?;
     let opts = ferro_io::WriteOptions { units: parse_units(units)?, drop_partial };
-    let numbers: Vec<usize> = (0..traj.inner.n_frames()).collect();
-    let report = py.detach(|| ferro_io::write_numbered(&traj.inner, Path::new(path), fmt, &opts, &numbers)).map_err(pyerr)?;
+    let report = match format {
+        Some(f) => {
+            let fmt = Format::for_extension(f).map_err(pyerr)?;
+            let numbers: Vec<usize> = (0..traj.inner.n_frames()).collect();
+            py.detach(|| ferro_io::write_numbered(&traj.inner, Path::new(path), fmt, &opts, &numbers))
+        }
+        None => py.detach(|| ferro_io::write(&traj.inner, Path::new(path), &opts)),
+    }.map_err(pyerr)?;
     emit_warnings(py, path, &report.warnings)
 }
 

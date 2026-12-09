@@ -103,7 +103,7 @@ amend 前的旧哈希（`0aab0c0`，留在批 11 的提交信息里未改）。
 
 ## ferro-python 的 pytest 环境：`~/.local/share/uv/envs/ferro-test`
 
-跑 pytest 用固定的 uv 环境 `/Users/liuwei/.local/share/uv/envs/ferro-test`（Python 3.12，装有 pytest、numpy、
+跑 pytest 用固定的 uv 环境 `~/.local/share/uv/envs/ferro-test`（Python 3.12，装有 pytest、numpy、
 matplotlib、pandas、scienceplots），不再每次在 scratchpad 里 `--target` 装、也不新建临时环境。maturin 已用
 `uv tool` 装好（`~/.local/bin/maturin`），不要再装。
 
@@ -112,6 +112,7 @@ matplotlib、pandas、scienceplots），不再每次在 scratchpad 里 `--target
 **How to apply:**
 ```bash
 cd ferro-python
+rm -rf <scratchpad>/wheels    # 旧版本的 wheel 留着会被下面的 *.whl 一并匹配
 maturin build -q --release -o <scratchpad>/wheels
 uv pip install -q --python ~/.local/share/uv/envs/ferro-test/bin/python --no-deps --reinstall <scratchpad>/wheels/*.whl
 ~/.local/share/uv/envs/ferro-test/bin/python -m pytest -q tests

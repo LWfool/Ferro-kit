@@ -103,9 +103,10 @@ unknown symbol, or `type_map` on anything but a dump is an error.
 Writes in `format`, an extension as for `ferro convert --format-out` (case and a leading dot do not
 matter): `xyz`, `extxyz`, `pdb`, `cif`, `vasp`/`poscar`/`pos` (POSCAR format),
 `data`/`lmp`/`lammps`, `lammpstrj`/`dump`.  Given, `format` wins over whatever `path` says
-(`"b.cif"` with `format="vasp"` is a POSCAR).  Without it the format comes from `path` as `read` takes
-it: the extension first, then a `POSCAR` / `CONTCAR` prefix for a name whose extension says nothing
-(`"POSCAR_x.cif"` is CIF, `"POSCAR"` a POSCAR); a path that names no writable format is an error.  QE (`in`/`qe`/`qein`) and CP2K (`inp`/`restart`) inputs,
+(`"b.cif"` with `format="vasp"` is a POSCAR).  Without it the format comes from `path`: the extension
+first, then a `POSCAR` / `CONTCAR` prefix for a name whose extension says nothing (`"POSCAR_x.cif"` is
+CIF, `"POSCAR"` a POSCAR); a path that names no writable format is an error — no program banner here,
+unlike `read`.  QE (`in`/`qe`/`qein`) and CP2K (`inp`/`restart`) inputs,
 the program outputs and DeePMD directories are read-only.  Writing velocities or forces to a dump requires `units`.
 
 `xyz`, `extxyz`, `pdb` and the dump hold a whole trajectory in one file. CIF, POSCAR and
