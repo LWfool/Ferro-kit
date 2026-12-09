@@ -338,7 +338,7 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
 
 ### ferro-cli
 
-单二进制 `ferro`，八个 `fe-*` 已删除。目录结构见 `CLAUDE.md`「代码导航」，
+单二进制 `ferro`，八个 `fe-*` 已删除。目录结构见 `dev/overview.md`「架构」，
 命令与参数见 `docs/src/cli-reference.md`。实现要点：
 
 - 每个子命令自带参数结构体（`--dt` 在 `msd` 与 `vacf` 下语义不同，不共用字段；

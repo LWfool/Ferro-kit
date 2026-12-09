@@ -1,7 +1,7 @@
 # Ferro — 项目概要
 
 > **文档分工**：`docs/src/`（mdBook）= 怎么用，面向使用者 · `dev/` = 为什么这样定 +
-> 现状 + 待办，面向开发 · `CLAUDE.md` = 给 Claude 的硬约束与导航。
+> 现状 + 待办，面向开发 · `CLAUDE.md` = 给 Claude 的硬约束。
 > 用法问题（CLI 参数、输出列结构、数据模型字段）一律查 `docs/src/`。
 
 ## 定位
@@ -11,8 +11,21 @@ Rust 重写的计算化学后处理工具链，面向周期性体系（晶体、
 
 ## 架构
 
-分层图见 `CLAUDE.md`「分层铁律」，各 crate 的模块见同文件「代码导航」，这里不再抄一份
+分层图见 `CLAUDE.md`「分层铁律」，这里不再抄一份
 （2026-11-01 删去本节的图：它漏了 `ferro-render`、把 `NeighborList` 记在 `network/` 里，正是多处抄写后漂掉的那份）。
+
+各 crate 的模块（2026-12-09 从 `CLAUDE.md`「代码导航」移来，那里只留规则）：
+
+| 位置 | 内容 |
+|---|---|
+| `ferro-core/src/` | `atom/cell/frame/trajectory`、`periodic.rs`（`PeriodicCell`）、`table.rs`、`data/elements.rs`（元素表、`canonical_cmp`） |
+| `ferro-analysis/src/md/` | `gr` `sq` `msd` `angle` `vacf` `rotcorr` `vanhove` `bondlife` `cube_density` `cube_radius` `cube_jump`（**无 CLI 入口**，见 `dev/plan/suspended.md`）`cube_sdf` `scattering_data`；共用的 `correlate`（FFT 自相关）、`shell`（g(r) 第一极小当截断）、`util` |
+| `ferro-analysis/src/network/` | `classify.rs`（`AtomType` / `TypeParams`）、`graph.rs`（形成子–配体图）、`qn_elements.rs`、`mod.rs`（六张表的统计） |
+| `ferro-analysis/src/` 顶层 | `neighbor.rs`（crate 内共用的 `NeighborList`）、`check.rs`（各 `validate` 共用的范围检查） |
+| `ferro-analysis/src/dft/` | `bader*`、`chg_sdf`（Bader 算法规格见 `dev/bader.md`） |
+| `ferro-analysis/src/ml/dataset/` | `filter`（帧筛选 + 交叉表）、`geometry`（最小间距、配位、RDF 壳层）、`diagnostics`（只读四表、inspect 逐帧表）、`merge`（分组、重启分段拼接、打乱）、`split`（`--ratio`） |
+| `ferro-cli/src/` | `main.rs` 子命令树 + `mod help_sync`（帮助/clap 防漂测试）、`batch.rs` 多输入驱动（对结果类型泛型）、`outpath.rs`（`-o` 的目录创建与确认）、`io_dispatch.rs`（读入分派、`--format-in`、convert 格式表）、`args/common.rs`（`ReadArgs` / `CommonArgs`）、`cmd/`、`help.rs`、`doc.rs`（`ferro doc`，手册经 `include_str!` 编译进二进制） |
+| `ferro-render/src/` | `markdown.rs`（块切分、行内标记、折行、表格）、`latex.rs`（公式 → Unicode）、`progress.rs`（`Progress` 进度条，画不画由调用方按 stdout 是否终端决定） |
 
 中间层 crate 之间不允许互相依赖。**但共享类型可以下沉** —— 判据：一个类型该放
 `ferro-core`，当且仅当两个以上中间层需要叫出它的名字。两个方向各一个范例：

@@ -13,8 +13,8 @@ use ndarray::Array3;
 /// again (review R4-2 was such a split).
 pub(crate) const WHOLE_STEPS_TOL: f64 = 1e-9;
 
-/// The binning rule of every histogram analysis (CLAUDE.md, "Histogram bins"): the bin
-/// count is `ceil((hi - lo) / step)` and the width actually used is `(hi - lo) / count`,
+/// The binning rule of every histogram analysis (CLAUDE.md's coding conventions require
+/// it; this comment is the spec): the bin count is `ceil((hi - lo) / step)` and the width actually used is `(hi - lo) / count`,
 /// so the last bin ends exactly at `hi` and no bin is wider than requested. A ratio
 /// within 1e-9 (relative) of a whole number counts as that number, or `10.004 / 0.002`
 /// would round up to one bin too many. ferro-structure's `find_supercell_dims` applies the

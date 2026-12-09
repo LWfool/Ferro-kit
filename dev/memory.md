@@ -64,6 +64,16 @@ heredoc 本轮用了十几次都没事 —— **动手前看一眼替换串里�
 `illegal byte sequence`，改用 Python 读文件查。改完用
 `python -c "open(p, encoding='utf-8').read()"` 验一遍。
 
+## 提交后审查的修复 amend 进原提交
+
+审出的问题经用户同意修复后，**amend 进被审的那个提交**，不再单独开 `fix(...): … (review of <hash>)` 提交；
+amend 后的提交不再审查。
+
+**Why:** 2026-12-09 用户改了 CLAUDE.md「提交后审查」，取代此前「修复单独提交，不 amend」的做法。
+
+**How to apply:** 修完 `git add` 后 `git commit --amend`，提交信息补一段审查修了什么；amend 会换哈希，
+之后引用重新从 `git log` 取（见「提交信息里的哈希一律从 `git log` 取」）。若被审提交已推送，先问用户再 amend。
+
 ## 提交直接在 main
 
 用户要求本项目的代码提交**直接在 main 分支进行**，不要先开特性分支再合并/PR。
