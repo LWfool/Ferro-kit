@@ -16,8 +16,9 @@ Five sources are read: **CP2K MD output**, **CP2K single-point output**
 
 On a terminal the run shows one progress bar counting input files; redirected, it
 shows nothing. A system written cleanly prints nothing at all. Whatever needs a look —
-dropped frames, a note, a warning — is printed on stderr after the bar is done,
-one line each, and the inputs that went into no system are listed last.
+dropped frames, a note, a warning — is one line on stderr: on a terminal printed after
+the bar is done, redirected as it comes, so a job killed at walltime leaves those of
+the systems already written in its log. The inputs that went into no system are listed last.
 
 ### Which reader gets the file
 
@@ -187,8 +188,9 @@ and since CP2K may print it before the forces, ferro cannot tell which block hol
 the forces — such a file is refused rather than read with velocities as forces.
 
 A restarted run whose logs were concatenated into one file is fine — restarts
-are detected and reported, and CP2K does not reprint the initial configuration
-on restart, so no duplicate frames arise.
+are detected and the segments joined without a word, and CP2K does not reprint the
+initial configuration on restart, so no duplicate frames arise. The `step` column of
+`--type inspect` shows where a restart begins.
 
 Restart segments left as **separate files in one directory** are also fine; see
 [One system per directory](#one-system-per-directory).
@@ -570,7 +572,8 @@ Two things to know:
 
 ## Dropped frames
 
-Four kinds of frame are discarded, and the counts are always reported:
+Four kinds of frame are discarded. A file that dropped any is never silent: one
+`FerroWarning` gives the counts of each kind and the convergence rule that applied.
 
 | Reason | Why |
 |---|---|

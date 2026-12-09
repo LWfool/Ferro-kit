@@ -82,10 +82,15 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
     // Systems written whose report holds an error (inspect: an atom with no mass)
     let mut n_reported = 0;
 
-    // A system written cleanly prints nothing; every warning and note is held back until
-    // the bar is done, so a run over hundreds of files shows one line while it goes
-    let mut progress = ferro_render::Progress::new("collect", inputs.len(), "files", crate::check_terminals()[0]);
-    crate::report::hold();
+    // A system written cleanly prints nothing. On a terminal every warning and note is held
+    // back until the bar is done, so a run over hundreds of files shows one line while it
+    // goes. Redirected there is no bar to protect, and a log written as the run goes keeps
+    // the dropped-frame counts of the systems already written when a job is killed at walltime
+    let shown = crate::check_terminals()[0];
+    let mut progress = ferro_render::Progress::new("collect", inputs.len(), "files", shown);
+    if shown {
+        crate::report::hold();
+    }
     for group in &groups {
         let dest = if inspect {
             group.dir.join(super::inspect::DIR_NAME)
@@ -389,7 +394,9 @@ fn collect_group(
     })?;
 
     report_group(&parts);
-    report_kind_labels(&group.dir, &all);
+    // `-i md.out` in the run directory makes it `.`, which names no run: the system it went to does
+    let source = if group.dir.file_name().is_some() { group.dir.as_path() } else { dest };
+    report_kind_labels(source, &all);
     if inspect {
         let name = group
             .dir
@@ -408,19 +415,16 @@ fn report_group(parts: &[(PathBuf, Trajectory, AimdStats)]) {
         if st.n_dropped() > 0 {
             // Dropped frames are never silent: 3000 of 5000 dropped means the SCF settings are
             // wrong. The rule depends on the format (OUTCAR reads VASP's own verdict, vasprun
-            // can only count SCF steps), so it is given too: otherwise one run read from
-            // another source drops a different count, and nobody can say why
+            // can only count SCF steps), so the breakdown gives it too: otherwise one run read
+            // from another source drops a different count, and nobody can say why
             let hint = if st.n_no_cell > 0 {
                 "; for no cell line print &MOTION/&PRINT/&CELL to __STD_OUT__, see `ferro doc dataset collect`"
             } else {
                 ""
             };
             crate::report::warn(path.display(), format!(
-                "{} of {} frame(s) dropped: SCF not converged {} | incomplete block {} | no cell line {} \
-                 | composition {} | not finite {}; convergence rule: {}{hint}",
-                st.n_dropped(), st.n_kept + st.n_dropped(),
-                st.n_scf_failed, st.n_incomplete, st.n_no_cell, st.n_bad_composition, st.n_not_finite,
-                st.format.convergence_rule()
+                "{} of {} frame(s) dropped ({}){hint}",
+                st.n_dropped(), st.n_kept + st.n_dropped(), st.breakdown()
             ));
         }
         if st.n_layout_drift > 0 {
@@ -458,14 +462,14 @@ fn report_group(parts: &[(PathBuf, Trajectory, AimdStats)]) {
     }
 }
 
-/// Notes the kind names CP2K carried in, once per system, against its AIMD directory.
+/// Notes the kind names CP2K carried in, once per system, against `source` (its AIMD directory).
 ///
 /// `type_map.raw` is built from the ELEMENT, so two kinds sharing one element
 /// (`Fe1`/`Fe2`, a spin guess) become one training type. That is the right
 /// default for a DeePMD model, but it throws away a distinction the person
 /// deliberately made in the CP2K input, so it is said out loud rather than
 /// left to be discovered in the type map.
-fn report_kind_labels(dir: &Path, traj: &Trajectory) {
+fn report_kind_labels(source: &Path, traj: &Trajectory) {
     let Some(first) = traj.first() else { return };
     let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for a in first.atoms() {
@@ -480,7 +484,7 @@ fn report_kind_labels(dir: &Path, traj: &Trajectory) {
         .iter()
         .map(|((label, element), n)| format!("{label} -> {element} ({n})"))
         .collect();
-    crate::report::note(dir.display(), format!(
+    crate::report::note(source.display(), format!(
         "kind names kept as labels, type_map uses the element: {}", pairs.join("  ")));
 }
 

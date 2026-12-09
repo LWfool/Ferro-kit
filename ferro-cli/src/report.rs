@@ -33,6 +33,9 @@ fn emit(source: &dyn Display, line: Option<usize>, category: &str, message: &dyn
 }
 
 /// Keeps every message back until [`release`], so none breaks into a progress bar.
+///
+/// Process-wide: a unit test that calls `run_collect` with stdout on a terminal also holds
+/// the messages of tests running beside it, which come out reordered. Test output only.
 pub fn hold() {
     *HELD.lock().unwrap() = Some(Vec::new());
 }

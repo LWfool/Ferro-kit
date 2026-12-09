@@ -198,7 +198,7 @@ fn collect_prints_only_what_went_wrong_and_the_skipped_inputs_last() {
     assert_eq!(text(&out.stdout), "");
     let err = text(&out.stderr);
     let lines: Vec<&str> = err.lines().collect();
-    assert!(lines[0].starts_with(&format!("{}: FerroWarning: 1 of 3 frame(s) dropped: SCF not converged 1 ",
+    assert!(lines[0].starts_with(&format!("{}: FerroWarning: 1 of 3 frame(s) dropped (1 SCF not converged (",
                                           d.join("bad/md.out").display())), "{err}");
     assert_eq!(lines[1], "ferro: FerroError: 1 input(s) skipped, NOT in any system:", "{err}");
     assert!(lines[2].starts_with(&format!("{}: FerroError: ", d.join("bad/junk.out").display())), "{err}");
@@ -410,6 +410,9 @@ fn collect_warns_on_two_files_of_one_step_span() {
                         "--mkdir"]);
     assert!(other.status.success(), "{}", text(&other.stderr));
     assert!(!text(&other.stderr).contains("repeats"), "{}", text(&other.stderr));
+    // Both files are in the system: three frames each
+    let energy = std::fs::read(d.join("db3/run.db/set.000/energy.npy")).unwrap();
+    assert!(text(&energy[..128]).contains("'shape': (6, 1)"), "{}", text(&energy[..128]));
 }
 
 /// `--type inspect` writes its dump and LAMMPS data in those formats whatever the run directory
