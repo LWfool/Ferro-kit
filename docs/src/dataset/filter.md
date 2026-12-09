@@ -46,7 +46,7 @@ how you choose the thresholds before committing to them.
 | `--shuffle` | off | shuffle before writing, **after every criterion and after the frame sampling** |
 | `--seed <N>` | 666 | the seed for `--shuffle` and for the `--ratio` split; giving it with neither errors out |
 | `--set-size <N>` | 400 | frames per output set; 0 means no splitting |
-| `--type <WHAT>` | deepmd | `deepmd` (system directory) \| `nep` (one `.xyz` per system, stress as `virial=`) \| `extxyz` (one `.xyz`, stress as `stress=`) |
+| `--type <WHAT>` | deepmd | `deepmd` (system directory) \| `nep` (one `.xyz` per system, stress as `virial=`) \| `extxyz` (one `.extxyz`, stress as `stress=`) |
 | `--ratio <A:B:C>` | | split each system train:valid:test (`8:1:1`) or train:test (`9:1`); weights, not fractions |
 | `--overwrite` | | allow writing into an existing non-empty directory |
 
@@ -168,12 +168,14 @@ with the new train:
 |---|---|---|
 | `deepmd` (default) | one **system directory** per input | `virial.npy`, eV |
 | `nep` | one **`.xyz` file** per input | `virial=`, eV |
-| `extxyz` | one **`.xyz` file** per input | `stress=`, eV/Å³, ASE sign |
+| `extxyz` | one **`.extxyz` file** per input | `stress=`, eV/Å³, ASE sign |
 
 `nep` and `extxyz` differ only in that key. GPUMD reads either but prefers
 `virial` when a file carries both, so the NEP path writes that one; `extxyz` is
 the neutral choice for anything ASE-flavoured. `--set-size` does not reach
-either of them — an extxyz file has no sets.
+either of them — an extxyz file has no sets. The NEP file is named `.xyz`, as GPUMD's
+`train.xyz` is; ferro itself reads a `.xyz` as plain XYZ, so read it back with
+`--format-in extxyz`. The `extxyz` file is named `.extxyz` and reads back whole.
 
 A NEP run wants a single `train.xyz`, while this writes one file per system.
 Concatenating them is a `cat`, and keeping them apart until then is what lets

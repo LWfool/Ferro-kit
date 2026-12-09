@@ -847,15 +847,15 @@ Parameters:
       --seed   N          Seed for --shuffle and for --ratio             [666]
       --set-size N        Frames per output set; 0 = one set             [400]
       --type   WHAT       deepmd | nep | extxyz                       [deepmd]
-                          nep/extxyz write ONE .xyz per system instead of a
-                          system directory; nep carries stress as virial=
+                          nep / extxyz write ONE .xyz / .extxyz per system,
+                          not a system directory; nep carries virial=
       --ratio  A:B:C      Split train:valid:test, e.g. 8:1:1; two fields
                           mean train:test (9:1). Weights, not fractions
       --overwrite         Allow writing into an existing non-empty directory
   -h, --help              Short parameter table
 
 Output:
-  <-o>/<path below -i>.train/  filtered systems (one .xyz with --type nep)
+  <-o>/<path below -i>.train/  filtered systems (.xyz / .extxyz: nep / extxyz)
   <-o>/filter_*.csv            funnel, criteria, overlap + 4 diagnostic tables
   Without -o nothing is written; every table is printed instead.
 
@@ -883,8 +883,8 @@ Parameters:
       --seed   N          Shuffle seed; by-source: within each system    [666]
       --set-size N        Frames per output set; 0 = one set             [400]
       --type   WHAT       deepmd | nep | extxyz                       [deepmd]
-                          nep/extxyz write ONE .xyz per group instead of a
-                          system directory; nep carries stress as virial=
+                          nep / extxyz write ONE .xyz / .extxyz per group,
+                          not a system directory; nep carries virial=
       --ratio  A:B:C      Split train:valid:test, e.g. 8:1:1; two fields
                           mean train:test (9:1). Weights, not fractions
       --dir-suffix EXT    Force this suffix. Default: the one every input
@@ -895,7 +895,7 @@ Parameters:
 
 Output:
   <-o>/<natoms>_<formula>/     one directory per composition, e.g. 7_Al2O4Zn
-                               (or one .xyz with --type nep), suffixed with
+                               (.xyz / .extxyz: nep / extxyz), suffixed with
                                the inputs' shared suffix (else .train), or
                                with --dir-suffix as given
   --mode by-source also writes sets_source.txt; --ratio splits into

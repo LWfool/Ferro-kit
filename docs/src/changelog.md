@@ -34,6 +34,9 @@ command line alike; regenerate it rather than migrating it.
   `POSCAR.data` as a LAMMPS data file (it needs `--atom-style`). The prefix decides only a name whose
   extension says nothing (`POSCAR`, `CONTCAR_relaxed`, `POSCAR.0001`). The `--format-in` hint the
   error of a misread `POSCAR_*.cif` carried is gone with the misreading.
+- `ferro dataset filter` / `merge --type extxyz` write `<name>.extxyz`, not `<name>.xyz`, so ferro
+  reads its own product back whole. `--type nep` keeps `.xyz`, GPUMD's name; read it back with
+  `--format-in extxyz`.
 - Unchanged: `--format-in` wins over everything; an `OUTCAR`, `vasprun.xml` or `.out` is recognised by
   its program banner; a directory holding `type.raw` is a DeePMD system; any other name is an error.
 - ferro-py `write(traj, path, format=None)`: `format` may be left out again, and the format then

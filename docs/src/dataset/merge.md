@@ -125,7 +125,7 @@ split — and a trailing set of a dozen frames is useless as either.
 
 Same three values as `ferro dataset filter`: `deepmd` (default, a system
 directory), `nep` (one `.xyz` per composition, stress as `virial=`) and
-`extxyz` (one `.xyz`, stress as `stress=`). `--type nep` and `--type extxyz`
+`extxyz` (one `.extxyz`, stress as `stress=`). `--type nep` and `--type extxyz`
 are refused together with `--mode by-source` — that mode's whole product is set boundaries, and an
 extxyz file has no sets to put them on.
 

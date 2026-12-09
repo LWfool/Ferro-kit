@@ -239,13 +239,17 @@ fn write_as(
     }
 }
 
-/// The path `write_as` writes for `base`: the DeePMD system directory itself, or `base.xyz`.
+/// The path `write_as` writes for `base`: the DeePMD system directory itself, `base.xyz` for
+/// NEP (GPUMD's `train.xyz`), or `base.extxyz`, which ferro reads back whole: it reads a `.xyz`
+/// as plain XYZ (user decision 2026-12-09, review of 96feab1).
 fn dest_of(base: &Path, ty: OutType) -> PathBuf {
-    match ty.stress_key() {
-        None => base.to_path_buf(),
-        // Not with_extension: base often ends in .train, which it would replace as an extension
-        Some(_) => PathBuf::from(format!("{}.xyz", base.display())),
-    }
+    let ext = match ty {
+        OutType::Deepmd => return base.to_path_buf(),
+        OutType::Nep => "xyz",
+        OutType::Extxyz => "extxyz",
+    };
+    // Not with_extension: base often ends in .train, which it would replace as an extension
+    PathBuf::from(format!("{}.{ext}", base.display()))
 }
 
 /// The split suffix `name` already carries, if any.
@@ -339,8 +343,8 @@ fn write_split(
     Ok(())
 }
 
-/// The paths `write_split` writes for `base` (a DeePMD system directory each; extxyz adds
-/// `.xyz`): one unsplit, else the train / valid / test parts in `SPLIT_PARTS` order, empty
+/// The paths `write_split` writes for `base` (a DeePMD system directory each; nep / extxyz add
+/// `.xyz` / `.extxyz`): one unsplit, else the train / valid / test parts in `SPLIT_PARTS` order, empty
 /// parts included. Callers that guard the destination ask here, so they cannot drift from
 /// what is written.
 fn split_targets(base: &Path, split: &Split) -> Vec<PathBuf> {
@@ -556,6 +560,28 @@ mod tests {
         assert!(err.contains("held-out"), "{err}");
         assert_eq!(without_suffix(Path::new("o/sysA.train"), TRAIN_SUFFIX), PathBuf::from("o/sysA"));
         assert_eq!(without_suffix(Path::new("o/sysA"), TRAIN_SUFFIX), PathBuf::from("o/sysA"));
+    }
+
+    /// `--type extxyz` writes `.extxyz`, so ferro reads its own product back whole: a `.xyz` is
+    /// plain XYZ by its name (user decision 2026-12-09). `--type nep` keeps `.xyz`, GPUMD's
+    /// `train.xyz` (review of 96feab1).
+    #[test]
+    fn extxyz_products_read_back_whole_nep_keeps_xyz() {
+        let root = std::env::temp_dir().join(format!("ferro_dataset_ext_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut f = ferro_core::Frame::with_cell(ferro_core::Cell::from_lengths_angles(5.0, 5.0, 5.0, 90.0, 90.0, 90.0).unwrap(), [true; 3]);
+        f.add_atom(ferro_core::Atom::new("Si", nalgebra::Vector3::zeros()));
+        f.set_forces(Some(vec![nalgebra::Vector3::new(0.1, 0.2, 0.3)])).unwrap();
+        f.energy = Some(-1.0);
+        let traj = Trajectory { frames: vec![f], metadata: Default::default() };
+        let made = write_as(&traj, &root.join("sys.train"), OutType::Extxyz, 0, true).unwrap();
+        assert_eq!(made, root.join("sys.train.extxyz"));
+        let (back, _) = ferro_io::read(&made, &Default::default()).unwrap();
+        let f = &back.frames[0];
+        assert!(f.cell.is_some() && f.forces().is_some() && f.energy.is_some(), "own extxyz must read back whole");
+        let made = write_as(&traj, &root.join("sys.train"), OutType::Nep, 0, true).unwrap();
+        assert_eq!(made, root.join("sys.train.xyz"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Review of 754fd5f: a split is seeded by the system's path under -o, without `.db` /

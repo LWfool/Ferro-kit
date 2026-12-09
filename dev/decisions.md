@@ -953,7 +953,8 @@ D3-7 的修法只是在报错上挂 `--format-in` 提示，提示本身又连修
 - **`.xyz` 一律按纯 XYZ 读**（用户定，在「报错」与「照 XYZ 读」中选了后者）：extxyz 内容的晶胞与属性列丢失。
   第 2 行声明 `Lattice=` / `Properties=` 时给一条 Note 并点名 `--format-in extxyz`（Claude 提议、用户同意）——
   只是提醒，不改读法。元素列不在第一列（OVITO 的 `pos:R:3:species:S:1`）时纯 XYZ 读不了，同一提示挂在报错上
-  （96feab1 提交后审查）。代价：GPUMD 的 `train.xyz`、本仓 `dataset --type nep` 的产物读回要加 `--format-in extxyz`
+  （96feab1 提交后审查）。代价：GPUMD 的 `train.xyz`、本仓 `dataset --type nep` 的产物读回要加 `--format-in extxyz`。
+  `dataset --type extxyz` 的产物因此改名 `.extxyz`（用户定，96feab1 提交后审查），ferro 读回不丢；`nep` 保持 `.xyz`（GPUMD 的约定）
 - **`convert` 仍必须给 `--format-out`**（用户定）：`-o` 是目录，没有用户写的名字可认
 - **Python `write` 的 `format` 改回可选**（用户定，推翻下一节的「必填」）：给了以它为准；不给按
   `Format::for_output(path)`，即同一套扩展名 → 前缀，认不出或只读报错。必填的起因（前缀压过扩展名）已不存在
