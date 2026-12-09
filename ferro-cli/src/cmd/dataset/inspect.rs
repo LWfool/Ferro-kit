@@ -9,7 +9,7 @@
 //! and one table of the per-frame scalars that say whether the run was healthy.
 //! Nothing here is part of a dataset: no npy is written on this path.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use ferro_core::Table;
@@ -24,7 +24,8 @@ use ferro_io::{write_numbered, write_table, AimdFormat, Format, LammpsUnits, Tab
 /// what put it there or whether it is safe to delete.
 pub const DIR_NAME: &str = "ferro_inspect";
 
-/// Writes the trajectory, the last structure and the per-frame table.
+/// Writes the trajectory, the last structure and the per-frame table; returns the number
+/// of errors the table reports.
 ///
 /// `sources` names the file each frame came from, one entry per frame; `collect`
 /// stitches restart segments, and that column plus the step numbers are what make
@@ -36,7 +37,7 @@ pub fn write_all(
     dir: &Path,
     name: &str,
     sources: &[String],
-) -> Result<(Vec<PathBuf>, usize)> {
+) -> Result<usize> {
     // `collect_group` has checked `dir` with ensure_writable before reading any input
     std::fs::create_dir_all(dir)
         .with_context(|| format!("cannot create {}", dir.display()))?;
@@ -72,7 +73,7 @@ pub fn write_all(
     let (table, n_errors) = info_table(traj, format, sources, &info);
     write_table(&table, &info, TableFormat::Csv)?;
 
-    Ok((vec![trj, data, info], n_errors))
+    Ok(n_errors)
 }
 
 /// The per-frame table, plus the note a vasprun.xml run needs. An atom with no mass

@@ -14,6 +14,11 @@ Five sources are read: **CP2K MD output**, **CP2K single-point output**
 **Quantum ESPRESSO pw.x output** (`scf`, `md`, `vc-md`; see
 [Quantum ESPRESSO output](#quantum-espresso-output)).
 
+On a terminal the run shows one progress bar counting input files; redirected, it
+shows nothing. A system written cleanly prints nothing at all. Whatever needs a look —
+dropped frames, a note, a warning — is printed on stderr after the bar is done,
+one line each, and the inputs that went into no system are listed last.
+
 ### Which reader gets the file
 
 By **content**, not by name. The first lines of the file carry an unambiguous
@@ -106,8 +111,8 @@ CP2K here is the MD path; the single-point one is described
 
 The two VASP paths do **not** use the same convergence rule, so the same run
 can drop a different number of frames depending on which file you point at.
-The rule that applied is printed with the per-directory report rather than left
-for you to guess.
+The rule that applied is named in the warning of every file that dropped frames,
+rather than left for you to guess.
 
 The stress from vasprun.xml is symmetrised, $(\sigma+\sigma^T)/2$. VASP 6.5.1
 writes a slightly asymmetric 3×3 there (relative asymmetry up to about
@@ -174,7 +179,7 @@ all going to `__STD_OUT__` rather than to sibling files:
 ```
 
 Each frame is read as: coordinate block, force block, then the cell line. Without
-`&CELL` the frames are dropped and the report counts them under **no cell line**;
+`&CELL` the frames are dropped and the warning counts them under **no cell line**;
 so are lines whose last field (the volume) is not $|\det|$ of the nine
 before it, which is how the `&STRESS` line in its place is told apart.
 Do not send `&VELOCITIES` to `__STD_OUT__`: it is a third block of the same shape,
@@ -204,7 +209,7 @@ step number to sort on.
 
 Concatenating the outputs into one file also works — the frame anchor is the
 `ENERGY| Total FORCE_EVAL` line, so N energies read as N frames. Keeping them
-separate is still better: the report then says which *file* a dropped frame
+separate is still better: the warning then says which *file* a dropped frame
 came from, and that is exactly what you want when three jobs out of two hundred
 failed to converge.
 
@@ -246,10 +251,11 @@ name, filled only when the two differ.
 `type_map.raw` is built from the **element**, so `Fe1` and `Fe2` become one
 training type. That is the right default — a DeePMD model is parameterised per
 element — but it does discard a distinction you made on purpose, so `collect`
-prints the mapping once per system rather than leaving you to find it:
+notes the mapping once per system, against its AIMD directory, rather than leaving
+you to find it:
 
 ```
-kind names kept as labels, type_map uses the element: Fe1 -> Fe (6)  Fe2 -> Fe (6)
+run1: FerroNote: kind names kept as labels, type_map uses the element: Fe1 -> Fe (6)  Fe2 -> Fe (6)
 ```
 
 > dpdata's CP2K plugin defaults the other way (`true_symbols=False` writes the
@@ -446,14 +452,10 @@ to "concatenate in file order", which is no worse than not sorting at all.
 
 Overlapping frames are **not** removed. A restart re-runs at most the few steps
 since the last checkpoint, and identical positions and velocities give identical
-energies and forces, so the repeat neither biases nor dilutes the set. The step
-span of every source file is printed so that premise stays checkable:
-
-```
-sets/run1  (2 file(s), 1021 frames)
-  run1/a.out   steps 1-620     620 kept, 0 dropped
-  run1/b.out   steps 500-900   401 kept, 0 dropped
-```
+energies and forces, so the repeat neither biases nor dilutes the set. To check
+that premise on a run, `--type inspect` writes the source file and step of every
+frame (see [Inspecting a run](#inspecting-a-run-instead-of-collecting-it)); a clean
+collect prints no step spans.
 
 Two files with the same span, the same number of frames and the same first frame (energy
 and positions) are one run collected twice (a copied or renamed log). Their frames are

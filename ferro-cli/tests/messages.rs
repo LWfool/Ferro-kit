@@ -154,16 +154,55 @@ fn analysis_notes_and_warnings() {
             && err.lines().count() == 1, "{err}");
 }
 
-/// dataset collect's version note leaves the per-system report on stdout for stderr.
+/// dataset collect's version note is sourced to the file, its kind-name note to the AIMD
+/// directory; both on stderr, and stdout off a terminal holds only the `--mkdir` line.
 #[test]
 fn dataset_note_is_sourced_to_the_file() {
     let d = scratch("dataset");
     let input = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_sp_v61.out");
-    let out = ferro(&["dataset", "collect", "-i", input, "-o", d.join("db").to_str().unwrap(), "--mkdir"]);
+    let db = d.join("db");
+    let out = ferro(&["dataset", "collect", "-i", input, "-o", db.to_str().unwrap(), "--mkdir"]);
     assert!(out.status.success());
     let err = text(&out.stderr);
-    assert!(err.starts_with(&format!("{input}: FerroNote: CP2K 6.1: ")) && err.lines().count() == 1, "{err}");
-    assert!(!text(&out.stdout).contains("NOTE"), "the note left stdout");
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err}");
+    assert!(lines[0].starts_with(&format!("{input}: FerroNote: CP2K 6.1: ")), "{err}");
+    assert!(lines[1].ends_with("FerroNote: kind names kept as labels, type_map uses the element: \
+                                Fe1 -> Fe (6)  Fe2 -> Fe (6)"), "{err}");
+    assert_eq!(text(&out.stdout), format!("Created: {}\n", db.display()));
+}
+
+/// A clean collect prints nothing; a file with dropped frames is one warning, held back to
+/// the end of the run, and the inputs kept out of every system come after it, last.
+#[test]
+fn collect_prints_only_what_went_wrong_and_the_skipped_inputs_last() {
+    let d = scratch("collect_quiet");
+    let md = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_md_3frames.out");
+    std::fs::create_dir_all(d.join("clean")).unwrap();
+    std::fs::copy(md, d.join("clean/md.out")).unwrap();
+    let clean = ferro(&["dataset", "collect", "-i", d.join("clean/md.out").to_str().unwrap()]);
+    assert!(clean.status.success(), "{}", text(&clean.stderr));
+    assert_eq!(text(&clean.stdout), "");
+    assert_eq!(text(&clean.stderr), "");
+
+    // The second SCF of the file is the first collected frame's
+    std::fs::create_dir_all(d.join("bad")).unwrap();
+    let src = std::fs::read_to_string(md).unwrap();
+    let unconverged = src.replacen("SCF run converged", "SCF run NOT converged", 2)
+        .replacen("SCF run NOT converged", "SCF run converged", 1);
+    std::fs::write(d.join("bad/md.out"), unconverged).unwrap();
+    std::fs::write(d.join("bad/junk.out"), "garbage\n").unwrap();
+    let out = ferro(&["dataset", "collect", "-i", d.join("bad/junk.out").to_str().unwrap(),
+                      d.join("bad/md.out").to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "");
+    let err = text(&out.stderr);
+    let lines: Vec<&str> = err.lines().collect();
+    assert!(lines[0].starts_with(&format!("{}: FerroWarning: 1 of 3 frame(s) dropped: SCF not converged 1 ",
+                                          d.join("bad/md.out").display())), "{err}");
+    assert_eq!(lines[1], "ferro: FerroError: 1 input(s) skipped, NOT in any system:", "{err}");
+    assert!(lines[2].starts_with(&format!("{}: FerroError: ", d.join("bad/junk.out").display())), "{err}");
+    assert_eq!(lines.len(), 4, "{err}");
 }
 
 /// A fatal error is one line, not anyhow's `Error:` + `Caused by:` block.
@@ -370,7 +409,6 @@ fn collect_warns_on_two_files_of_one_step_span() {
                         "-i", d.join("run/b.out").to_str().unwrap(), "-o", d.join("db3").to_str().unwrap(),
                         "--mkdir"]);
     assert!(other.status.success(), "{}", text(&other.stderr));
-    assert!(text(&other.stdout).matches("steps ").count() >= 2, "{}", text(&other.stdout));
     assert!(!text(&other.stderr).contains("repeats"), "{}", text(&other.stderr));
 }
 

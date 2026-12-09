@@ -82,6 +82,10 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
     // Systems written whose report holds an error (inspect: an atom with no mass)
     let mut n_reported = 0;
 
+    // A system written cleanly prints nothing; every warning and note is held back until
+    // the bar is done, so a run over hundreds of files shows one line while it goes
+    let mut progress = ferro_render::Progress::new("collect", inputs.len(), "files", crate::check_terminals()[0]);
+    crate::report::hold();
     for group in &groups {
         let dest = if inspect {
             group.dir.join(super::inspect::DIR_NAME)
@@ -89,7 +93,7 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
             collect_dest(args.output.as_deref(), group)
         };
         let before = failed.len();
-        match collect_group(group, &dest, args.overwrite, inspect, fmt, &mut failed) {
+        match collect_group(group, &dest, args.overwrite, inspect, fmt, &mut failed, &mut progress) {
             Ok(n) => n_reported += usize::from(n > 0),
             Err(e) => {
                 // "No usable file" after every file failed on its own says nothing new
@@ -100,9 +104,11 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
             }
         }
     }
+    progress.finish();
+    crate::report::release();
 
-    // Reported once, after the run: in a directory per single point the bad ones
-    // would otherwise be scattered among hundreds of progress lines. Merging lets a
+    // Reported once, after the run and after every other message: in a directory per
+    // single point the bad ones would otherwise be scattered among the rest. Merging lets a
     // bad file not poison its system, but the system directory then looks normal
     // while holding fewer frames — so the list says which inputs are NOT in it
     let failures: usize = failed.iter().map(|(_, _, n)| n).sum();
@@ -306,12 +312,14 @@ fn collect_group(
     inspect: bool,
     format: Option<AimdFormat>,
     skipped: &mut Vec<(PathBuf, String, usize)>,
+    progress: &mut ferro_render::Progress,
 ) -> Result<usize> {
     // Checked before any file is read, for both kinds: `dest` is the system directory or,
     // for inspect, `ferro_inspect/`. ensure_writable rather than a hand-made copy (review
     // E2-11, D-2): the copy inspect had missed a plain file in the way, which surfaced as
-    // the raw io error of listing it, and it only ran after every input had been read
-    ensure_writable(dest, overwrite)?;
+    // the raw io error of listing it, and it only ran after every input had been read.
+    // The group's files count as done then, or the bar would stop short of its total
+    ensure_writable(dest, overwrite).inspect_err(|_| progress.advance(group.files.len()))?;
 
     // 先全部读进来，坏文件跳过而不毒化整个 system —— 与 reader 对坏帧的态度一致。
     //
@@ -345,6 +353,7 @@ fn collect_group(
                 Err(e) => {
                     // The banner check is ferro-io's, and knows nothing of this flag
                     skipped.push((path.clone(), format!("{e:#} (--format-in reads it as a given program)"), 1));
+                    progress.advance(1);
                     continue;
                 }
             },
@@ -353,6 +362,7 @@ fn collect_group(
             Ok((traj, stats)) => parts.push((path.clone(), traj.canonically_sorted(), stats)),
             Err(e) => skipped.push((path.clone(), format!("{e:#}"), 1)),
         }
+        progress.advance(1);
     }
     if parts.is_empty() {
         bail!("no usable file in this directory");
@@ -378,71 +388,40 @@ fn collect_group(
         (path.as_path(), traj, stats.steps.map(|(s, _)| s))
     })?;
 
-    report_group(dest, &parts, all.n_frames());
-    report_kind_labels(&all);
+    report_group(&parts);
+    report_kind_labels(&group.dir, &all);
     if inspect {
         let name = group
             .dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "run".to_string());
-        let (made, n_errors) = super::inspect::write_all(&all, parts[0].2.format, dest, &name, &sources)?;
-        for p in made {
-            outln!("  -> {}", p.display());
-        }
-        return Ok(n_errors);
+        return super::inspect::write_all(&all, parts[0].2.format, dest, &name, &sources);
     }
     write_deepmd_npy(&all, dest)?;
     Ok(0)
 }
 
-/// One section per system, one line per source file.
-///
-/// The step span is printed because the overlap of a restart is otherwise
-/// invisible: frames are concatenated without de-duplication, on the grounds
-/// that a restart re-runs at most a few steps and identical positions give
-/// identical energies. That premise is checkable only if the spans are shown.
-fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frames: usize) {
-    let fmt = parts[0].2.format;
-    outln!(
-        "{}  ({} file(s), {n_frames} frames, {})",
-        dest.display(), parts.len(), fmt.name()
-    );
-    // Column width from this group's actual paths: a fixed width does not fit real CP2K
-    // directory names, and the span column would go out of line
-    let w = parts.iter().map(|(p, _, _)| p.display().to_string().len()).max().unwrap_or(0);
+/// What one system's source files hold that is not a clean read; a clean file says nothing.
+fn report_group(parts: &[(PathBuf, Trajectory, AimdStats)]) {
     for (path, _, st) in parts {
-        let span = match (st.steps, st.format) {
-            (Some((a, b)), _) => format!("steps {a}-{b}"),
-            // A single point has no step number; "steps ?" would read as "the step numbers were
-            // lost", when there are none to lose
-            (None, AimdFormat::Cp2kSp | AimdFormat::QeOut) => format!("{} single point(s)", st.n_steps),
-            (None, _) => "steps ?".to_string(),
-        };
-        outln!(
-            "  {:<w$}  {span:<16} {} kept, {} dropped",
-            path.display().to_string(),
-            st.n_kept,
-            st.n_dropped()
-        );
         if st.n_dropped() > 0 {
             // Dropped frames are never silent: 3000 of 5000 dropped means the SCF settings are
-            // wrong, and the user must know on the spot. The rule depends on the format (OUTCAR
-            // reads VASP's own verdict, vasprun can only count SCF steps), so it is printed
-            // too: otherwise one run read from another source drops a different count, and
-            // nobody can say why
-            outln!("    convergence rule: {}", st.format.convergence_rule());
-            outln!(
-                "    SCF not converged {} | incomplete block {} | no cell line {} | composition {} \
-                 | not finite {}",
-                st.n_scf_failed, st.n_incomplete, st.n_no_cell, st.n_bad_composition, st.n_not_finite
-            );
-            if st.n_no_cell > 0 {
-                outln!("    (no cell line: print &MOTION/&PRINT/&CELL to __STD_OUT__, see `ferro doc dataset collect`)");
-            }
-        }
-        if st.n_restarts > 0 {
-            outln!("    {} restart(s) concatenated within this file", st.n_restarts);
+            // wrong. The rule depends on the format (OUTCAR reads VASP's own verdict, vasprun
+            // can only count SCF steps), so it is given too: otherwise one run read from
+            // another source drops a different count, and nobody can say why
+            let hint = if st.n_no_cell > 0 {
+                "; for no cell line print &MOTION/&PRINT/&CELL to __STD_OUT__, see `ferro doc dataset collect`"
+            } else {
+                ""
+            };
+            crate::report::warn(path.display(), format!(
+                "{} of {} frame(s) dropped: SCF not converged {} | incomplete block {} | no cell line {} \
+                 | composition {} | not finite {}; convergence rule: {}{hint}",
+                st.n_dropped(), st.n_kept + st.n_dropped(),
+                st.n_scf_failed, st.n_incomplete, st.n_no_cell, st.n_bad_composition, st.n_not_finite,
+                st.format.convergence_rule()
+            ));
         }
         if st.n_layout_drift > 0 {
             crate::report::warn(path.display(), format!(
@@ -479,14 +458,14 @@ fn report_group(dest: &Path, parts: &[(PathBuf, Trajectory, AimdStats)], n_frame
     }
 }
 
-/// Prints the kind names CP2K carried in, once per system.
+/// Notes the kind names CP2K carried in, once per system, against its AIMD directory.
 ///
 /// `type_map.raw` is built from the ELEMENT, so two kinds sharing one element
 /// (`Fe1`/`Fe2`, a spin guess) become one training type. That is the right
 /// default for a DeePMD model, but it throws away a distinction the person
 /// deliberately made in the CP2K input, so it is said out loud rather than
 /// left to be discovered in the type map.
-fn report_kind_labels(traj: &Trajectory) {
+fn report_kind_labels(dir: &Path, traj: &Trajectory) {
     let Some(first) = traj.first() else { return };
     let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
     for a in first.atoms() {
@@ -501,12 +480,17 @@ fn report_kind_labels(traj: &Trajectory) {
         .iter()
         .map(|((label, element), n)| format!("{label} -> {element} ({n})"))
         .collect();
-    outln!("    kind names kept as labels, type_map uses the element: {}", pairs.join("  "));
+    crate::report::note(dir.display(), format!(
+        "kind names kept as labels, type_map uses the element: {}", pairs.join("  ")));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hidden() -> ferro_render::Progress {
+        ferro_render::Progress::new("collect", 0, "files", false)
+    }
 
     fn rels(inputs: &[&str]) -> Vec<String> {
         let paths: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
@@ -567,7 +551,7 @@ mod tests {
         let dest = dir.join("out.db");
         std::fs::write(&dest, "occupied").unwrap();
         let group = Group { dir: dir.clone(), rel: PathBuf::new(), files: vec![dir.join("a.out")] };
-        let err = collect_group(&group, &dest, false, false, None, &mut Vec::new()).unwrap_err();
+        let err = collect_group(&group, &dest, false, false, None, &mut Vec::new(), &mut hidden()).unwrap_err();
         assert!(format!("{err:#}").contains("--overwrite"), "{err:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -582,7 +566,7 @@ mod tests {
         let dest = dir.join(super::super::inspect::DIR_NAME);
         std::fs::write(&dest, "occupied").unwrap();
         let group = Group { dir: dir.clone(), rel: PathBuf::new(), files: vec![dir.join("missing.out")] };
-        let err = collect_group(&group, &dest, false, true, None, &mut Vec::new()).unwrap_err();
+        let err = collect_group(&group, &dest, false, true, None, &mut Vec::new(), &mut hidden()).unwrap_err();
         assert!(format!("{err:#}").contains("exists and is not empty (pass --overwrite)"), "{err:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -607,7 +591,7 @@ mod tests {
         };
         let dest = dir.join("out.db");
         let mut skipped = Vec::new();
-        collect_group(&group, &dest, false, false, None, &mut skipped).unwrap();
+        collect_group(&group, &dest, false, false, None, &mut skipped, &mut hidden()).unwrap();
         assert!(skipped.is_empty());
 
         let (traj, _) = read_deepmd_npy(&dest).unwrap();
@@ -649,7 +633,7 @@ mod tests {
         };
         let dest = dir.join("out.db");
         let mut skipped = Vec::new();
-        let read = collect_group(&group, &dest, false, false, None, &mut skipped)
+        let read = collect_group(&group, &dest, false, false, None, &mut skipped, &mut hidden())
             .and_then(|_| Ok(read_deepmd_npy(&dest)?.0));
         (dir, read)
     }

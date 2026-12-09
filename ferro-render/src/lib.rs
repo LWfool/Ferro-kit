@@ -1,4 +1,5 @@
-//! Terminal rendering of the manual's markdown, for `ferro doc`.
+//! Terminal rendering of the manual's markdown, for `ferro doc`, and the progress
+//! bar long CLI runs draw (`Progress`).
 //!
 //! Used only when stdout is a terminal: rendered output is escape codes and
 //! box-drawing characters, which in a redirected file are noise, so
@@ -14,5 +15,7 @@
 
 mod latex;
 mod markdown;
+mod progress;
 
 pub use markdown::{render, terminal_width, Style};
+pub use progress::Progress;

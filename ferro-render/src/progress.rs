@@ -1,0 +1,77 @@
+//! A one-line progress bar on stdout, redrawn in place.
+//!
+//! The caller says whether to draw it, and should say so only when stdout is a
+//! terminal: in a redirected file or a batch-job log the `\r` redraws pile up as one
+//! long line of noise. A failed write is ignored, since the bar is a view of the run,
+//! never its result.
+
+use std::io::Write as _;
+
+/// Cells of the bar itself, between the brackets.
+const WIDTH: usize = 30;
+
+pub struct Progress {
+    label: String,
+    unit: String,
+    total: usize,
+    done: usize,
+    shown: bool,
+}
+
+impl Progress {
+    /// Draws `label [------] 0/total unit` at once if `shown`; otherwise draws nothing ever.
+    pub fn new(label: &str, total: usize, unit: &str, shown: bool) -> Self {
+        let p = Progress {
+            label: label.to_string(),
+            unit: unit.to_string(),
+            total,
+            done: 0,
+            shown,
+        };
+        p.draw();
+        p
+    }
+
+    /// Counts `n` more items done and redraws.
+    pub fn advance(&mut self, n: usize) {
+        self.done = (self.done + n).min(self.total);
+        self.draw();
+    }
+
+    /// Leaves the last state on screen and moves to the next line.
+    pub fn finish(self) {
+        if self.shown {
+            let _ = writeln!(std::io::stdout());
+        }
+    }
+
+    fn draw(&self) {
+        if !self.shown {
+            return;
+        }
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\r{}", line(&self.label, self.done, self.total, &self.unit));
+        let _ = out.flush();
+    }
+}
+
+/// `label [#####-----] done/total unit`; an empty total draws a full bar.
+fn line(label: &str, done: usize, total: usize, unit: &str) -> String {
+    let filled = (WIDTH * done).checked_div(total).unwrap_or(WIDTH);
+    format!("{label} [{}{}] {done}/{total} {unit}", "#".repeat(filled), "-".repeat(WIDTH - filled))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_fills_in_proportion_and_keeps_its_width() {
+        let empty = line("collect", 0, 4, "files");
+        assert_eq!(empty, format!("collect [{}] 0/4 files", "-".repeat(WIDTH)));
+        let half = line("collect", 2, 4, "files");
+        assert_eq!(half, format!("collect [{}{}] 2/4 files", "#".repeat(15), "-".repeat(15)));
+        assert_eq!(line("x", 4, 4, "files"), format!("x [{}] 4/4 files", "#".repeat(WIDTH)));
+        assert_eq!(line("x", 0, 0, "files"), format!("x [{}] 0/0 files", "#".repeat(WIDTH)));
+    }
+}

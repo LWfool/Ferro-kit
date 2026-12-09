@@ -50,6 +50,12 @@ command line alike; regenerate it rather than migrating it.
 
 ### Output that changed
 
+- `ferro dataset collect` shows one progress bar over the input files on a terminal and prints
+  nothing for a system written cleanly: the per-system report (step spans, `kept, 0 dropped`,
+  `--type inspect`'s `->` lines) is gone. Dropped frames are one `FerroWarning` per file with the
+  counts and the convergence rule; that, the kind-name mapping (now a `FerroNote` on stderr) and
+  every other note and warning come after the bar, with the skipped inputs listed last. The step
+  span of every frame is in `--type inspect`'s `_info.csv`.
 - `ferro dataset merge --mode shuffle --dir-suffix EXT` names its set with `EXT` as given, as
   `--mode by-source` and the screen line do: `--dir-suffix .foo` used to write `<name>.foo.train`,
   and `--dir-suffix .db` `<name>.train`.

@@ -11,16 +11,37 @@
 
 use std::fmt::Display;
 use std::path::Path;
+use std::sync::Mutex;
 
 use ferro_io::{Level, Notice};
 
 /// The source of a message about no file in particular.
 pub const PROGRAM: &str = "ferro";
 
+/// Messages kept back by [`hold`] until [`release`]; `None` prints at once.
+static HELD: Mutex<Option<Vec<String>>> = Mutex::new(None);
+
 fn emit(source: &dyn Display, line: Option<usize>, category: &str, message: &dyn Display) {
-    match line {
-        Some(n) => errln!("{source}:{n}: {category}: {message}"),
-        None => errln!("{source}: {category}: {message}"),
+    let text = match line {
+        Some(n) => format!("{source}:{n}: {category}: {message}"),
+        None => format!("{source}: {category}: {message}"),
+    };
+    match HELD.lock().unwrap().as_mut() {
+        Some(held) => held.push(text),
+        None => errln!("{text}"),
+    }
+}
+
+/// Keeps every message back until [`release`], so none breaks into a progress bar.
+pub fn hold() {
+    *HELD.lock().unwrap() = Some(Vec::new());
+}
+
+/// Prints the messages kept back, in the order they came; later ones print at once.
+pub fn release() {
+    let held = HELD.lock().unwrap().take();
+    for text in held.into_iter().flatten() {
+        errln!("{text}");
     }
 }
 
