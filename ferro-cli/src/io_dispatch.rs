@@ -58,25 +58,31 @@ pub fn read_trajectory(path: &Path, opts: &ReadArgs) -> Result<Trajectory> {
 /// Returns the format matrix of `ferro convert`'s page: how each format is
 /// recognised, its `--format-in` name(s), and the `--format-out` value that writes it.
 ///
-/// The rows come from `Format::ALL`, so the matrix cannot drift from what is read
+/// The rows, the other `--format-out` values and the one-structure formats come from
+/// `Format::ALL` and `Format::extensions`, so the matrix cannot drift from what is read
 /// and written. Every format is read; the inputs and the program outputs are not
-/// written, so their `--format-out` is `-`.
+/// written, so their `--format-out` is `-`. The cell holds only what is typed after
+/// `--format-out`: a mark beside it would be copied into the command line.
 pub fn supported_formats() -> String {
     let mut rows = String::new();
+    let (mut others, mut single) = (Vec::new(), Vec::new());
     for f in Format::ALL {
         // CP2K's two logs share a row and a name, and have a label each
         let labels: Vec<&str> = Format::LABELS.iter()
             .filter(|(_, g)| g.name() == f.name()).map(|(l, _)| *l).collect();
-        let out = match f.extension() {
-            None => "-".to_string(),
-            Some(ext) if f.multi_frame() => ext.to_string(),
-            Some(ext) => format!("{ext} *"),
-        };
-        rows.push_str(&format!("  {:<13}{:<36}{:<16}{out}\n", f.name(), f.detected_by(), labels.join(" ")));
+        let out = f.extension().unwrap_or("-");
+        if let Some(ext) = f.extension() {
+            others.extend_from_slice(&f.extensions()[1..]);
+            if !f.multi_frame() {
+                single.push(ext);
+            }
+        }
+        rows.push_str(&format!("  {:<13}{:<34}{:<16}{out}\n", f.name(), f.detected_by(), labels.join(" ")));
     }
+    let (others, single) = (others.join(", "), single.join(", "));
     format!(
-        "  Format       Detected by                         --format-in     --format-out
-  -----------------------------------------------------------------------------
+        "  Format       Detected by                       --format-in     --format-out
+  ---------------------------------------------------------------------------
 {rows}
   The input format, first answer wins: --format-in; a directory holding
   type.raw is DeePMD; the extension, in any case; a POSCAR/CONTCAR prefix
@@ -85,10 +91,11 @@ pub fn supported_formats() -> String {
   dropping frames whose SCF did not converge. Anything else is an error.
   A .xyz is plain XYZ even when it holds extended XYZ (a note says so):
   give --format-in extxyz to keep its cell.
-  --format-out takes the value shown or another extension of its row
-  (lammpstrj, poscar, pos, lmp, lammps). `*` = one structure per file: a
-  trajectory gives one file per frame (thin with --stride / --number).
-  `-` = read-only; generate a CP2K / QE input with `ferro-py job -s cp2k|qe`."
+  --format-out takes the value shown, in any case, or another extension of
+  its row ({others}); never a name such as POSCAR.
+  {single} hold one structure: a trajectory gives one file per frame
+  (thin with --stride / --number). `-` = read-only; generate a CP2K / QE
+  input with `ferro-py job -s cp2k|qe`."
     )
 }
 

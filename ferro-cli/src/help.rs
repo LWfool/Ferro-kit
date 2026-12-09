@@ -73,7 +73,7 @@ Parameters:
 
 Output:
   DIR/<input>[_<SUFFIX>].<EXT>, overwritten if present (noted). A format that
-  holds one structure (`*` in the table) gives one file per frame,
+  holds one structure (cif, vasp, data) gives one file per frame,
   numbered by the ORIGINAL frame index: DIR/traj_0002.cif; the index follows
   -s, DIR/traj_700K_0002.cif. A single frame selected is not numbered.
 

@@ -203,7 +203,8 @@ ferro convert -i traj.lammpstrj -o cifs --format-out cif --units metal   # cifs/
 | DeePMD | a directory holding `type.raw` | `deepmd/npy` | — (read-only) | — |
 
 Every format is read.  `--format-out` takes any value of its row, in any case and with or without
-a leading dot; the product keeps it as its extension (`--format-out lmp` gives `DIR/traj.lmp`).
+a leading dot; the product takes it, lower-cased, as its extension (`--format-out LMP` gives
+`DIR/traj.lmp`).  A name such as `POSCAR` or `CONTCAR` is not a value: write `--format-out vasp`.
 
 Extensions are compared **case-insensitively**: `CONF.XYZ` is XYZ, `OUT.CIF` is CIF.
 `--format-in FMT` takes the name in the `--format-in` column and reads the input as that

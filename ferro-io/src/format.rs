@@ -111,7 +111,8 @@ impl Format {
             Format::Pdb => ".pdb",
             Format::LammpsDump => ".dump  .lammpstrj",
             Format::Cif => ".cif",
-            Format::Poscar => ".vasp .poscar .pos POSCAR* CONTCAR*",
+            // The prefix without a `*`: the table's width is 78 columns, and the note under it says prefix
+            Format::Poscar => ".vasp .poscar .pos POSCAR CONTCAR",
             Format::LammpsData => ".lammps  .data  .lmp",
             Format::QeInput => ".in  .qe  .qein",
             Format::Cp2kInput => ".inp",
@@ -130,21 +131,33 @@ impl Format {
         self.extension().is_some()
     }
 
+    /// The extensions that name this format, lower case; the first is the one ferro writes.
+    /// The one list [`Format::from_name`], [`Format::extension`] and `ferro convert`'s
+    /// format table all read. Empty for the formats found by banner or by directory.
+    pub fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Format::Xyz => &["xyz"],
+            Format::Extxyz => &["extxyz"],
+            Format::Pdb => &["pdb"],
+            Format::LammpsDump => &["dump", "lammpstrj"],
+            Format::Cif => &["cif"],
+            Format::Poscar => &["vasp", "poscar", "pos"],
+            Format::LammpsData => &["data", "lmp", "lammps"],
+            Format::QeInput => &["in", "qe", "qein"],
+            Format::Cp2kInput => &["inp"],
+            Format::Cp2kRestart => &["restart"],
+            Format::Aimd(_) | Format::Deepmd => &[],
+        }
+    }
+
     /// The extension a product in this format is named with, `None` for a format ferro
     /// does not write. `ferro build` falls back on it when the input's own name declares
-    /// another format than the one it was read as (an extended XYZ inside a `.xyz`).
+    /// another format than the one it was read as (`--format-in extxyz` on a `.xyz`).
     pub fn extension(self) -> Option<&'static str> {
-        Some(match self {
-            Format::Xyz => "xyz",
-            Format::Extxyz => "extxyz",
-            Format::Pdb => "pdb",
-            Format::LammpsDump => "dump",
-            Format::Cif => "cif",
-            Format::Poscar => "vasp",
-            Format::LammpsData => "data",
-            Format::QeInput | Format::Cp2kInput | Format::Cp2kRestart | Format::Aimd(_)
-            | Format::Deepmd => return None,
-        })
+        match self {
+            Format::QeInput | Format::Cp2kInput | Format::Cp2kRestart => None,
+            _ => self.extensions().first().copied(),
+        }
     }
 
     /// Whether one file holds a whole trajectory. CIF can technically carry several
@@ -162,23 +175,10 @@ impl Format {
     /// so ferro's own `POSCAR_left.cif` is a CIF (user decision 2026-12-09).
     pub fn from_name(path: &Path) -> Option<Format> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
-        let by_ext = match ext.as_str() {
-            "xyz" => Format::Xyz,
-            "extxyz" => Format::Extxyz,
-            "pdb" => Format::Pdb,
-            "dump" | "lammpstrj" => Format::LammpsDump,
-            "cif" => Format::Cif,
-            "vasp" | "poscar" | "pos" => Format::Poscar,
-            "lammps" | "data" | "lmp" => Format::LammpsData,
-            "in" | "qe" | "qein" => Format::QeInput,
-            "inp" => Format::Cp2kInput,
-            "restart" => Format::Cp2kRestart,
-            _ => {
-                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
-                return (name.starts_with("POSCAR") || name.starts_with("CONTCAR")).then_some(Format::Poscar);
-            }
-        };
-        Some(by_ext)
+        Format::ALL.into_iter().find(|f| f.extensions().contains(&ext.as_str())).or_else(|| {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
+            (name.starts_with("POSCAR") || name.starts_with("CONTCAR")).then_some(Format::Poscar)
+        })
     }
 
     /// The format to read `path` as: the name, else, for a name that says nothing, the
@@ -974,12 +974,20 @@ mod tests {
         }
     }
 
+    /// Every extension of a writable format is a `--format-out` value for it, as `ferro
+    /// convert`'s table says; a POSCAR / CONTCAR name is not one (review of f601eaf)
     #[test]
     fn every_writable_format_has_an_extension_naming_it() {
         for f in Format::ALL {
-            if let Some(ext) = f.extension() {
-                assert_eq!(Format::for_extension(ext).unwrap(), f, "{ext}");
+            if f.can_write() {
+                for ext in f.extensions() {
+                    assert_eq!(Format::for_extension(ext).unwrap(), f, "{ext}");
+                    assert_eq!(Format::from_name(Path::new(&format!("a.{ext}"))), Some(f), "{ext}");
+                }
             }
+        }
+        for name in ["poscar_x", "contcar", "CONTCAR"] {
+            assert!(Format::for_extension(name).is_err(), "{name}");
         }
     }
 
