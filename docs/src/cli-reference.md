@@ -166,10 +166,10 @@ format extension (`-o out.extxyz`), or `POSCAR` / `CONTCAR` alone or followed by
 The input format is decided in this order, the first that answers wins:
 
 1. `--format-in`, when given;
-2. the **extension**, in any case;
-3. a `POSCAR` / `CONTCAR` prefix, for a name whose extension says nothing (`POSCAR`,
+2. a directory holding `type.raw` is a DeePMD system (any other directory is an error);
+3. the **extension**, in any case;
+4. a `POSCAR` / `CONTCAR` prefix, for a name whose extension says nothing (`POSCAR`,
    `CONTCAR_relaxed`, `POSCAR.0001`) — so `POSCAR_left.cif` is a CIF;
-4. a directory holding `type.raw` is a DeePMD system;
 5. a name that says nothing about its format — an `OUTCAR`, a `vasprun.xml`, a CP2K or pw.x
    `.out` log — is recognised by the program banner inside.
 
@@ -236,8 +236,9 @@ Things that trip people up:
   Thin the frames out with `--stride` / `--number`.
 - **A `.xyz` is read as plain XYZ, even when it holds extended XYZ.**  ASE, GPUMD's `train.xyz`, CP2K's
   EXTXYZ output and ferro's own `dataset --type nep|extxyz` all write extended XYZ under `.xyz`; read as
-  plain XYZ, it keeps its atoms and positions and loses the cell, energy, forces and every other column.
-  When its comment line (line 2) declares `Lattice=` or `Properties=`, a note says so; give
+  plain XYZ, it keeps its atoms and positions and loses the cell, energy, forces and every other property.
+  When its comment line (line 2) declares `Lattice=` or `Properties=`, a note says so (or, when the
+  file fails to read as plain XYZ — its species column not the first — the error does); give
   `--format-in extxyz` to read it whole.  Writing to `.xyz` likewise produces plain XYZ (no cell); write
   `.extxyz` to keep the cell.
   A frame with a periodic cell written to XYZ gets a note that its cell is dropped (`ferro convert`,

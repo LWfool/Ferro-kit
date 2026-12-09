@@ -67,8 +67,9 @@ impl OutArgs {
         if let Some(f) = &self.format_out {
             return Ok(format_out(f)?.0);
         }
-        // detect looks inside: on an input that cannot be opened fall back on its name, so the
-        // failure is reported by the read with its own message, not here
+        // detect opens only a file whose name says nothing (for its banner), and refuses a
+        // directory that is no DeePMD system: then fall back on the name, so the failure is
+        // reported by the read with its own message, not here
         let format = read.format_in
             .or_else(|| Format::detect(input).ok())
             .or_else(|| Format::from_name(input));

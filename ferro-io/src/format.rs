@@ -225,8 +225,7 @@ impl Format {
 
     /// The format a user names to write, as an extension (`cif`, `.vasp`, `EXTXYZ`), with
     /// the checks of [`Format::for_output`]. For the CLI's `--format-out` and Python's
-    /// `write(format=)`: the product path is not asked, because [`Format::from_name`] takes
-    /// a `POSCAR_x.cif` for a POSCAR.
+    /// `write(format=)`, which name the format apart from any path.
     pub fn for_extension(ext: &str) -> Result<Format> {
         Format::for_output(Path::new(&format!("x.{}", ext.trim_start_matches('.').to_lowercase())))
     }
@@ -279,17 +278,26 @@ pub struct ReadReport {
 /// an incomplete last step); the counts are in the report, and a file with no
 /// usable frame is an error.
 pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
+    const WAY_OUT: &str = "read it as extended XYZ (CLI: --format-in extxyz, Python: format=\"extxyz\")";
     let format = Format::detect(path)?;
-    let (traj, mut report) = read_as(path, format, opts)?;
-    // A `.xyz` is plain XYZ by its name; an extended XYZ inside has just lost its cell and
-    // per-atom properties, which is said rather than left silent (user decision 2026-12-09)
-    if format == Format::Xyz && is_extxyz(path)? {
-        report.warnings.push(Notice::note(Some(2),
-            "line 2 declares Lattice= or Properties=, but a .xyz is read as plain XYZ: the cell \
-             and every column past the positions are dropped; to keep them, read it as extended \
-             XYZ (CLI: --format-in extxyz, Python: format=\"extxyz\")"));
+    // A `.xyz` is plain XYZ by its name (user decision 2026-12-09). An extended XYZ inside either
+    // reads with its cell and properties lost, which a note says, or fails outright when its
+    // species column is not the first (OVITO's `pos:R:3:species:S:1`), which the error says
+    match read_as(path, format, opts) {
+        // A file that does not open says nothing of line 2: the read's own error stands
+        Err(e) if format == Format::Xyz && is_extxyz(path).unwrap_or(false) => Err(e.context(format!(
+            "line 2 of {} declares Lattice= or Properties=, but a .xyz is read as plain XYZ; {WAY_OUT}",
+            path.display()))),
+        Err(e) => Err(e),
+        Ok((traj, mut report)) => {
+            if format == Format::Xyz && is_extxyz(path)? {
+                report.warnings.push(Notice::note(Some(2), format!(
+                    "line 2 declares Lattice= or Properties=, but a .xyz is read as plain XYZ: the \
+                     cell, energy, forces and every other property are dropped; to keep them, {WAY_OUT}")));
+            }
+            Ok((traj, report))
+        }
     }
-    Ok((traj, report))
 }
 
 /// Reads `path` as the given format.
@@ -684,6 +692,19 @@ mod tests {
 
         // Plain XYZ, including a CP2K trajectory comment with `=` in it, gets no note
         assert_eq!(note_of("plain.xyz", "2\ni = 0, time = 0.000, E = -1.0\nO 0 0 0\nH 0 0 1\n"), "");
+
+        // The species column not first (OVITO): plain XYZ cannot read it, and the error names
+        // the way out, as the note does (review of 96feab1)
+        let p = dir.join("ovito.xyz");
+        std::fs::write(&p, "1\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=pos:R:3:species:S:1\n0 0 0 Si\n").unwrap();
+        let e = format!("{:#}", read(&p, &ReadOptions::default()).unwrap_err());
+        assert!(e.contains("line 2 of") && e.contains("--format-in extxyz"), "{e}");
+        assert_eq!(read_as(&p, Format::Extxyz, &ReadOptions::default()).unwrap().0.frames[0].element(0), "Si");
+        // A plain .xyz that fails gets no such hint
+        let p = dir.join("bad.xyz");
+        std::fs::write(&p, "1\nplain\n0 0 0 Si\n").unwrap();
+        let e = format!("{:#}", read(&p, &ReadOptions::default()).unwrap_err());
+        assert!(!e.contains("--format-in"), "{e}");
     }
 
     /// The read-only formats are refused on write, and leave no empty file behind.

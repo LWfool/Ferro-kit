@@ -78,10 +78,10 @@ pub fn supported_formats() -> String {
         "  Format       Detected by                         --format-in     --format-out
   -----------------------------------------------------------------------------
 {rows}
-  The input format, first answer wins: --format-in; the extension, in any
-  case; a POSCAR/CONTCAR prefix when the extension says nothing
-  (POSCAR_x.cif is CIF); a directory holding type.raw is DeePMD; a name that
-  says nothing (OUTCAR, vasprun.xml, .out) is read by its program banner,
+  The input format, first answer wins: --format-in; a directory holding
+  type.raw is DeePMD; the extension, in any case; a POSCAR/CONTCAR prefix
+  when the extension says nothing (POSCAR_x.cif is CIF); a name that says
+  nothing (OUTCAR, vasprun.xml, .out) is read by its program banner,
   dropping frames whose SCF did not converge. Anything else is an error.
   A .xyz is plain XYZ even when it holds extended XYZ (a note says so):
   give --format-in extxyz to keep its cell.
