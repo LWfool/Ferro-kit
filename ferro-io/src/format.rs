@@ -416,6 +416,53 @@ pub fn write_numbered(
     if traj.n_frames() == 0 {
         bail!("cannot write an empty trajectory");
     }
+    let warnings = write_notes(traj, format);
+    if format.multi_frame() || traj.n_frames() <= 1 {
+        write_one(traj, path, format, opts)?;
+        return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
+    }
+    assert_eq!(numbers.len(), traj.n_frames(), "one number per frame");
+    // Each frame goes to `<file>.part` first, and the files take their names only once every
+    // frame is written. A refusal leaves nothing behind, as a single-file write does (review
+    // R2-3), and no longer takes an earlier run's products with it: deleting the frames
+    // already written deleted what they had overwritten (review 2026-11-22 D3-11). A file of
+    // the user's own named `<file>.part` is overwritten and removed: not guarded, as no tool
+    // ferro reads from writes such names (user decision, review of the D3-11 fix)
+    let files = numbered_paths(path, format, numbers);
+    // A name a rename cannot take (a directory) is refused before any frame is written: the
+    // renames used to stop there, with the frames before it replaced and the rest left as .part
+    if let Some(dir) = files.iter().find(|f| f.is_dir()) {
+        bail!("cannot write frame to {}: it is a directory", dir.display());
+    }
+    let mut parts: Vec<PathBuf> = Vec::with_capacity(numbers.len());
+    for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(&files) {
+        let mut part = file.clone().into_os_string();
+        part.push(".part");
+        let part = PathBuf::from(part);
+        let one = Trajectory { frames: vec![frame.clone()], metadata: traj.metadata.clone() };
+        let written = write_one(&one, &part, format, opts);
+        parts.push(part);
+        if let Err(e) = written {
+            for p in &parts {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e.context(format!("writing frame {n} to {}", file.display())));
+        }
+    }
+    for (i, (part, file)) in parts.iter().zip(&files).enumerate() {
+        if let Err(e) = std::fs::rename(part, file) {
+            for p in &parts[i..] {
+                let _ = std::fs::remove_file(p);
+            }
+            return Err(e).with_context(|| format!("cannot rename {} to {}", part.display(), file.display()));
+        }
+    }
+    Ok(WriteReport { files, warnings })
+}
+
+/// What writing `traj` as `format` loses or changes, for the caller to show: a left-handed
+/// cell mirrored, a cell or pbc the format cannot hold, dump labels folded into their element.
+fn write_notes(traj: &Trajectory, format: Format) -> Vec<Notice> {
     // A LAMMPS box is right-handed by construction (a along x, b in the xy plane, lz > 0):
     // a left-handed cell goes in as its mirror image, the same lengths and angles, with the
     // atoms through fractional coordinates. Harmless for a bulk, not for a chiral structure;
@@ -521,47 +568,7 @@ pub fn write_numbered(
                 lost.len(), names.join(", "))));
         }
     }
-    if format.multi_frame() || traj.n_frames() <= 1 {
-        write_one(traj, path, format, opts)?;
-        return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
-    }
-    assert_eq!(numbers.len(), traj.n_frames(), "one number per frame");
-    // Each frame goes to `<file>.part` first, and the files take their names only once every
-    // frame is written. A refusal leaves nothing behind, as a single-file write does (review
-    // R2-3), and no longer takes an earlier run's products with it: deleting the frames
-    // already written deleted what they had overwritten (review 2026-11-22 D3-11). A file of
-    // the user's own named `<file>.part` is overwritten and removed: not guarded, as no tool
-    // ferro reads from writes such names (user decision, review of the D3-11 fix)
-    let files = numbered_paths(path, format, numbers);
-    // A name a rename cannot take (a directory) is refused before any frame is written: the
-    // renames used to stop there, with the frames before it replaced and the rest left as .part
-    if let Some(dir) = files.iter().find(|f| f.is_dir()) {
-        bail!("cannot write frame to {}: it is a directory", dir.display());
-    }
-    let mut parts: Vec<PathBuf> = Vec::with_capacity(numbers.len());
-    for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(&files) {
-        let mut part = file.clone().into_os_string();
-        part.push(".part");
-        let part = PathBuf::from(part);
-        let one = Trajectory { frames: vec![frame.clone()], metadata: traj.metadata.clone() };
-        let written = write_one(&one, &part, format, opts);
-        parts.push(part);
-        if let Err(e) = written {
-            for p in &parts {
-                let _ = std::fs::remove_file(p);
-            }
-            return Err(e.context(format!("writing frame {n} to {}", file.display())));
-        }
-    }
-    for (i, (part, file)) in parts.iter().zip(&files).enumerate() {
-        if let Err(e) = std::fs::rename(part, file) {
-            for p in &parts[i..] {
-                let _ = std::fs::remove_file(p);
-            }
-            return Err(e).with_context(|| format!("cannot rename {} to {}", part.display(), file.display()));
-        }
-    }
-    Ok(WriteReport { files, warnings })
+    warnings
 }
 
 /// The files [`write_numbered`] writes frames numbered `numbers` to: `path` itself when
