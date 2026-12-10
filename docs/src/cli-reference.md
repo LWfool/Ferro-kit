@@ -192,7 +192,7 @@ ferro convert -i traj.lammpstrj -o cifs --format-out cif --units metal   # cifs/
 | LAMMPS dump | `.dump` `.lammpstrj` | `lammps/dump` | `dump` `lammpstrj` | all |
 | CIF | `.cif` | `cif` | `cif` | **one per file** |
 | VASP | `.vasp` `.poscar` `.pos`, or a `POSCAR*` / `CONTCAR*` prefix when the extension says nothing | `vasp/poscar` | `vasp` `poscar` `pos` | **one per file** |
-| LAMMPS data | `.lammps` `.data` `.lmp` | `lammps/data` | `data` `lmp` `lammps` | **one per file** |
+| LAMMPS data | `.data` `.lmp` `.lammps` | `lammps/data` | `data` `lmp` `lammps` | **one per file** |
 | QE (pw.x) | `.in` `.qe` `.qein` | `qe/in` | — (read-only) | — |
 | CP2K input | `.inp` | `cp2k/inp` | — (read-only) | — |
 | CP2K restart | `.restart` | `cp2k/restart` | — (read-only) | — |

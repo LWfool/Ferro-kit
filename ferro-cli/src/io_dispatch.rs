@@ -132,7 +132,7 @@ mod tests {
         let table = supported_formats();
         for f in Format::ALL {
             let rows = table.lines().filter(|l| l.trim_start().starts_with(f.name())
-                && l.contains(f.detected_by())).count();
+                && l.contains(&f.detected_by())).count();
             assert_eq!(rows, 1, "{f:?}\n{table}");
         }
     }

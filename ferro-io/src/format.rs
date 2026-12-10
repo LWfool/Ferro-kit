@@ -103,26 +103,26 @@ impl Format {
         }
     }
 
-    /// What recognises the format, for the format matrix.
-    pub fn detected_by(self) -> &'static str {
-        match self {
-            Format::Xyz => ".xyz",
-            Format::Extxyz => ".extxyz",
-            Format::Pdb => ".pdb",
-            Format::LammpsDump => ".dump  .lammpstrj",
-            Format::Cif => ".cif",
+    /// What recognises the format, for the format matrix: the [`Format::extensions`], then
+    /// what is not an extension. Generated from that list rather than written out again, as
+    /// the copy had drifted (review 2026-12-09 E3-1).
+    pub fn detected_by(self) -> String {
+        let tail = match self {
             // The prefix without a `*`: the table's width is 78 columns, and the note under it says prefix
-            Format::Poscar => ".vasp .poscar .pos POSCAR CONTCAR",
-            Format::LammpsData => ".lammps  .data  .lmp",
-            Format::QeInput => ".in  .qe  .qein",
-            Format::Cp2kInput => ".inp",
-            Format::Cp2kRestart => ".restart",
+            Format::Poscar => "POSCAR CONTCAR",
             Format::Aimd(AimdFormat::VaspOutcar) => "banner (OUTCAR)",
             Format::Aimd(AimdFormat::VaspXml) => "banner (.xml)",
             Format::Aimd(AimdFormat::Cp2kMd | AimdFormat::Cp2kSp) => "banner (.out)",
             Format::Aimd(AimdFormat::QeOut) => "banner (.out)",
             Format::Deepmd => "directory with type.raw",
-        }
+            // Listed rather than `_`: a new format must be placed here by the compiler
+            Format::Xyz | Format::Extxyz | Format::Pdb | Format::LammpsDump | Format::Cif
+            | Format::LammpsData | Format::QeInput | Format::Cp2kInput | Format::Cp2kRestart => "",
+        };
+        self.extensions().iter().map(|e| format!(".{e}"))
+            .chain((!tail.is_empty()).then(|| tail.to_string()))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// Whether ferro writes this format. The inputs and the program outputs are
@@ -991,10 +991,11 @@ mod tests {
         }
     }
 
-    /// `detected_by` (the format matrix) and `from_name` are two hand-written tables of the
-    /// same names; they drifted once (CONTCAR, review 2026-11-06 A3-4). Every name the matrix
-    /// shows must be recognised by `from_name` as that format. Names that `from_name` knows
-    /// but the matrix does not list are not caught here.
+    /// Every name the format matrix (`detected_by`) shows must be recognised by `from_name` as
+    /// that format. Its extensions come from `extensions()`; what this still guards is the
+    /// hand-written rest, the POSCAR / CONTCAR prefixes, which drifted once (CONTCAR, review
+    /// 2026-11-06 A3-4). Names that `from_name` knows but the matrix does not list are not
+    /// caught here.
     #[test]
     fn every_name_in_the_format_matrix_is_recognised_by_from_name() {
         for f in Format::ALL {
