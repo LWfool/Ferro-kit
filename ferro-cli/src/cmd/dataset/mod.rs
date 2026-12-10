@@ -33,8 +33,8 @@ use clap::{Args, Subcommand};
 
 use crate::batch::expand_inputs;
 use ferro_analysis::ml::dataset::{
-    composition_key, filter_diagnostics, filter_frames, group_name, quantiles, shuffle_order,
-    shuffle_within, stitch_segments, FilterParams, FilterResult, Split, DEFAULT_F_MAX, DEFAULT_S_MAX_GPA,
+    composition_key, filter_diagnostics, filter_frames, group_name, order_segments, quantiles,
+    shuffle_order, shuffle_within, stitch_segments, FilterParams, FilterResult, Split, DEFAULT_F_MAX, DEFAULT_S_MAX_GPA,
     DEFAULT_SEED,
 };
 use ferro_analysis::first_shell_cutoffs;

@@ -388,12 +388,14 @@ fn collect_group(
         }
     }
 
-    // Sort by first step, check one composition, concatenate (ferro-analysis)
-    let (all, sources) = stitch_segments(&mut parts, |(path, traj, stats)| {
+    // Sort by first step and check one composition (ferro-analysis); the report reads the
+    // ordered parts, then their frames are moved into one trajectory
+    order_segments(&mut parts, |(path, traj, stats)| {
         (path.as_path(), traj, stats.steps.map(|(s, _)| s))
     })?;
-
     report_group(&parts);
+    let format = parts[0].2.format;
+    let (all, sources) = stitch_segments(parts.into_iter().map(|(path, traj, _)| (path, traj)));
     // `-i md.out` in the run directory makes it `.`, which names no run: the system it went to does
     let source = if group.dir.file_name().is_some() { group.dir.as_path() } else { dest };
     report_kind_labels(source, &all);
@@ -403,7 +405,7 @@ fn collect_group(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "run".to_string());
-        return super::inspect::write_all(&all, parts[0].2.format, dest, &name, &sources);
+        return super::inspect::write_all(&all, format, dest, &name, &sources);
     }
     write_deepmd_npy(&all, dest)?;
     Ok(0)

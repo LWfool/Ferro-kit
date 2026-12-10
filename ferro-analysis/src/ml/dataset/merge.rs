@@ -22,7 +22,7 @@
 //! being consistent inside ferro matters more than matching dpdata's choice.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ferro_core::data::elements::canonical_cmp;
 use ferro_core::ChemError;
@@ -66,7 +66,7 @@ pub fn group_name(traj: &Trajectory) -> String {
     format!("{n}_{formula}")
 }
 
-/// Puts the restart segments of one run back together, as `collect` does.
+/// Orders the restart segments of one run for [`stitch_segments`], as `collect` does.
 ///
 /// `parts` are the files of one run directory; `view` gives each one's path, frames
 /// and first MD step. The parts are sorted in place by first step, then path, with
@@ -81,19 +81,18 @@ pub fn group_name(traj: &Trajectory) -> String {
 /// different thing altogether. The sequences compared are canonical (each file is
 /// sorted as it is read), so any difference left is one of counts.
 ///
-/// Returns the concatenated trajectory, with the first part's metadata, and the
-/// file name each frame came from: the seams between segments are what deserve a
-/// look. Frames are not de-duplicated; the step numbers make an overlap visible.
-pub fn stitch_segments<T>(
+/// Ordering and concatenating are two calls so that the caller can still read the
+/// ordered parts before their frames are moved out (review 2026-12-09 E5-1).
+pub fn order_segments<T>(
     parts: &mut [T],
     view: impl Fn(&T) -> (&Path, &Trajectory, Option<i64>),
-) -> ferro_core::Result<(Trajectory, Vec<String>)> {
+) -> ferro_core::Result<()> {
     parts.sort_by(|a, b| {
         let ((pa, _, sa), (pb, _, sb)) = (view(a), view(b));
         (sa.is_none(), sa, pa).cmp(&(sb.is_none(), sb, pb))
     });
     let Some(first) = parts.first() else {
-        return Ok((Trajectory::new(), Vec::new()));
+        return Ok(());
     };
     let (first_path, first_traj, _) = view(first);
     let reference = symbols_of(first_traj);
@@ -113,19 +112,29 @@ pub fn stitch_segments<T>(
         }
     }
 
+    Ok(())
+}
+
+/// Concatenates the segments [`order_segments`] put in order, moving their frames.
+///
+/// Returns the concatenated trajectory, with the first part's metadata, and the
+/// file name each frame came from: the seams between segments are what deserve a
+/// look. Frames are not de-duplicated; the step numbers make an overlap visible.
+pub fn stitch_segments(parts: impl IntoIterator<Item = (PathBuf, Trajectory)>) -> (Trajectory, Vec<String>) {
     let mut all = Trajectory::new();
-    all.metadata = first_traj.metadata.clone();
     let mut sources: Vec<String> = Vec::new();
-    for part in parts.iter() {
-        let (path, traj, _) = view(part);
+    for (k, (path, traj)) in parts.into_iter().enumerate() {
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         sources.extend(std::iter::repeat_n(name, traj.n_frames()));
-        all.frames.extend(traj.frames.iter().cloned());
+        if k == 0 {
+            all.metadata = traj.metadata;
+        }
+        all.frames.extend(traj.frames);
     }
-    Ok((all, sources))
+    (all, sources)
 }
 
 fn symbols_of(traj: &Trajectory) -> Vec<String> {
@@ -265,13 +274,14 @@ mod tests {
         fn view(p: &(std::path::PathBuf, Trajectory, Option<i64>)) -> (&Path, &Trajectory, Option<i64>) {
             (p.0.as_path(), &p.1, p.2)
         }
-        let (all, sources) = stitch_segments(&mut parts, view).unwrap();
+        order_segments(&mut parts, view).unwrap();
+        let (all, sources) = stitch_segments(parts.iter().map(|(p, t, _)| (p.clone(), t.clone())));
         let xs: Vec<f64> = all.frames.iter().map(|f| f.positions()[0].x).collect();
         assert_eq!(xs, [1.0, 2.0, 0.0], "by first step, then no step");
         assert_eq!(sources, ["a.out", "b.out", "c.out"]);
 
         parts.push((Path::new("run/d.out").to_path_buf(), traj_of(&["O", "Al", "Al"]), Some(300)));
-        let msg = stitch_segments(&mut parts, view).unwrap_err().to_string();
+        let msg = order_segments(&mut parts, view).unwrap_err().to_string();
         assert!(msg.contains("run/d.out") && msg.contains("Al 1 vs 2"), "{msg}");
     }
 
