@@ -289,7 +289,7 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
     stats.version_note = version_note(stats.version.as_deref());
 
     let is_anchor = |l: &str| l.trim() == "Self-consistent Calculation";
-    let mut steps = Steps { frames: Vec::new(), header: None, k: 0, next_step: None, first_last: None, is_md, has_stress };
+    let mut steps = Steps { traj: Trajectory::new(), header: None, k: 0, next_step: None, first_last: None, is_md, has_stress };
     // Lines from the previous step's anchor (or the start of the file) on; `base` is
     // the file line number of window[0], `pending` the anchor whose step waits
     let mut window: Vec<String> = Vec::new();
@@ -324,11 +324,11 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
     if is_md {
         stats.steps = steps.first_last;
     }
-    let frames = steps.frames;
+    let mut traj = steps.traj;
 
     // 同 cp2k_sp：一帧不剩就报错，collect 据此 SKIP 这份文件并说出原因，
     // 而不是拿一条空轨迹去和同目录的其他文件比组成
-    if frames.is_empty() {
+    if traj.frames.is_empty() {
         bail!(
             "no usable frame: {} SCF step(s), {} dropped ({}){}",
             stats.n_steps, stats.n_dropped(), stats.breakdown(),
@@ -336,7 +336,6 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
             if !has_forces && stats.n_incomplete > 0 { "; no forces printed at all: set tprnfor = .true." } else { "" }
         );
     }
-    let mut traj = Trajectory { frames, metadata: Default::default() };
     traj.metadata.program = Some(match &stats.version {
         Some(v) => format!("Quantum ESPRESSO {v} pw.x"),
         None => "Quantum ESPRESSO pw.x".to_string(),
@@ -346,7 +345,7 @@ fn parse_qe_out_lines<I: Iterator<Item = Result<String>>>(
 
 /// The steps parsed so far, and what the next one inherits from them.
 struct Steps {
-    frames: Vec<Frame>,
+    traj: Trajectory,
     /// `(nat, alat, cell, sites)`: the header's, then each step's own cell and sites
     header: Option<(usize, f64, Matrix3<f64>, Sites)>,
     /// Index of the next step
@@ -441,7 +440,7 @@ impl Steps {
         if self.is_md {
             frame.step = step;
         }
-        self.frames.push(frame);
+        self.traj.add_frame(frame);
         stats.n_kept += 1;
         Ok(())
     }
@@ -503,6 +502,7 @@ mod tests {
     fn md_pairs_each_energy_with_the_structure_it_was_computed_for() {
         let (traj, st) = parse_qe_out(&fixture("qe75_md.out")).unwrap();
         assert_eq!((traj.frames.len(), st.n_steps, st.steps), (5, 5, Some((0, 4))));
+        assert!(traj.frames.iter().all(|f| f.shares_sites_with(&traj.frames[0])), "frames share one site table as read (E2-18)");
         let e: Vec<f64> = traj.frames.iter().map(|f| f.energy.unwrap() / RY_TO_EV).collect();
         for (got, want) in e.iter().zip([-262.21150703, -262.21091702, -262.20919745, -262.20649405, -262.20288005]) {
             assert!(close(*got, want, 1e-9), "{e:?}");

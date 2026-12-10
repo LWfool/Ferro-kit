@@ -99,7 +99,7 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     let nopbc = dir.join("nopbc").exists();
 
     let mut warnings = Vec::new();
-    let mut frames: Vec<Frame> = Vec::new();
+    let mut traj = Trajectory::new();
     let mut system_zero_box: Option<bool> = None;
 
     for set in &sets {
@@ -211,19 +211,15 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
                         .collect(),
                 )).expect("one force per atom");
             }
-            frames.push(frame);
+            traj.add_frame(frame);
         }
     }
 
-    if frames.is_empty() {
+    if traj.frames.is_empty() {
         bail!("{}: no frames found under set.*", dir.display());
     }
     // `merge` / `filter` call this reader directly, past `read_as`'s check
-    super::util::check_finite(&frames, dir)?;
-    let mut traj = Trajectory { frames, metadata: Default::default() };
-    // `format::read_as` shares the sites again on its way out; this one is for the dataset
-    // commands, which call this reader directly (review 2026-10-30 A1-L13)
-    traj.share_sites();
+    super::util::check_finite(&traj.frames, dir)?;
     Ok((traj, warnings))
 }
 
@@ -349,6 +345,7 @@ mod tests {
         let (b, warn) = read_deepmd_npy(&d).unwrap();
         assert!(warn.is_empty(), "{warn:?}");
         assert_eq!(b.n_frames(), a.n_frames());
+        assert!(b.frames.iter().all(|f| f.shares_sites_with(&b.frames[0])), "frames share one site table as read (E2-18)");
         for (x, y) in a.frames.iter().zip(&b.frames) {
             assert_eq!(x.n_atoms(), y.n_atoms());
             for (p, q) in x.atoms().zip(y.atoms()) {

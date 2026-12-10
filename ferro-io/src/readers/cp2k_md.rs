@@ -263,7 +263,7 @@ fn read_xyz_block(lines: &[&str], head: usize, n: usize) -> Option<(Vec<String>,
 /// What the steps parsed so far establish for the ones after them.
 #[derive(Default)]
 struct StepAcc {
-    frames: Vec<Frame>,
+    traj: Trajectory,
     ref_comp: Option<Vec<String>>,
     ref_offsets: Option<(usize, usize)>,
 }
@@ -475,7 +475,7 @@ fn parse_step(
     frame.step = lines[a].split_whitespace().last().and_then(|t| t.parse::<i64>().ok());
     frame.set_forces(Some(forces.iter().map(|f| f * force_factor).collect()))?;
     frame.stress = stress;
-    acc.frames.push(frame);
+    acc.traj.add_frame(frame);
     stats.n_kept += 1;
     Ok(())
 }
@@ -563,13 +563,13 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
         let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
         parse_step(&view, a, base, &inis, converged, &mut stats, &mut acc)?;
     }
-    let mut frames = acc.frames;
-    for f in &mut frames {
+    let mut traj = acc.traj;
+    for f in &mut traj.frames {
         // XYZ when unrecognised or absent, unlike the input reader: see `cp2k_periodic`
         f.pbc = pbc.unwrap_or([true; 3]);
     }
 
-    if frames.is_empty() {
+    if traj.frames.is_empty() {
         let hint = if stats.n_no_cell > 0 {
             "; frames without a cell line mean &MOTION/&PRINT/&CELL is not printed to __STD_OUT__"
         } else {
@@ -581,7 +581,6 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
         );
     }
 
-    let mut traj = Trajectory { frames, metadata: Default::default() };
     traj.metadata.program = Some(match version {
         Some(v) => format!("CP2K {v} out"),
         None => "CP2K out".to_string(),
@@ -994,6 +993,7 @@ mod tests {
         let (traj, st) =
             read_cp2k_md(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_md_3frames.out"))).unwrap();
         assert_eq!(traj.n_frames(), 3, "stats: {st:?}");
+        assert!(traj.frames.iter().all(|f| f.shares_sites_with(&traj.frames[0])), "frames share one site table as read (E2-18)");
         let want = [964.909119, 866.567046, 724.603525];
         for (i, w) in want.iter().enumerate() {
             let got = traj.frames[i].temperature.expect("temperature should be read");

@@ -423,7 +423,7 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
     stats.version = version.clone();
     stats.n_steps = anchors.len();
 
-    let mut frames: Vec<Frame> = Vec::with_capacity(anchors.len());
+    let mut traj = Trajectory { frames: Vec::with_capacity(anchors.len()), metadata: Default::default() };
     let mut ref_comp: Option<Vec<String>> = None;
 
     for (k, &a) in anchors.iter().enumerate() {
@@ -533,18 +533,17 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
         frame.energy = Some(energy_to_ev(lines[a])?);
         frame.set_forces(Some(forces))?;
         frame.stress = stress;
-        frames.push(frame);
+        traj.add_frame(frame);
         stats.n_kept += 1;
     }
 
-    if frames.is_empty() {
+    if traj.frames.is_empty() {
         bail!(
             "no usable frame: {} energy block(s), {} dropped ({})",
             stats.n_steps, stats.n_dropped(), stats.breakdown()
         );
     }
 
-    let mut traj = Trajectory { frames, metadata: Default::default() };
     traj.metadata.program = Some(match version {
         Some(v) => format!("CP2K {v} single point"),
         None => "CP2K single point".to_string(),
@@ -650,6 +649,7 @@ mod tests {
         let (traj, st) = parse_cp2k_sp(&two).unwrap();
         assert_eq!(traj.n_frames(), 2);
         assert_eq!(st.n_steps, 2);
+        assert!(traj.frames.iter().all(|f| f.shares_sites_with(&traj.frames[0])), "frames share one site table as read (E2-18)");
         let (a, b) = (traj.frames[0].energy.unwrap(), traj.frames[1].energy.unwrap());
         assert!((a - -10.0 * HARTREE_TO_EV).abs() < 1e-9, "第一帧该是 -10 Ha: {a}");
         assert!((b - -11.0 * HARTREE_TO_EV).abs() < 1e-9, "第二帧该是 -11 Ha: {b}");
