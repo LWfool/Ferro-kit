@@ -128,7 +128,9 @@ f64。数组命名与形状在实现时定。
 - **cube_sdf / chg_sdf 改写组**：B-3、B-4、B-6、B-10、D-11、`cube-sdf.md` 过时、chg_sdf 插值的 `rem_euclid` 越界、
   chg_sdf 跨文件平均按体积加权、chg-sdf 的参数校验 / `-s STEM` 帮助 / 中文报错、`calc_chg_sdf` /
   `calc_cluster_sdf` 返回 `Option`、≥8 个 P 的置换测试、**`NetworkGraph.former_qn` 同名不同义**（实为桥氧数，
-  与 `AtomType::Former.qn` 不是一个量；唯一使用方是 cube_sdf 的族名）
+  与 `AtomType::Former.qn` 不是一个量；唯一使用方是 cube_sdf 的族名）、**E6-4**（审查 2026-12-09：
+  `-o / -s / --mkdir` 的 clap 字段写了三遍，`CommonArgs`、`build` 的 `OutArgs`、`ChgSdfCmd` 三处一起
+  并成 `#[derive(Args)] struct OutDirArgs` + `fn out()`，用户定随本组做）
 - **`map jump` 入口组**：B-9
 
 ### 2026-10-17 全盘架构审查

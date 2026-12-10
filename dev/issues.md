@@ -607,7 +607,7 @@ git 历史（`8a8fe75`..`443d45c`），未定的留在 `plan/zero-call.md`。
 | `md/sq.rs` `elem_z_local` | `symbol_to_z` 的薄包装，想换成直调 | 未知符号给 0（sq 用 Z 当电子数，`symbol_to_z` 的 255 是荒谬值）。gr 原有的 `elem_z`（给 255 排到末尾）已随 `canonical_cmp` 删去（13.6） |
 | `md/cube_sdf.rs:149 signature` | 当成第三套化学式渲染 | 它拼的是**原子类型**当 HashMap key（`Ob:6\|P_2:1`），不是化学式。骨架（BTreeMap 计数 → 拼串）像而已 |
 | 化学式渲染两套 | 当成不一致要统一 | `group_name` 省略计数 1（目录名，`ls` 里当名字读），`formula_of` 不省略（报错里与第二个化学式上下叠着读，补齐的下标才对得上列）。**用途相反，都对**。两处已互相指名 |
-| `md/mod.rs` 的 `pub use` 与 `lib.rs` 的 `pub use md::{...}` | 以为加了模块就导出了 | **两处手写同一份清单**。`cube_jump` 在 `md/mod.rs` 导出了、在 `lib.rs` 漏了。加分析模块时两处都要看 |
+| `md/mod.rs` 的 `pub use` 与 `lib.rs` 的 `pub use md::{...}` | 以为加了模块就导出了 | **两处手写同一份清单**。`cube_jump` 在 `md/mod.rs` 导出了、在 `lib.rs` 漏了。（2026-12-10 E4-19 已消除：`md` 子模块改 `pub(crate)`，`lib.rs` 写 `pub use md::*`，只在 `md/mod.rs` 写一份） |
 
 ### 修 bug 时顺手改口径（2026-09-12 实测踩到）
 

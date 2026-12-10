@@ -14,21 +14,21 @@
 //!   - [`scattering_data`] — X-ray form factors and neutron lengths for S(q)
 //!   - `cube_*`     — spatial maps written as Gaussian cube files
 //!
-pub mod gr;
-pub mod sq;
-pub mod msd;
-pub mod angle;
-pub mod vanhove;
-pub mod vacf;
-pub mod rotcorr;
-pub mod cube_density;
-pub mod cube_jump;
-pub mod cube_radius;
-pub mod cube_sdf;
-pub mod scattering_data;
-pub mod correlate;
-pub mod bondlife;
-pub mod shell;
+pub(crate) mod gr;
+pub(crate) mod sq;
+pub(crate) mod msd;
+pub(crate) mod angle;
+pub(crate) mod vanhove;
+pub(crate) mod vacf;
+pub(crate) mod rotcorr;
+pub(crate) mod cube_density;
+pub(crate) mod cube_jump;
+pub(crate) mod cube_radius;
+pub(crate) mod cube_sdf;
+pub(crate) mod scattering_data;
+pub(crate) mod correlate;
+pub(crate) mod bondlife;
+pub(crate) mod shell;
 
 pub(crate) mod util;
 
