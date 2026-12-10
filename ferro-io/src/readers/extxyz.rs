@@ -14,7 +14,7 @@ type AtomLine = (Atom, Option<Vector3<f64>>, Option<Vector3<f64>>);
 /// incomplete last frame is dropped and named, as the LAMMPS dump reader does.
 pub fn read_extxyz(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
     let path_ = path.display();
-    parse_extxyz_lines(super::util::text_lines(path)?).with_context(|| format!("parsing {path_}"))
+    parse_frames(super::util::text_lines(path)?).with_context(|| format!("parsing {path_}"))
 }
 
 /// Whether a `.xyz` file is really extended XYZ: its first comment line (line 2)
@@ -47,30 +47,18 @@ pub fn is_extxyz(path: &Path) -> Result<bool> {
 
 #[cfg(test)]
 fn parse_extxyz(content: &str) -> Result<Trajectory> {
-    Ok(parse_extxyz_lines(content.lines().map(|l| Ok(l.to_string())))?.0)
+    Ok(parse_frames(content.lines().map(|l| Ok(l.to_string())))?.0)
 }
 
 /// Parses extended XYZ from its lines, one frame at a time (review C-1: the whole
 /// file is never held as text).
 ///
-/// A read error ends the line stream and is reported in place of whatever the parse
-/// made of the shortened file — a "missing atom line" would name the wrong problem.
-fn parse_extxyz_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajectory, Vec<Notice>)> {
-    let read_error = std::cell::RefCell::new(None);
-    let lines = lines.map_while(|l| match l {
-        Ok(l) => Some(l),
-        Err(e) => { *read_error.borrow_mut() = Some(e); None }
-    });
-    let parsed = parse_frames(lines);
-    match read_error.into_inner() {
-        Some(e) => Err(e),
-        None => parsed,
-    }
-}
-
-fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<Notice>)> {
-    // 带上行号（从 1 起），解析失败时点名是文件哪一行
-    let mut lines = lines.enumerate().map(|(i, l)| (i + 1, l)).peekable();
+/// A read error is returned where the line is taken, as in the other streaming readers
+/// (review 2026-12-09 E2-7): it never reaches the parse as a shortened file, where a
+/// "missing atom line" would name the wrong problem.
+fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajectory, Vec<Notice>)> {
+    // Line numbers from 1, so a parse error names the file's line
+    let mut lines = lines.enumerate().map(|(i, l)| l.map(|l| (i + 1, l))).peekable();
     let mut traj = Trajectory::new();
     let mut warnings = Vec::new();
     // A file ending inside its last frame is an MD run cut off: `drop_truncated` drops that frame,
@@ -79,13 +67,10 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
 
     loop {
         // Skip blank lines between frames
-        while lines.peek().map(|(_, l)| l.trim().is_empty()).unwrap_or(false) {
+        while matches!(lines.peek(), Some(Ok((_, l))) if l.trim().is_empty()) {
             lines.next();
         }
-        let (count_no, count_line) = match lines.next() {
-            None => break,
-            Some(l) => l,
-        };
+        let Some((count_no, count_line)) = lines.next().transpose()? else { break };
         // Not empty: the loop above skipped blank lines
         let count_line = count_line.trim();
 
@@ -93,7 +78,7 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
         let n: usize = count_line.parse()
             .with_context(|| format!("frame {frame_no}, line {count_no}: expected atom count, got {count_line:?}"))?;
 
-        let Some((comment_no, comment)) = lines.next() else {
+        let Some((comment_no, comment)) = lines.next().transpose()? else {
             drop_truncated(&mut warnings, frame_no, count_no, "no comment line")?;
             break;
         };
@@ -187,11 +172,16 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
 
         let mut complete = true;
         for i in 0..n {
-            let Some((line_no, line)) = lines.next() else {
+            let Some((line_no, line)) = lines.next().transpose()? else {
                 drop_truncated(&mut warnings, frame_no, count_no, &format!("{i} of {n} atoms"))?;
                 complete = false;
                 break;
             };
+            // A read error after this line is the problem to report: judged as the file's end, a
+            // short line here would be a cut frame dropped with a note, or a "too few fields"
+            if matches!(lines.peek(), Some(Err(_))) {
+                lines.next().transpose()?;
+            }
             let last = lines.peek().is_none();
             match parse_atom_line(&line, &columns, frame_no, line_no) {
                 Ok((atom, force, vel)) => {
@@ -919,6 +909,15 @@ Si 0.0 0.0 0.0
         }
     }
 
+    /// A read error is reported, not the short line before it (review of 6407ade)
+    #[test]
+    fn a_read_error_after_a_short_atom_line_is_the_error_reported() {
+        let lines = ["2", "Properties=species:S:1:pos:R:3", "C 0 0 0", "C 1.4 0"].map(|l| Ok(l.to_string()));
+        let failing = lines.into_iter().chain([Err(anyhow::anyhow!("byte 0xff is not UTF-8"))]);
+        let e = format!("{:#}", parse_frames(failing).unwrap_err());
+        assert!(e.contains("not UTF-8"), "{e}");
+    }
+
     /// MD cut off mid-frame: the earlier frames stay, the cut one is dropped and named.
     /// Used to reject the whole file, unlike the dump reader.
     #[test]
@@ -931,7 +930,7 @@ Si 0.0 0.0 0.0
             ("cut inside a number", "2\nProperties=species:S:1:pos:R:3\nC 0 0 0.1\nC 1.4 0 -"),
         ] {
             let lines = format!("{head}{tail}");
-            let (traj, warnings) = parse_extxyz_lines(lines.lines().map(|l| Ok(l.to_string()))).unwrap();
+            let (traj, warnings) = parse_frames(lines.lines().map(|l| Ok(l.to_string()))).unwrap();
             assert_eq!(traj.n_frames(), 1, "{what}");
             assert_eq!(warnings.len(), 1, "{what}");
             assert!(warnings[0].line == Some(5) && warnings[0].message.contains("frame 1"), "{what}: {:?}", warnings[0]);

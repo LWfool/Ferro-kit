@@ -84,10 +84,6 @@ fn parse_lammps_dump(content: &str, units: Option<LammpsUnits>) -> Result<(Traje
     parse_dump_lines(content.lines().map(|l| Ok(l.to_string())), units)
 }
 
-/// Parses a dump one frame at a time: only the current frame's lines are held, never
-/// the whole file (review C-1 — a 327 MB dump used to cost its size twice over in
-/// text before a single atom was built).
-///
 /// The units after an `ITEM: UNITS` line naming `style`, given the units in force.
 ///
 /// `real` / `metal` are taken, and must agree with units already in force (from the caller or
@@ -104,6 +100,10 @@ fn units_item(style: &str, units: Option<LammpsUnits>) -> Result<Option<LammpsUn
     Ok(file.or(units))
 }
 
+/// Parses a dump one frame at a time: only the current frame's lines are held, never
+/// the whole file (review C-1 — a 327 MB dump used to cost its size twice over in
+/// text before a single atom was built).
+///
 /// A frame runs from its `ITEM: TIMESTEP` line to the line before the next one, and
 /// [`parse_frame`] sees exactly that slice, so "is another frame after this one"
 /// becomes "did this frame end at a TIMESTEP line rather than at the end of the file".
@@ -183,6 +183,96 @@ enum FrameError {
     Invalid(String),
 }
 
+/// The cell, its origin set, and the pbc of the `ITEM: BOX BOUNDS` section whose header is
+/// `lines[bb]`; split out of [`parse_frame`] (review 2026-12-09 E2-17).
+fn parse_box(
+    lines: &[&str],
+    bb: usize,
+    fail_at: impl Fn(usize, String) -> FrameError,
+) -> std::result::Result<(Cell, [bool; 3]), FrameError> {
+    let header: Vec<&str> = lines[bb].split_whitespace().collect();
+    // Boundary flags `pp pp ff`: a leading p is periodic, f / s / m are not. Old LAMMPS
+    // writes no flags; that reads as periodic (as it always did)
+    let flags: Vec<&str> = header.iter().copied()
+        .filter(|t| t.len() == 2 && t.chars().all(|c| "pfsm".contains(c)))
+        .collect();
+    let pbc = match flags.as_slice() {
+        [x, y, z] => [x.starts_with('p'), y.starts_with('p'), z.starts_with('p')],
+        _ => [true; 3],
+    };
+
+    // General triclinic (`dump_modify triclinic/general yes`): the header is `BOX BOUNDS abc origin`,
+    // then `ax ay az ox` / `bx by bz oy` / `cx cy cz oz`. Coordinates and vector columns such as
+    // velocities and forces are written in that frame (LAMMPS dump / dump_modify manuals) and are
+    // taken as written; scaled coordinates are still relative to A B C
+    let general = header.contains(&"abc") && header.contains(&"origin");
+    // The numbers of the box line `dim` (0..3) up to the first word that is not one; one
+    // reading for both box forms (review 2026-12-09 E2-8)
+    let numbers = |dim: usize| -> Vec<f64> {
+        lines.get(bb + 1 + dim)
+            .map(|l| l.split_whitespace().map_while(|s| s.parse().ok()).collect())
+            .unwrap_or_default()
+    };
+    let (mut cell, origin) = if general {
+        let mut rows = [[0.0_f64; 4]; 3];
+        for (dim, row) in rows.iter_mut().enumerate() {
+            let vals = numbers(dim);
+            let Ok(v) = <[f64; 4]>::try_from(vals.get(..4).unwrap_or_default()) else {
+                return Err(fail_at(bb + 1 + dim,
+                    format!("BOX BOUNDS abc origin line {} of 3 is missing or cut short", dim + 1)));
+            };
+            *row = v;
+        }
+        let [a, b, c] = rows;
+        let m = Matrix3::new(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+        (Cell::from_matrix(m), Vector3::new(a[3], b[3], c[3]))
+    } else {
+        let mut lo = [0.0_f64; 3];
+        let mut hi = [0.0_f64; 3];
+        let mut tilt = [0.0_f64; 3]; // xy, xz, yz
+
+        for dim in 0..3 {
+            let vals = numbers(dim);
+            if vals.len() < 2 {
+                return Err(fail_at(bb + 1 + dim,
+                    format!("BOX BOUNDS line {} of 3 is missing or cut short", dim + 1)));
+            }
+            lo[dim] = vals[0];
+            hi[dim] = vals[1];
+            if vals.len() >= 3 {
+                tilt[dim] = vals[2]; // xy on dim 0, xz on dim 1, yz on dim 2
+            }
+        }
+
+        let (xy, xz, yz) = (tilt[0], tilt[1], tilt[2]);
+        // For a triclinic box these six numbers are the *_bound (the box around the tilted cell); the
+        // real edges take the tilts back off:
+        //   lx = (xhi_b - xlo_b) - |xy| - |xz|,  ly = (yhi_b - ylo_b) - |yz|
+        // this equals the specification's MAX(0,xy,xz,xy+xz) - MIN(...) in all four quadrants,
+        // as in ase/io/lammpsrun.py::construct_cell. Orthogonal, the three tilts are 0 and it
+        // reduces to hi - lo, so orthogonal trajectories read bit for bit as before
+        let lx = (hi[0] - lo[0]) - xy.abs() - xz.abs();
+        let ly = (hi[1] - lo[1]) - yz.abs();
+        let lz = hi[2] - lo[2];
+
+        let cell = crate::lammps_box::lammps_cell(lx, ly, lz, xy, xz, yz);
+
+        // Scaled coordinates are restored by LAMMPS's definition x = lo + s·L, lo being the box's real
+        // origin, not the *_bound, so one atom written as x or as xs reads the same (ASE 3.29 does not
+        // add lo to xs, inconsistent with its own x)
+        let origin = Vector3::new(
+            lo[0] - 0.0_f64.min(xy).min(xz).min(xy + xz),
+            lo[1] - 0.0_f64.min(yz),
+            lo[2],
+        );
+        (cell, origin)
+    };
+    // The origin travels with the box and the writer writes it back as lo (review A-12: losing it put
+    // atoms outside the box after a round trip)
+    cell.origin = origin;
+    Ok((cell, pbc))
+}
+
 /// Parse the frame whose `ITEM: TIMESTEP` line is `lines[0]`.
 ///
 /// Whether an `Err` is fatal is the caller's call: see [`FrameError`].
@@ -224,85 +314,7 @@ fn parse_frame(
 
     // BOX BOUNDS
     let bb = seek(na + 2, "BOX BOUNDS")?;
-    // 边界标志 `pp pp ff`：首字母 p 为周期，f/s/m 为非周期。旧版 LAMMPS 不写标志，
-    // 按周期处理（与此前的行为一致）
-    let flags: Vec<&str> = lines[bb].split_whitespace()
-        .filter(|t| t.len() == 2 && t.chars().all(|c| "pfsm".contains(c)))
-        .collect();
-    let pbc = match flags.as_slice() {
-        [x, y, z] => [x.starts_with('p'), y.starts_with('p'), z.starts_with('p')],
-        _ => [true; 3],
-    };
-
-    // General triclinic (`dump_modify triclinic/general yes`): the header is `BOX BOUNDS abc origin`,
-    // then `ax ay az ox` / `bx by bz oy` / `cx cy cz oz`. Coordinates and vector columns such as
-    // velocities and forces are written in that frame (LAMMPS dump / dump_modify manuals) and are
-    // taken as written; scaled coordinates are still relative to A B C
-    let general = {
-        let t: Vec<&str> = lines[bb].split_whitespace().collect();
-        t.contains(&"abc") && t.contains(&"origin")
-    };
-    let (mut cell, origin) = if general {
-        let mut rows = [[0.0_f64; 4]; 3];
-        for (dim, row) in rows.iter_mut().enumerate() {
-            let vals: Vec<f64> = lines.get(bb + 1 + dim)
-                .map(|l| l.split_whitespace().map_while(|s| s.parse().ok()).collect())
-                .unwrap_or_default();
-            let Ok(v) = <[f64; 4]>::try_from(vals.get(..4).unwrap_or_default()) else {
-                return Err(fail_at(bb + 1 + dim,
-                    format!("BOX BOUNDS abc origin line {} of 3 is missing or cut short", dim + 1)));
-            };
-            *row = v;
-        }
-        let [a, b, c] = rows;
-        let m = Matrix3::new(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-        (Cell::from_matrix(m), Vector3::new(a[3], b[3], c[3]))
-    } else {
-        let mut lo = [0.0_f64; 3];
-        let mut hi = [0.0_f64; 3];
-        let mut tilt = [0.0_f64; 3]; // xy, xz, yz
-
-        for dim in 0..3 {
-            let vals: Vec<f64> = lines.get(bb + 1 + dim)
-                .map(|l| l.split_whitespace().map_while(|s| s.parse().ok()).collect())
-                .unwrap_or_default();
-            if vals.len() < 2 {
-                return Err(fail_at(bb + 1 + dim,
-                    format!("BOX BOUNDS line {} of 3 is missing or cut short", dim + 1)));
-            }
-            lo[dim] = vals[0];
-            hi[dim] = vals[1];
-            if vals.len() >= 3 {
-                tilt[dim] = vals[2]; // xy on dim 0, xz on dim 1, yz on dim 2
-            }
-        }
-
-        let (xy, xz, yz) = (tilt[0], tilt[1], tilt[2]);
-        // For a triclinic box these six numbers are the *_bound (the box around the tilted cell); the
-        // real edges take the tilts back off:
-        //   lx = (xhi_b - xlo_b) - |xy| - |xz|,  ly = (yhi_b - ylo_b) - |yz|
-        // this equals the specification's MAX(0,xy,xz,xy+xz) - MIN(...) in all four quadrants,
-        // as in ase/io/lammpsrun.py::construct_cell. Orthogonal, the three tilts are 0 and it
-        // reduces to hi - lo, so orthogonal trajectories read bit for bit as before
-        let lx = (hi[0] - lo[0]) - xy.abs() - xz.abs();
-        let ly = (hi[1] - lo[1]) - yz.abs();
-        let lz = hi[2] - lo[2];
-
-        let cell = crate::lammps_box::lammps_cell(lx, ly, lz, xy, xz, yz);
-
-        // Scaled coordinates are restored by LAMMPS's definition x = lo + s·L, lo being the box's real
-        // origin, not the *_bound, so one atom written as x or as xs reads the same (ASE 3.29 does not
-        // add lo to xs, inconsistent with its own x)
-        let origin = Vector3::new(
-            lo[0] - 0.0_f64.min(xy).min(xz).min(xy + xz),
-            lo[1] - 0.0_f64.min(yz),
-            lo[2],
-        );
-        (cell, origin)
-    };
-    // The origin travels with the box and the writer writes it back as lo (review A-12: losing it put
-    // atoms outside the box after a round trip)
-    cell.origin = origin;
+    let (cell, pbc) = parse_box(lines, bb, fail_at)?;
 
     // ITEM: ATOMS col1 col2 ...
     let ah = seek(bb + 4, "ITEM: ATOMS")?;
@@ -435,7 +447,7 @@ fn parse_frame(
         let label = (element != raw).then(|| raw.into_owned());
 
         let pos = if scaled {
-            origin + cell.fractional_to_cartesian(vec3(xyz)?)
+            cell.origin + cell.fractional_to_cartesian(vec3(xyz)?)
         } else {
             vec3(xyz)?
         };

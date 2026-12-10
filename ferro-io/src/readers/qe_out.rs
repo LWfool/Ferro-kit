@@ -152,8 +152,8 @@ fn read_positions_card(
         let pos = match (LengthUnit::from_name(&unit), unit.as_str()) {
             (Some(u), _) => v * convert_length(1.0, u, LengthUnit::Angstrom),
             (None, "alat") => v * alat_ang,
-            // 行向量是晶格矢量：r = s · M
-            (None, "crystal") => (v.transpose() * cell).transpose(),
+            // The rows of M are the lattice vectors: r = s · M
+            (None, "crystal") => Cell::from_matrix(*cell).fractional_to_cartesian(v),
             (None, other) => bail!("line {}: ATOMIC_POSITIONS in unit `{other}` is not supported", base + i + 1),
         };
         out.push((label.to_string(), pos));

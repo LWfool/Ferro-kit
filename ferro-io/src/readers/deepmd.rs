@@ -267,6 +267,9 @@ fn load(set: &Path, key: &str) -> Result<Option<Vec<f64>>> {
     }
     // float32 (dpdata with prec=np.float32) and float64 are both read; any other dtype is an error, not a guess
     match read_npy::<_, ArrayD<f64>>(&path) {
+        // C order (numpy's default) is already the flat order wanted: take the buffer, not a
+        // copy of it, which doubled the peak for coord / force (review 2026-12-09 E2-16)
+        Ok(a) if a.is_standard_layout() => Ok(Some(a.into_raw_vec_and_offset().0)),
         Ok(a) => Ok(Some(a.iter().copied().collect())),
         Err(e64) => match read_npy::<_, ArrayD<f32>>(&path) {
             Ok(a) => Ok(Some(a.iter().map(|&x| x as f64).collect())),
@@ -293,6 +296,23 @@ mod tests {
     use crate::writers::write_deepmd_npy;
     use ferro_core::Trajectory;
     use nalgebra::Matrix3;
+
+    /// A C-order array hands over its buffer, a Fortran-order one is walked in logical order:
+    /// both give the same flat row-major values (review 2026-12-09 E2-16)
+    #[test]
+    fn load_flattens_c_and_fortran_order_alike() {
+        use ndarray::{Array2, ShapeBuilder};
+        let d = crate::testutil::tmp_path("deepmd_npy_order");
+        std::fs::create_dir_all(&d).unwrap();
+        let values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let c = Array2::from_shape_vec((2, 3), values.to_vec()).unwrap();
+        let mut f = Array2::<f64>::zeros((2, 3).f());
+        f.assign(&c);
+        ndarray_npy::write_npy(d.join("c.npy"), &c).unwrap();
+        ndarray_npy::write_npy(d.join("f.npy"), &f).unwrap();
+        assert_eq!(load(&d, "c").unwrap().unwrap(), values);
+        assert_eq!(load(&d, "f").unwrap().unwrap(), values);
+    }
 
     #[test]
     fn a_missing_type_map_says_why_it_is_needed() {

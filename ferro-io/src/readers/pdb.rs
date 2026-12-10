@@ -157,10 +157,8 @@ fn parse_cryst1(line: &str) -> Result<Cell> {
 /// `None` when this is the file's last line and its coordinates are missing or cut inside a
 /// number: an MD run cut off, not a bad file (scan B-2, as the dump reader judges it).
 fn parse_atom_record(line: &str, last: bool) -> Result<Option<Atom>> {
-    let xyz: Option<Vec<f64>> = [(30, 38), (38, 46), (46, 54)].iter()
-        .map(|&(a, b)| col(line, a, b).trim().parse().ok())
-        .collect();
-    let Some(&[x, y, z]) = xyz.as_deref() else {
+    let xyz = [(30, 38), (38, 46), (46, 54)].map(|(a, b)| col(line, a, b).trim().parse::<f64>().ok());
+    let [Some(x), Some(y), Some(z)] = xyz else {
         if last { return Ok(None); }
         bail!("invalid or missing coordinates in columns 31-54");
     };
@@ -179,16 +177,16 @@ fn parse_atom_record(line: &str, last: bool) -> Result<Option<Atom>> {
 /// 写了 77–78 列就走不到这里
 fn element_from_atom_name(name: &str) -> Result<String> {
     let b = name.as_bytes();
-    let candidates: Vec<String> = match b.first() {
-        Some(c) if c.is_ascii_whitespace() || c.is_ascii_digit() => vec![col(name, 1, 2).to_string()],
-        Some(_) => vec![col(name, 0, 2).to_string(), col(name, 0, 1).to_string()],
+    let candidates: Vec<&str> = match b.first() {
+        Some(c) if c.is_ascii_whitespace() || c.is_ascii_digit() => vec![col(name, 1, 2)],
+        Some(_) => vec![col(name, 0, 2), col(name, 0, 1)],
         None => vec![],
     };
     // Two letters name an element only up to Rn, as before the table went on to Cf
     // (review of 2026-11-22 D1-1): `PA` / `PB` / `PG`, the phosphates of a nucleotide, are P,
     // not protactinium; an actinide comes with columns 77-78
     candidates.into_iter()
-        .map(|c| capitalize_symbol(&c))
+        .map(capitalize_symbol)
         .find(|c| by_symbol(c).is_some_and(|e| c.len() == 1 || e.atomic_number <= 86))
         .with_context(|| format!(
             "no element in columns 77-78 and atom name {name:?} does not give one; \

@@ -87,15 +87,15 @@ pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(St
     // An element line, then counts (VASP 5 on). Counts with no element line are the VASP 4 format,
     // no longer read (user's call, 2026-10-19): its placeholder elements `X1`, `X2` made densities,
     // masses and per-element analyses all wrong with exit status 0
-    let line5 = next("element/count line")?.trim();
-    if line5.split_whitespace().all(|t| t.parse::<usize>().is_ok()) {
-        bail!("no element line above the atom counts ({line5:?}): this is the VASP 4 format, \
+    let element_line = next("element/count line")?.trim();
+    if element_line.split_whitespace().all(|t| t.parse::<usize>().is_ok()) {
+        bail!("no element line above the atom counts ({element_line:?}): this is the VASP 4 format, \
                which ferro does not read; add a line of element symbols (VASP 5+)");
     }
     // From 6.4.2 (HDF5 builds) an entry is `POTCAR label/hash`, as in `C_h/1e4d9ea6ed`, `Cs/`; older
     // versions such as 5.4.4 write `Na`. One rule takes the element from both: before `/`, then
     // before `_` (as ASE vasp.py does). The CHGCAR header goes through this same function
-    let elements: Vec<String> = line5.split_whitespace().map(potcar_symbol).collect();
+    let elements: Vec<String> = element_line.split_whitespace().map(potcar_symbol).collect();
     for e in &elements {
         check_symbol_case(e).context("POSCAR element line")?;
     }

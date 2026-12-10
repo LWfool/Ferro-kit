@@ -101,8 +101,8 @@ pub(crate) fn symbol_case(element: &str) -> Cow<'_, str> {
 /// as written and leave validation to the analyses. Shared by the CP2K input, QE
 /// input / output and CIF readers.
 pub(crate) fn element_from_label(label: &str) -> String {
-    let letters: String = label.chars().take_while(|c| c.is_alphabetic()).collect();
-    if letters.is_empty() { "X".to_string() } else { capitalize_symbol(&letters) }
+    let letters = &label[..label.find(|c: char| !c.is_alphabetic()).unwrap_or(label.len())];
+    if letters.is_empty() { "X".to_string() } else { capitalize_symbol(letters) }
 }
 
 /// An element symbol in the case the element table uses: `FE` / `fe` → `Fe`. Shared by

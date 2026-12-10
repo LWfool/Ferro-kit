@@ -288,12 +288,11 @@ fn finish(st: &mut State, traj: &mut Trajectory, stats: &mut AimdStats) {
         stats.n_incomplete += 1;
         return;
     }
-    let mut frame = Frame::with_cell(Cell::from_matrix(cell), [true; 3]);
-    // vasprun 的 positions 是分数坐标
-    for (i, sym) in st.elements.iter().enumerate() {
-        let f = st.positions[i];
-        let cart = cell.transpose() * f;
-        frame.add_atom(Atom::new(sym.clone(), cart));
+    let cell = Cell::from_matrix(cell);
+    let mut frame = Frame::with_cell(cell.clone(), [true; 3]);
+    // vasprun's positions are fractional
+    for (sym, &f) in st.elements.iter().zip(&st.positions) {
+        frame.add_atom(Atom::new(sym.clone(), cell.fractional_to_cartesian(f)));
     }
     frame.set_forces(st.forces.take()).expect("one force per atom, checked above");
     frame.energy = Some(energy);

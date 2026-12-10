@@ -419,12 +419,11 @@ fn cp2k_logical(value: Option<&str>, lone: bool) -> Result<bool> {
     }
 }
 
-/// `lines` are the trimmed, comment-stripped lines of `parse_cp2k`.
 /// The `name` section (`&cell`, matched as the whole line) directly inside `subsys`, whose
 /// line 0 is `&SUBSYS`, as (start, end) line indices. Nested sections are skipped whole: the
 /// `&SUBSYS/&PRINT/&CELL` print key before the real `&CELL` used to be taken for it and a valid
 /// input refused, and a `&COORD` nested in a colvar is no structure either (review 2026-11-13
-/// C1-9).
+/// C1-9). `subsys` is a slice of the trimmed, comment-stripped lines of `parse_cp2k`.
 fn top_level_section(subsys: &[&str], name: &str) -> Result<Option<(usize, usize)>> {
     let mut j = 1;
     while j < subsys.len() {

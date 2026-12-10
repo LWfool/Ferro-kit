@@ -101,47 +101,44 @@ struct CifBlock {
     loops: Vec<(Vec<String>, Vec<Vec<String>>)>,
 }
 
-fn parse_blocks(tokens: &[Token]) -> Result<Vec<CifBlock>> {
+/// Consumes the tokens: each tag and value moves into its block, not copied (review
+/// 2026-12-09 E2-13).
+fn parse_blocks(tokens: Vec<Token>) -> Result<Vec<CifBlock>> {
     let mut blocks = Vec::new();
     let mut current: Option<CifBlock> = None;
-    let mut i = 0;
+    let mut tokens = tokens.into_iter().peekable();
+    let is_tag = |t: &Token| matches!(t, Token::Tag(_));
+    let is_value = |t: &Token| matches!(t, Token::Value(_));
 
-    while i < tokens.len() {
-        match &tokens[i] {
+    while let Some(token) = tokens.next() {
+        match token {
             Token::DataBlock(name) => {
                 if let Some(b) = current.take() { blocks.push(b); }
-                current = Some(CifBlock { name: name.clone(), ..Default::default() });
-                i += 1;
+                current = Some(CifBlock { name, ..Default::default() });
             }
             Token::Tag(tag) => {
-                let tag = tag.clone();
-                i += 1;
                 // Every tag has a value in CIF; a missing one used to drop the tag silently
-                let Some(Token::Value(val)) = tokens.get(i) else {
+                let Some(Token::Value(val)) = tokens.next_if(is_value) else {
                     bail!("tag {tag} has no value");
                 };
                 if let Some(b) = current.as_mut() {
-                    b.singles.insert(tag, val.clone());
+                    b.singles.insert(tag, val);
                 }
-                i += 1;
             }
             Token::Loop => {
-                i += 1;
                 let mut headers = Vec::new();
-                while let Some(Token::Tag(h)) = tokens.get(i) {
-                    headers.push(h.clone());
-                    i += 1;
+                while let Some(Token::Tag(h)) = tokens.next_if(is_tag) {
+                    headers.push(h);
                 }
                 let ncols = headers.len();
                 if ncols == 0 { continue; }
                 let mut rows: Vec<Vec<String>> = Vec::new();
                 let mut row: Vec<String> = Vec::new();
-                while let Some(Token::Value(v)) = tokens.get(i) {
-                    row.push(v.clone());
+                while let Some(Token::Value(v)) = tokens.next_if(is_value) {
+                    row.push(v);
                     if row.len() == ncols {
                         rows.push(std::mem::take(&mut row));
                     }
-                    i += 1;
                 }
                 // Used to be dropped, and an atom with it; ASE raises on any loop too. Almost always a
                 // value with an unquoted space, which has already shifted the rows before it
@@ -153,7 +150,7 @@ fn parse_blocks(tokens: &[Token]) -> Result<Vec<CifBlock>> {
                     b.loops.push((headers, rows));
                 }
             }
-            Token::Value(_) => { i += 1; }
+            Token::Value(_) => {}
         }
     }
     if let Some(b) = current { blocks.push(b); }
@@ -502,13 +499,13 @@ fn block_to_frame(block: &CifBlock) -> Result<Frame> {
     };
 
     let mut frame = Frame::with_cell(cell.clone(), [true; 3]);
-    for ((element, label), frac) in sites.elements.iter()
-        .zip(sites.labels.iter())
-        .zip(sites.frac.iter())
+    for ((element, label), frac) in sites.elements.into_iter()
+        .zip(sites.labels)
+        .zip(sites.frac)
     {
-        let cart = cell.fractional_to_cartesian(*frac);
-        let mut atom = Atom::new(element.clone(), cart);
-        atom.label = label.clone();
+        let cart = cell.fractional_to_cartesian(frac);
+        let mut atom = Atom::new(element, cart);
+        atom.label = label;
         frame.add_atom(atom);
     }
     Ok(frame)
@@ -523,7 +520,7 @@ pub fn read_cif(path: &Path) -> Result<Trajectory> {
 
 fn parse_cif(input: &str) -> Result<Trajectory> {
     let tokens = tokenize(input)?;
-    let blocks = parse_blocks(&tokens)?;
+    let blocks = parse_blocks(tokens)?;
 
     ensure!(!blocks.is_empty(), "no data_ blocks found");
 

@@ -33,8 +33,8 @@ use nalgebra::{Matrix3, Vector3};
 use super::aimd::{AimdFormat, AimdStats};
 use ferro_core::units::{convert_pressure, PressureUnit};
 
-/// True when `needle` appears as a contiguous run of whitespace-separated
-/// tokens in `line`.
+/// True when `needle` appears as a contiguous run of the whitespace-separated
+/// tokens `toks` of a line.
 ///
 /// Matching on tokens rather than on the raw line makes every anchor immune to
 /// column widths, alignment and indentation, which differ between VASP builds
@@ -47,9 +47,10 @@ fn has_tokens(toks: &[&str], needle: &[&str]) -> bool {
     toks.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The floats of a line, in order.
-fn floats(line: &str) -> Vec<f64> {
-    line.split_whitespace().filter_map(|t| t.parse::<f64>().ok()).collect()
+/// The floats among a line's tokens, in order. Takes the tokens the loop has already
+/// split, not the line (review 2026-12-09 E2-11).
+fn floats(toks: &[&str]) -> Vec<f64> {
+    toks.iter().filter_map(|t| t.parse::<f64>().ok()).collect()
 }
 
 /// `Iteration  <ionic>( <scf>)` → the two numbers. The ionic one is `None` when VASP
@@ -193,7 +194,7 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
             continue;
         }
         if want_atoms > 0 {
-            let v = floats(&line);
+            let v = floats(&toks);
             if v.len() < 6 {
                 // 块被截断:交给完整性检查处理
                 want_atoms = 0;
@@ -221,7 +222,7 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
             continue;
         }
         if line.trim_start().starts_with("in kB") {
-            let v = floats(&line);
+            let v = floats(&toks);
             if v.len() >= 6 {
                 p.stress_kb = Some([v[0], v[1], v[2], v[3], v[4], v[5]]);
             } else {
@@ -247,7 +248,7 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
             continue;
         }
         if has_tokens(&toks, &["free", "energy", "TOTEN"]) {
-            let v = floats(&line);
+            let v = floats(&toks);
             p.energy = v.last().copied();
             continue;
         }
