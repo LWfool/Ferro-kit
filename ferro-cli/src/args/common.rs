@@ -129,11 +129,13 @@ impl CommonArgs {
     /// Reads one trajectory and applies `--last-n`, the skip-equilibration step every
     /// analysis subcommand performs.
     pub fn load(&self, path: &Path) -> Result<Trajectory> {
-        let traj = read_trajectory(path, &self.read)?;
-        Ok(match self.last_n {
-            Some(n) => traj.tail(n),
-            None => traj,
-        })
+        let mut traj = read_trajectory(path, &self.read)?;
+        // Dropped in place: `tail` would copy the kept frames (review 2026-12-09 E6-1)
+        if let Some(n) = self.last_n {
+            let start = traj.n_frames().saturating_sub(n);
+            traj.frames.drain(..start);
+        }
+        Ok(traj)
     }
 
     /// Builds the naming/placement bundle for this run.
@@ -276,6 +278,29 @@ mod tests {
         let parse = |n: &str| Cli::try_parse_from(["ferro", "-i", "x.xyz", "--last-n", n]);
         assert!(parse("0").is_err());
         assert_eq!(parse("1").unwrap().common.last_n, Some(1));
+    }
+
+    #[test]
+    fn load_keeps_the_last_n_frames() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            common: CommonArgs,
+        }
+        let input = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/70Z30P00A_NVT_5.lammpstrj");
+        let load = |n: &str| Cli::try_parse_from(["ferro", "-i", input, "--last-n", n]).unwrap()
+            .common.load(Path::new(input)).unwrap();
+        let all = read_trajectory(Path::new(input), &Cli::try_parse_from(["ferro", "-i", input]).unwrap().common.read)
+            .unwrap();
+        assert_eq!(all.n_frames(), 5);
+        let want = all.tail(2);
+        let got = load("2");
+        assert_eq!(got.n_frames(), 2);
+        for (g, w) in got.frames.iter().zip(&want.frames) {
+            assert_eq!((g.step, g.positions()), (w.step, w.positions()));
+        }
+        assert_eq!(load("99").n_frames(), 5, "more than there are keeps them all");
     }
 
     /// Review R7-5: `--type-map` with a non-dump input used to fail only when that file's
