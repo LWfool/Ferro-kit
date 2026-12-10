@@ -147,10 +147,11 @@ pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Re
     // Continuous Cartesian series (TOR-unwrapped when periodic), [atom][axis][frame]
     let series = unwrapped_series(traj, &cells, &atom_indices);
 
-    // 并行计算各 origin 的局部直方图，reduce 合并
+    // Origins counted in parallel into one histogram per rayon job (fold), then merged
+    // (reduce): integer counts, so the grouping does not change the sum. A histogram per
+    // origin cost an n_bins allocation and merge per origin (review 2026-12-09 E4-9)
     let hist: Vec<u64> = p_values.par_iter()
-        .map(|&p| {
-            let mut local = vec![0u64; n_bins];
+        .fold(|| vec![0u64; n_bins], |mut local, &p| {
             for [x, y, z] in &series {
                 let dx = x[p + tau] - x[p];
                 let dy = y[p + tau] - y[p];

@@ -50,18 +50,17 @@ pub(super) fn group_key(atom: ferro_core::AtomRef<'_>, by: GroupBy) -> &str {
 /// first one, so `O-b` + `Si` would come out as `O` / `b-Si`, and `A-B` + `C` would merge
 /// with `A` + `B-C`. Element symbols never hold one; only site labels can.
 pub fn sorted_types(frame: &ferro_core::Frame, by: GroupBy) -> ferro_core::Result<Vec<String>> {
-    let mut set = std::collections::HashSet::new();
-    for a in frame.atoms() {
-        set.insert(group_key(a, by).to_string());
-    }
-    let mut types: Vec<String> = set.into_iter().collect();
+    // Deduplicated as the frame's own &str; only the distinct types become Strings, not one
+    // per atom (review 2026-12-09 E4-12)
+    let set: std::collections::HashSet<&str> = frame.atoms().map(|a| group_key(a, by)).collect();
+    let mut types: Vec<&str> = set.into_iter().collect();
     types.sort_by(|a, b| canonical_cmp(a, b));
     if let Some(t) = types.iter().find(|t| t.contains('-')) {
         return Err(ChemError(format!(
             "site label '{t}' holds a '-', which separates the pair / triplet names; rename the label"
         )));
     }
-    Ok(types)
+    Ok(types.into_iter().map(str::to_string).collect())
 }
 
 /// Split a `"A-B"` key into `(A, B)`.
@@ -308,8 +307,10 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
             // angle, review R3-4). Every type is the first frame's: the composition check above
             // saw the same atom count and per-type counts in every frame (review 2026-11-06 A4-2)
             let ti: Vec<usize> = frame.atoms().map(|a| type_idx[group_key(a, by)]).collect();
+            let mut found = Vec::new();
             for i in 0..n_atoms {
-                for (j, r_val, _) in cl.neighbors_of(i) {
+                cl.neighbors_into(i, &mut found);
+                for &(j, r_val, _) in &found {
                     if j <= i { continue; }
                     if r_val < params.r_min { continue; }
                     let bin = ((r_val - params.r_min) / dr) as usize;

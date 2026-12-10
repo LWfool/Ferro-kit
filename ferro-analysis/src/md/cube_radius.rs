@@ -72,8 +72,8 @@ pub struct CubeRadiusResult {
 
 /// Compute the voxel search extent along each crystal axis.
 ///
-/// From `frac = (M^T)^{-1} * cart`, the norm of row i of `(M^T)^{-1}` gives the maximum
-/// fractional-coordinate offset in direction i when the Cartesian distance equals `radius`.
+/// From `frac = (M^T)^{-1} * cart`, a Cartesian distance `radius` moves fraction i by at
+/// most `radius / d_i`, `d_i` the interplanar spacing (`1 / ‖row i of (M^T)^{-1}‖`).
 /// Multiply by the voxel count along that axis, ceil, and add 1 as a safety margin.
 fn search_range(
     cell: &PeriodicCell,
@@ -82,10 +82,11 @@ fn search_range(
     ny: usize,
     nz: usize,
 ) -> (i64, i64, i64) {
-    let m_t_inv = cell.reciprocal();
-    let sx = (radius * m_t_inv.row(0).norm() * nx as f64).ceil() as i64 + 1;
-    let sy = (radius * m_t_inv.row(1).norm() * ny as f64).ceil() as i64 + 1;
-    let sz = (radius * m_t_inv.row(2).norm() * nz as f64).ceil() as i64 + 1;
+    // radius / d_i voxels of the spacing d_i (review 2026-12-09 E4-7: was the reciprocal norm by hand)
+    let d = cell.spacings();
+    let sx = (radius / d[0] * nx as f64).ceil() as i64 + 1;
+    let sy = (radius / d[1] * ny as f64).ceil() as i64 + 1;
+    let sz = (radius / d[2] * nz as f64).ceil() as i64 + 1;
     (sx, sy, sz)
 }
 
@@ -96,11 +97,10 @@ fn search_range(
 /// several offsets onto one voxel and the same atom is counted there more than once
 /// (review M4). A window smaller than `n` folds to distinct indices, identical to the
 /// original loop. Same hole as the missing de-duplication in `box_builder`'s `CellList`.
-fn window(c: i64, s: i64, n: usize) -> Vec<usize> {
-    if 2 * s + 1 >= n as i64 {
-        return (0..n).collect();
-    }
-    (c - s..=c + s).map(|i| i.rem_euclid(n as i64) as usize).collect()
+/// An iterator, not a Vec: it was three allocations per atom per frame (review 2026-12-09 E4-11).
+fn window(c: i64, s: i64, n: usize) -> impl Iterator<Item = usize> + Clone {
+    let (lo, hi) = if 2 * s + 1 >= n as i64 { (0, n as i64 - 1) } else { (c - s, c + s) };
+    (lo..=hi).map(move |i| i.rem_euclid(n as i64) as usize)
 }
 
 /// Adds one frame's counts to `counts`, the grid every thread shares, in row-major voxel order.
@@ -137,9 +137,9 @@ fn process_frame(
 
         // Only the voxels of the bounding box, each at most once
         let (wx, wy, wz) = (window(cx, sx, nx), window(cy, sy, ny), window(cz, sz, nz));
-        for &ix in &wx {
-            for &iy in &wy {
-                for &iz in &wz {
+        for ix in wx {
+            for iy in wy.clone() {
+                for iz in wz.clone() {
                     // Fractional coordinates of the voxel centre
                     let vx = (ix as f64 + 0.5) / nx as f64;
                     let vy = (iy as f64 + 0.5) / ny as f64;

@@ -66,11 +66,6 @@ impl PeriodicCell {
         self.mt * f.map(|c| c - c.round())
     }
 
-    /// `(Mᵀ)⁻¹`; row `i` is reciprocal lattice vector `i` (without 2π), of norm `1/dᵢ`.
-    pub fn reciprocal(&self) -> &Matrix3<f64> {
-        &self.inv
-    }
-
     /// Interplanar spacings d₁, d₂, d₃ \[Å\]; see [`Cell::interplanar_spacings`].
     pub fn spacings(&self) -> [f64; 3] {
         [0, 1, 2].map(|i| 1.0 / self.inv.row(i).norm())

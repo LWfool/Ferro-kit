@@ -110,14 +110,14 @@ pub fn calc_vacf(traj: &Trajectory, params: &VacfParams) -> ferro_core::Result<V
     // Summed in atom order, so the result does not depend on the thread count; a
     // parallel `reduce` grouped the float sum by the thread schedule (review R3-1)
     let mut sums = zero();
-    par_map_init_in_order(&atom_indices, || (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]), |(ac, x, s), &i| {
+    par_map_init_in_order(&atom_indices, || (plan.worker(), vec![0.0; n_frames]), |(ac, x), &i| {
             let mut out = zero();
             for (axis, o) in out.iter_mut().enumerate() {
                 for (xk, f) in x.iter_mut().zip(&traj.frames) {
                     *xk = f.velocities().expect("checked for every frame above")[i][axis];
                 }
-                ac.sums(x, s);
-                o.copy_from_slice(s);
+                // straight into the output, not via a scratch copy (review 2026-12-09 E4-3)
+                ac.sums(x, o);
             }
             out
         }, |b| {

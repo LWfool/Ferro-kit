@@ -225,9 +225,10 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
             let ti: Vec<usize> = keys.iter().map(|k| index[k]).collect();
             let mut local: HashMap<(usize, usize, usize), Vec<u64>> = HashMap::new();
 
+            let mut neighbors = Vec::new();
             for b_idx in 0..n {
-                // 只搜索 27 个相邻 cell，平均 ~30 个原子而非全部 N 个
-                let neighbors = cl.neighbors_of(b_idx);
+                // Only the 27 adjacent bins are searched: ~30 atoms on average, not all N
+                cl.neighbors_into(b_idx, &mut neighbors);
 
                 // 枚举所有无序邻居对 (ai, ci)，ai < ci，避免重复计数
                 let nn = neighbors.len();

@@ -137,6 +137,26 @@ pub struct RotCorrResult {
 /// each wrote `1e-30` (review 2026-10-30 A2-L12).
 const ZERO_NORM2: f64 = 1e-30;
 
+/// Calls `take` on each candidate neighbour of atom `ci`: from the neighbour list when the
+/// frame is periodic, else every atom. Both list them by index, so the bonds are met in the
+/// same order. `found` is the list's buffer, reused across calls; one walk for the Sum and
+/// Bond modes, which each built a Vec per centre (review 2026-12-09 E4-8).
+fn each_candidate(
+    nl: Option<&NeighborList>,
+    n_atoms: usize,
+    ci: usize,
+    found: &mut Vec<(usize, f64, [f64; 3])>,
+    take: impl FnMut(usize),
+) {
+    match nl {
+        Some(nl) => {
+            nl.neighbors_into(ci, found);
+            found.iter().map(|&(j, _, _)| j).for_each(take);
+        }
+        None => (0..n_atoms).for_each(take),
+    }
+}
+
 /// Computes C₂(t), or C₁(t) with `legendre: Legendre::P1` (see [`Legendre`]), averaging
 /// each lag over all valid (molecule, origin) pairs.
 ///
@@ -181,14 +201,12 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
             // like the full scan, so the bond vectors are summed in the same order
             let nl = cells[k].as_ref().map(|pc| NeighborList::build(frame.positions(), pc, params.rcut)
                 .expect("rcut checked against every frame's bound at the entry"));
+            let mut found = Vec::new();
             center_indices.iter().map(|&ci| {
                 let mut u = [0.0_f64; 3];
                 let mut len_sum = 0.0;
-                let around: Vec<usize> = match &nl {
-                    Some(nl) => nl.neighbors_of(ci).into_iter().map(|(j, _, _)| j).collect(),
-                    None => (0..frame.n_atoms()).collect(),
-                };
-                for ni in around.into_iter().filter(|&ni| is_neighbor(ni, ci)) {
+                each_candidate(nl.as_ref(), frame.n_atoms(), ci, &mut found, |ni| {
+                    if !is_neighbor(ni, ci) { return; }
                     let d = bond(k, ci, ni);
                     if d.norm_squared() < rcut2 {
                         u[0] += d.x;
@@ -196,7 +214,7 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
                         u[2] += d.z;
                         len_sum += d.norm();
                     }
-                }
+                });
                 // 对称单元的键相互抵消时，合向量只剩 ~1e-16 的舍入残差，方向是噪声。
                 // 相对键长之和判抵消（绝对阈值 1e-30 挡不住它），按无效帧处理
                 let n = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
@@ -209,16 +227,15 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
             // index like the full scan, so the pairs keep their order (review 2026-10-30 A2-L12)
             let nl = cells[0].as_ref().map(|pc| NeighborList::build(ref_frame.positions(), pc, params.rcut)
                 .expect("rcut checked against every frame's bound at the entry"));
-            let pairs: Vec<(usize, usize)> = center_indices.iter()
-                .flat_map(|&ci| {
-                    let around: Vec<usize> = match &nl {
-                        Some(nl) => nl.neighbors_of(ci).into_iter().map(|(j, _, _)| j).collect(),
-                        None => (0..ref_frame.n_atoms()).collect(),
-                    };
-                    around.into_iter().filter(move |&ni| is_neighbor(ni, ci)).map(move |ni| (ci, ni))
-                })
-                .filter(|&(ci, ni)| bond(0, ci, ni).norm_squared() < rcut2)
-                .collect();
+            let mut pairs: Vec<(usize, usize)> = Vec::new();
+            let mut found = Vec::new();
+            for &ci in &center_indices {
+                each_candidate(nl.as_ref(), ref_frame.n_atoms(), ci, &mut found, |ni| {
+                    if is_neighbor(ni, ci) && bond(0, ci, ni).norm_squared() < rcut2 {
+                        pairs.push((ci, ni));
+                    }
+                });
+            }
             if pairs.is_empty() {
                 return Err(ChemError(format!(
                     "no {}-{} bond within rcut = {} Å in the first frame",
@@ -279,8 +296,7 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
             for (xt, u) in x.iter_mut().zip(&unit) {
                 *xt = if u.is_some() { 1.0 } else { 0.0 };
             }
-            ac.sums(x, s);
-            cnt.copy_from_slice(s);
+            ac.sums(x, &mut cnt);
             (sq, cnt)
         }, |(c, d)| {
             for (x, y) in sq.iter_mut().zip(&c) { *x += y; }

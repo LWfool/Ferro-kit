@@ -252,8 +252,10 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
             Some(pc) => {
                 let nl = NeighborList::build(traj.frames[k].positions(), pc, r_bond)
                     .expect("r_bond <= r_break, checked against every frame's bound at the entry");
+                let mut found = Vec::new();
                 for &i in &centers {
-                    for (j, _, _) in nl.neighbors_of(i) {
+                    nl.neighbors_into(i, &mut found);
+                    for &(j, _, _) in &found {
                         if is_neighbor[j] { take(i, j); }
                     }
                 }
@@ -284,11 +286,10 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
     let plan = AutocorrPlan::new(n_frames);
     let zero = || [vec![0.0; max_lag + 1], vec![0.0; max_lag + 1], vec![0.0; max_lag + 1], vec![0.0; max_lag + 1]];
     let [num_i, den_i, num_c, den_c] = series.par_iter()
-        .map_init(|| (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]), |(ac, x, s), (h, hf)| {
+        .map_init(|| (plan.worker(), vec![0.0; n_frames]), |(ac, x), (h, hf)| {
             let mut out = zero();
             for (xt, &b) in x.iter_mut().zip(h) { *xt = if b { 1.0 } else { 0.0 }; }
-            ac.sums(x, s);
-            out[0].copy_from_slice(s);
+            ac.sums(x, &mut out[0]);
             // 分母：lag m 可用的原点 t ≤ N−1−m 中成键的个数
             for (series, den) in [(h, 1usize), (hf, 3)] {
                 let mut acc: f64 = series.iter().filter(|&&b| b).count() as f64;

@@ -40,8 +40,13 @@ impl NeighborList {
                 "cutoff {rcut:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell"
             )));
         }
-        // 每轴 bin 数 = floor(d_i / rcut)：(Mᵀ)⁻¹ 第 i 行的模 = 1/d_i，对三斜胞也成立
-        let mut nf = [0, 1, 2].map(|i| (1.0 / (rcut * cell.reciprocal().row(i).norm())).floor().max(1.0));
+        // Bins per axis = floor(d_i / rcut), d_i the interplanar spacing, so a bin is at least
+        // rcut thick in a triclinic cell too (review 2026-12-09 E4-7: was the reciprocal norm by hand).
+        // The cutoff is widened by the same 2e-9 neighbors_into allows: when d_i is a whole
+        // number of cutoffs, d_i / rcut can round up to it and leave bins a last bit thinner
+        // than rcut, where a pair at the cutoff falls two bins apart (review of 2ab780c)
+        let d = cell.spacings();
+        let mut nf = d.map(|d| (d / (rcut * (1.0 + 2e-9))).floor().max(1.0));
         // More bins than atoms only adds empty ones; a tiny cutoff asked for (d / rcut)^3 of
         // them. Shrinking every axis by the same factor keeps each bin at least rcut wide
         let cap = positions.len().max(27) as f64;
@@ -69,14 +74,24 @@ impl NeighborList {
     /// so a caller that re-measures a pair with its own arithmetic (and its own `<` or
     /// `<=`) never loses one that sits on the cutoff to a last-bit difference.
     pub fn neighbors_of(&self, i: usize) -> Vec<(usize, f64, [f64; 3])> {
+        let mut out = Vec::new();
+        self.neighbors_into(i, &mut out);
+        out
+    }
+
+    /// [`Self::neighbors_of`] into `out`, cleared first: a loop over atoms and frames reuses
+    /// one buffer instead of allocating a list per atom (review 2026-12-09 E4-10).
+    pub fn neighbors_into(&self, i: usize, out: &mut Vec<(usize, f64, [f64; 3])>) {
         let fi = self.frac[i];
         let rcut2 = self.rcut * self.rcut * (1.0 + 2e-9);
         let [nx, ny, nz] = self.n;
         let c = [0, 1, 2].map(|k| (fi[k] * self.n[k] as f64) as i64);
 
-        let mut out = Vec::new();
-        // 每轴只有 2 个 bin 时 -1 与 +1 落在同一个 bin，去重防止重复计入
-        let mut seen: Vec<usize> = Vec::with_capacity(27);
+        out.clear();
+        // With 2 bins on an axis, -1 and +1 land in the same bin: skip a bin already seen,
+        // or its atoms count twice
+        let mut seen = [usize::MAX; 27];
+        let mut n_seen = 0;
         for dz in -1i64..=1 {
             for dy in -1i64..=1 {
                 for dx in -1i64..=1 {
@@ -84,8 +99,9 @@ impl NeighborList {
                     let iy = (c[1] + dy).rem_euclid(ny as i64) as usize;
                     let iz = (c[2] + dz).rem_euclid(nz as i64) as usize;
                     let flat = ix + iy * nx + iz * nx * ny;
-                    if seen.contains(&flat) { continue; }
-                    seen.push(flat);
+                    if seen[..n_seen].contains(&flat) { continue; }
+                    seen[n_seen] = flat;
+                    n_seen += 1;
                     for &j in &self.bins[flat] {
                         if j == i { continue; }
                         let fj = self.frac[j];
@@ -102,7 +118,6 @@ impl NeighborList {
             }
         }
         out.sort_unstable_by_key(|&(j, _, _)| j);
-        out
     }
 }
 
@@ -114,6 +129,27 @@ mod tests {
 
     fn cubic(a: f64) -> Cell {
         Cell::from_lengths_angles(a, a, a, 90.0, 90.0, 90.0).unwrap()
+    }
+
+    /// A bin is never thinner than rcut, so the 27-bin scan cannot miss a pair at the cutoff,
+    /// also when a spacing is a whole number of cutoffs and `d / rcut` rounds up to it
+    /// (review of 2ab780c)
+    #[test]
+    fn no_bin_is_thinner_than_the_cutoff() {
+        let atoms = vec![Vector3::zeros(); 1000];
+        let mut thin = Vec::new();
+        for l in (0..400).map(|i| 3.0 + i as f64 * 0.0731) {
+            let pc = PeriodicCell::new(&cubic(l), [true; 3]).unwrap();
+            for k in 3..=10 {
+                let rcut = l / k as f64;
+                let nl = NeighborList::build(&atoms, &pc, rcut).unwrap();
+                let d = pc.spacings();
+                if (0..3).any(|i| d[i] / (nl.n[i] as f64) < rcut) {
+                    thin.push((l, k));
+                }
+            }
+        }
+        assert!(thin.is_empty(), "{} cells with bins thinner than rcut, e.g. {:?}", thin.len(), &thin[..thin.len().min(5)]);
     }
 
     #[test]
