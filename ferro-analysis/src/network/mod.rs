@@ -93,12 +93,13 @@ fn site_key(s: &SiteState) -> ((u8, String), u32, u32) {
     (z_key(&s.0), s.1, s.2)
 }
 
-fn oxy_key(t: &AtomType) -> OxyKey {
+/// `label` is `t.label()`, which the caller has already built.
+fn oxy_key(t: &AtomType, label: String) -> OxyKey {
     let partners = match t {
         AtomType::Ligand { partners, .. } if partners.len() <= 2 => partners.clone(),
         _ => Vec::new(),
     };
-    (t.element().to_string(), t.class_rank(), t.label(), partners)
+    (t.element().to_string(), t.class_rank(), label, partners)
 }
 
 // ─── 两套标签词汇 ─────────────────────────────────────────────────────────────
@@ -767,14 +768,14 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
             // 判据取自类型自身而不是重查 params，因为类型携带的正是它被分类时
             // 所用的那套约定
             AtomType::Former { elem, qn: q, cn: c, bridges_to, n_bo } => {
-                let nb = n_bo_hist.entry(elem.clone()).or_default();
+                let nb = slot(&mut n_bo_hist, elem);
                 *nb.0.entry(*n_bo).or_insert(0) += 1;
                 nb.1 += 1;
                 if let Some(n) = q {
-                    let b = bridge.entry(elem.clone()).or_default();
+                    let b = slot(&mut bridge, elem);
                     *b.0.entry(*n).or_insert(0) += 1;
                     b.1 += 1;
-                    let p = partner.entry(elem.clone()).or_default();
+                    let p = slot(&mut partner, elem);
                     // 只留异核连接：同元素那一列恒等于 n 本身,是重复信息。
                     // 文献 Q^n_mAl,xB 也没给自己留下标位
                     let mut hetero = bridges_to.clone();
@@ -782,19 +783,20 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
                     *p.0.entry((*n, hetero)).or_insert(0) += 1;
                     p.1 += 1;
                 }
-                let e = cn.entry(elem.clone()).or_default();
+                let e = slot(&mut cn, elem);
                 *e.0.entry(*c).or_insert(0) += 1;
                 e.1 += 1;
             }
             AtomType::Modifier { elem, cn: c } => {
-                let e = cn.entry(elem.clone()).or_default();
+                let e = slot(&mut cn, elem);
                 *e.0.entry(*c).or_insert(0) += 1;
                 e.1 += 1;
             }
             AtomType::Ligand { elem, .. } => {
-                *oxy.entry(oxy_key(t)).or_insert(0) += 1;
-                let l = ligand.entry(elem.clone()).or_default();
-                *l.0.entry((t.class_rank(), t.label())).or_insert(0) += 1;
+                let label = t.label();
+                let l = slot(&mut ligand, elem);
+                *l.0.entry((t.class_rank(), label.clone())).or_insert(0) += 1;
+                *oxy.entry(oxy_key(t, label)).or_insert(0) += 1;
                 l.1 += 1;
             }
             // A ligand element's atom taken by another role (an element both ligand and former)
@@ -845,6 +847,15 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
 
     FrameData { qn: bridge, qn_partner: partner, cn, oxy, ligand,
                 n_bo: n_bo_hist, n_edge_sharing, linkage, n_links }
+}
+
+/// `map[key]`, inserted as the default the first time: an atom of an element already
+/// seen in the frame allocates no String key (review 2026-12-09 E5-3).
+fn slot<'m, V: Default>(map: &'m mut HashMap<String, V>, key: &str) -> &'m mut V {
+    if !map.contains_key(key) {
+        map.insert(key.to_string(), V::default());
+    }
+    map.get_mut(key).expect("inserted above")
 }
 
 // ─── 跨帧累加器 ───────────────────────────────────────────────────────────────

@@ -290,7 +290,7 @@ pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &Ty
     // frame with no pair present needs no list at all (review of C5-16: the placeholder
     // used to build one with a single bin, an all-pairs scan per frame)
     let rcut = params.cutoffs.iter().chain(&params.modifier_cutoffs)
-        .filter(|((a, b), _)| elem_map.contains_key(a) && elem_map.contains_key(b))
+        .filter(|((a, b), _)| elem_map.contains_key(a.as_str()) && elem_map.contains_key(b.as_str()))
         .map(|(_, &c)| c)
         .fold(0.0, f64::max);
     let nl = if rcut > 0.0 {
@@ -307,37 +307,40 @@ pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &Ty
     // 1. Each ligand atom's former neighbours (ligand_idx → Vec<(former_elem, former_idx)>)
     let nf_map = build_nf_map(frame, params, &elem_map, &near);
 
-    // 2. Assemble: Other by default, then overwritten by ligand / former / modifier (the old order)
-    let mut types: Vec<AtomType> = frame.atoms()
-        .map(|a| AtomType::Other { elem: a.element.to_string() })
-        .collect();
+    // 2. Assemble: ligand, then former, then modifier, a later one overwriting (the old order);
+    // an atom none of them takes is Other, built only for those
+    let mut types: Vec<Option<AtomType>> = vec![None; frame.n_atoms()];
 
     let mut ligand_formers: HashMap<usize, Vec<usize>> = HashMap::with_capacity(nf_map.len());
     for (&idx, nf) in &nf_map {
-        let mut partners: Vec<String> = nf.iter().map(|(e, _)| e.clone()).collect();
+        let mut partners: Vec<String> = nf.iter().map(|(e, _)| e.to_string()).collect();
         // Z order, as every element list of net (review 2026-11-06 D5)
         partners.sort_by(|a, b| ferro_core::data::elements::canonical_cmp(a, b));
-        types[idx] = AtomType::Ligand { elem: frame.element(idx).to_string(), partners };
+        types[idx] = Some(AtomType::Ligand { elem: frame.element(idx).to_string(), partners });
 
         let mut idxs: Vec<usize> = nf.iter().map(|(_, i)| *i).collect();
         idxs.sort_unstable();
         ligand_formers.insert(idx, idxs);
     }
     for (idx, t) in classify_formers(params, &elem_map, &nf_map) {
-        types[idx] = t;
+        types[idx] = Some(t);
     }
     for (idx, t) in classify_modifiers(frame, params, &elem_map, &near) {
-        types[idx] = t;
+        types[idx] = Some(t);
     }
+    let types = types.into_iter().enumerate()
+        .map(|(i, t)| t.unwrap_or_else(|| AtomType::Other { elem: frame.element(i).to_string() }))
+        .collect();
     Ok(FrameTypes { types, ligand_formers })
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
-fn build_elem_map(frame: &Frame) -> HashMap<String, Vec<usize>> {
-    let mut map: HashMap<String, Vec<usize>> = HashMap::new();
-    for (idx, atom) in frame.atoms().enumerate() {
-        map.entry(atom.element.to_string()).or_default().push(idx);
+/// Atom indices by element, keyed by the frame's own element names.
+fn build_elem_map(frame: &Frame) -> HashMap<&str, Vec<usize>> {
+    let mut map: HashMap<&str, Vec<usize>> = HashMap::new();
+    for idx in 0..frame.n_atoms() {
+        map.entry(frame.element(idx)).or_default().push(idx);
     }
     map
 }
@@ -346,16 +349,16 @@ fn build_elem_map(frame: &Frame) -> HashMap<String, Vec<usize>> {
 ///
 /// `near(i)` lists the atoms near `i` with their distances, in ascending index order, so each former's
 /// atoms are visited in the same order as a scan over all of them.
-fn build_nf_map(
-    frame: &Frame,
+fn build_nf_map<'f>(
+    frame: &'f Frame,
     params: &TypeParams,
-    elem_map: &HashMap<String, Vec<usize>>,
+    elem_map: &HashMap<&str, Vec<usize>>,
     near: &dyn Fn(usize) -> Vec<(usize, f64)>,
-) -> HashMap<usize, Vec<(String, usize)>> {
-    let mut nf_map: HashMap<usize, Vec<(String, usize)>> = HashMap::new();
+) -> HashMap<usize, Vec<(&'f str, usize)>> {
+    let mut nf_map: HashMap<usize, Vec<(&'f str, usize)>> = HashMap::new();
 
     for ligand in params.ligands() {
-        let Some(ligand_idxs) = elem_map.get(&ligand) else { continue };
+        let Some(ligand_idxs) = elem_map.get(ligand.as_str()) else { continue };
         let former_pairs = params.formers_for_ligand(&ligand);
 
         for &la_idx in ligand_idxs {
@@ -366,7 +369,7 @@ fn build_nf_map(
                 for &(fa_idx, d) in &around {
                     if frame.element(fa_idx) != *former { continue; }
                     if d < *cutoff {
-                        nf.push((former.clone(), fa_idx));
+                        nf.push((frame.element(fa_idx), fa_idx));
                     }
                 }
             }
@@ -385,8 +388,8 @@ fn build_nf_map(
 /// used to) finds the same bonds.
 fn classify_formers(
     params: &TypeParams,
-    elem_map: &HashMap<String, Vec<usize>>,
-    nf_map: &HashMap<usize, Vec<(String, usize)>>,
+    elem_map: &HashMap<&str, Vec<usize>>,
+    nf_map: &HashMap<usize, Vec<(&str, usize)>>,
 ) -> Vec<(usize, AtomType)> {
     // former atom → the ligand atoms bonded to it
     let mut bonded: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -398,7 +401,7 @@ fn classify_formers(
 
     let mut result: Vec<(usize, AtomType)> = Vec::new();
     for former_elem in params.formers() {
-        let Some(former_idxs) = elem_map.get(&former_elem) else { continue };
+        let Some(former_idxs) = elem_map.get(former_elem.as_str()) else { continue };
 
         for &fa_idx in former_idxs {
             let mut n_bo = 0u32;
@@ -421,7 +424,7 @@ fn classify_formers(
                 // short, and it could no longer be added to n
                 for (partner, i) in nf {
                     if *i == fa_idx { continue; }
-                    *bridges_to.entry(partner.clone()).or_insert(0) += 1;
+                    *bridges_to.entry(partner.to_string()).or_insert(0) += 1;
                 }
             }
             // n counts only *same-element* connections (P-O-P); hetero connections stay in
@@ -446,13 +449,13 @@ fn classify_formers(
 fn classify_modifiers(
     frame: &Frame,
     params: &TypeParams,
-    elem_map: &HashMap<String, Vec<usize>>,
+    elem_map: &HashMap<&str, Vec<usize>>,
     near: &dyn Fn(usize) -> Vec<(usize, f64)>,
 ) -> Vec<(usize, AtomType)> {
     let mut result: Vec<(usize, AtomType)> = Vec::new();
 
     for mod_elem in params.modifiers() {
-        let Some(mod_idxs) = elem_map.get(&mod_elem) else { continue };
+        let Some(mod_idxs) = elem_map.get(mod_elem.as_str()) else { continue };
 
         for &ma_idx in mod_idxs {
             let around = near(ma_idx);
