@@ -100,6 +100,16 @@ pub fn resolve_max_lag(name: &str, n_frames: usize, max_lag: Option<usize>) -> f
     Ok(m)
 }
 
+/// The file-header line of the lag `key` (padded to its block's alignment): the lag as given,
+/// or the [`resolve_max_lag`] default, which differs per input and is listed in `[inputs]`.
+/// One wording for msd, vacf, rotcorr, bondlife and vanhove (review 2026-12-09 E4-4).
+pub(crate) fn lag_meta_line(key: &str, lag: Option<usize>) -> String {
+    match lag {
+        Some(m) => format!("{key}= {m} frames"),
+        None => format!("{key}= half of each input's frames (see [inputs])"),
+    }
+}
+
 /// The entry checks every time-correlation analysis makes, in one order so that a bad
 /// input gets the same first error from each: frame steps in order, the same atoms in
 /// every frame, then the lag (`lag_name` is the option the error names; at least 2

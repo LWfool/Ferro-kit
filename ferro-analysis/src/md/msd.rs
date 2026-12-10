@@ -314,10 +314,7 @@ impl MsdResult {
     pub fn meta_lines(&self) -> Vec<String> {
         let p = &self.params;
         let mut v = Vec::new();
-        v.push(match p.max_lag {
-            Some(m) => format!("max lag  = {m} frames"),
-            None => "max lag  = half of each input's frames (see [inputs])".to_string(),
-        });
+        v.push(super::correlate::lag_meta_line("max lag  ", p.max_lag));
         v.push("origins  = all: lag m averages frames - m origins (FFT, Calandrini 2011)".to_string());
         v.push("unwrap   = TOR for periodic inputs: minimum image in the later frame's cell (Bullerjahn 2023)".to_string());
         v.push("axes     = Cartesian x/y/z; msd = msd_x + msd_y + msd_z".to_string());

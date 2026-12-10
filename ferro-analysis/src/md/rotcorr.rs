@@ -361,10 +361,7 @@ impl RotCorrResult {
                 Legendre::P1 => "order    = P1: c = <u(t).u(t+m)>",
                 Legendre::P2 => "order    = P2: c = <(3 (u(t).u(t+m))^2 - 1) / 2>",
             }.to_string(),
-            match p.max_lag {
-                Some(m) => format!("max lag  = {m} frames"),
-                None => "max lag  = half of each input's frames (see [inputs])".to_string(),
-            },
+            super::correlate::lag_meta_line("max lag  ", p.max_lag),
             "origins  = all: each lag averages every (molecule, origin) pair valid at both ends (FFT)".to_string(),
             format!("dt       = {} fs", p.dt),
             format!("integral = running trapezoidal integral of {} [fs]", match p.legendre {

@@ -175,10 +175,7 @@ impl VacfResult {
     pub fn meta_lines(&self) -> Vec<String> {
         let p = &self.params;
         vec![
-            match p.max_lag {
-                Some(m) => format!("max lag   = {m} frames"),
-                None => "max lag   = half of each input's frames (see [inputs])".to_string(),
-            },
+            super::correlate::lag_meta_line("max lag   ", p.max_lag),
             "origins   = all: lag m averages frames - m origins (FFT)".to_string(),
             format!("dt        = {} fs", p.dt),
             match &p.elements {

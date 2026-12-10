@@ -285,16 +285,22 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
     // 间歇型：FFT 自相关；连续型：成段长度 L 对 lag m 贡献 max(0, L − m)
     let plan = AutocorrPlan::new(n_frames);
     let zero = || [vec![0.0; max_lag + 1], vec![0.0; max_lag + 1], vec![0.0; max_lag + 1], vec![0.0; max_lag + 1]];
-    let [num_i, den_i, num_c, den_c] = series.par_iter()
+    // The four sums per lag, by name rather than bare index (review 2026-12-09 E4-13):
+    // intermittent numerator / denominator, continuous numerator / denominator
+    const NUM_I: usize = 0;
+    const DEN_I: usize = 1;
+    const NUM_C: usize = 2;
+    const DEN_C: usize = 3;
+    let [mut num_i, den_i, num_c, den_c] = series.par_iter()
         .map_init(|| (plan.worker(), vec![0.0; n_frames]), |(ac, x), (h, hf)| {
             let mut out = zero();
             for (xt, &b) in x.iter_mut().zip(h) { *xt = if b { 1.0 } else { 0.0 }; }
-            ac.sums(x, &mut out[0]);
-            // 分母：lag m 可用的原点 t ≤ N−1−m 中成键的个数
-            for (series, den) in [(h, 1usize), (hf, 3)] {
-                let mut acc: f64 = series.iter().filter(|&&b| b).count() as f64;
+            ac.sums(x, &mut out[NUM_I]);
+            // Denominators: of the origins t <= N-1-m that lag m can use, how many are bonded
+            for (bonded, den) in [(h, DEN_I), (hf, DEN_C)] {
+                let mut acc: f64 = bonded.iter().filter(|&&b| b).count() as f64;
                 for m in 0..=max_lag {
-                    if m > 0 && series[n_frames - m] { acc -= 1.0; }
+                    if m > 0 && bonded[n_frames - m] { acc -= 1.0; }
                     out[den][m] = acc;
                 }
             }
@@ -304,7 +310,7 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
                 let a = t;
                 while t < n_frames && hf[t] { t += 1; }
                 let len = t - a;
-                for (m, v) in out[2].iter_mut().take(len.min(max_lag + 1)).enumerate() {
+                for (m, v) in out[NUM_C].iter_mut().take(len.min(max_lag + 1)).enumerate() {
                     *v += (len - m) as f64;
                 }
             }
@@ -319,16 +325,15 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
             }
             a
         });
-    // FFT 的和带舍入：0/1 序列的相关应为整数
-    let ratio = |n: &[f64], d: &[f64], round: bool| -> Vec<f64> {
-        n.iter().zip(d).map(|(&a, &b)| {
-            let a = if round { a.round() } else { a };
-            if b < 0.5 { f64::NAN } else { a / b }
-        }).collect()
+    // The FFT sum carries rounding; the correlation of a 0/1 series is a whole number. Rounded
+    // here, not by a bool argument of ratio (review 2026-12-09 E4-14)
+    num_i.iter_mut().for_each(|v| *v = v.round());
+    let ratio = |n: &[f64], d: &[f64]| -> Vec<f64> {
+        n.iter().zip(d).map(|(&a, &b)| if b < 0.5 { f64::NAN } else { a / b }).collect()
     };
-    let c_int_raw = ratio(&num_i, &den_i, true);
+    let c_int_raw = ratio(&num_i, &den_i);
     let (c_int, c_int_tail, warnings) = tail_corrected(&c_int_raw);
-    let s_cont = ratio(&num_c, &den_c, false);
+    let s_cont = ratio(&num_c, &den_c);
 
     // 事件：补缺口后的 h 上逐帧计数
     let mut n_bonds = vec![0.0; n_frames];
@@ -414,10 +419,7 @@ impl BondLifeResult {
                 p.r_break.unwrap_or(p.r_bond)),
             format!("intermittency = {} frames  (breaks this short are filled; s_cont and events only)",
                 p.intermittency),
-            match p.max_lag {
-                Some(m) => format!("max lag      = {m} frames"),
-                None => "max lag      = half of each input's frames (see [inputs])".to_string(),
-            },
+            super::correlate::lag_meta_line("max lag      ", p.max_lag),
             format!("dt           = {} fs", p.dt),
             "c_int_raw    = sum h(t)h(t+m) / sum h(t), all origins (Luzar-Chandler, intermittent)".to_string(),
             "c_int        = (c_int_raw - tail) / (1 - tail), tail = mean c_int_raw over the second half \

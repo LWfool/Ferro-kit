@@ -119,10 +119,10 @@ pub struct VanHoveResult {
 ///   time-correlation analyses; it used to be clamped to `n_frames − 1` without a word)
 pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Result<VanHoveResult> {
     params.validate()?;
-    // The same rule as max-lag: None takes half the trajectory (n_steps - 1 would leave a
-    // single time origin), and τ must lie in 1 ..= n_steps − 1. It also refuses fewer than
+    // The same rule as max-lag: None takes half the trajectory (n_frames - 1 would leave a
+    // single time origin), and τ must lie in 1 ..= n_frames − 1. It also refuses fewer than
     // 2 frames, which this function used to check a second time (review 2026-10-30 A2-L2)
-    let (n_steps, tau) = time_series_entry(traj, "tau", params.tau)?;
+    let (n_frames, tau) = time_series_entry(traj, "tau", params.tau)?;
     let cells = check::periodic_cells(traj, None)?;
 
     // 按第一帧筛选参与计算的原子下标
@@ -140,9 +140,9 @@ pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Re
     // Everything downstream (histogram, normalisation, header) uses the width actually used
     let params = &VanHoveParams { dr, ..params.clone() };
 
-    // origin 起始帧：访问 cart[p] 和 cart[p+tau]，均需 < n_steps
-    let p_values: Vec<usize> = (0..n_steps - tau).step_by(shift).collect();
-    let n_origins = p_values.len(); // >= 1: tau <= n_steps - 1 lets p = 0 fit
+    // Origin frames p: cart[p] and cart[p + tau] must both be < n_frames
+    let p_values: Vec<usize> = (0..n_frames - tau).step_by(shift).collect();
+    let n_origins = p_values.len(); // >= 1: tau <= n_frames - 1 lets p = 0 fit
 
     // Continuous Cartesian series (TOR-unwrapped when periodic), [atom][axis][frame]
     let series = unwrapped_series(traj, &cells, &atom_indices);
@@ -186,7 +186,7 @@ pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Re
         r, p_r, outside_fraction,
         tau_frames: tau,
         time: tau as f64 * params.dt,
-        n_frames: n_steps, n_atoms, n_origins,
+        n_frames, n_atoms, n_origins,
         params: params.clone(),
         elements,
     })
@@ -213,10 +213,7 @@ impl VanHoveResult {
     pub fn meta_lines(&self) -> Vec<String> {
         let p = &self.params;
         vec![
-            match p.tau {
-                Some(t) => format!("tau     = {t} frames"),
-                None => "tau     = half of each input's frames (see [inputs])".to_string(),
-            },
+            super::correlate::lag_meta_line("tau     ", p.tau),
             format!("dt      = {} fs", p.dt),
             format!("shift   = {} frames", p.shift),
             format!("dr      = {} Ang", p.dr),

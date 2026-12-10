@@ -181,7 +181,10 @@ struct Acc {
 /// Compute partial g(r) and directed CN(r) for every ordered pair of types.
 ///
 /// Requires periodic cells in every frame; uses the minimum-image convention.
-/// Returns `Err` when the trajectory is empty, bin count is zero, or any frame has no cell.
+/// Returns `Err` when the parameters are refused ([`GrParams::validate`]), the trajectory is
+/// empty, a frame has no cell or is not periodic on all three axes, the r range clamped to the
+/// minimum-image bound holds less than one bin, a site label holds a `-`, or the atom count
+/// or the per-type counts change between frames (review 2026-12-09 E4-17).
 pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrResult> {
     params.validate()?;
     if traj.frames.is_empty() {
@@ -302,7 +305,7 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
                 .expect("r_max is clamped to every frame's minimum-image bound");
             // One frame's plain counts (code1's cr / code2's cn_), weighted and merged once
             // per frame — far cheaper than adding to two histograms at every hit (hits >> bins)
-            let mut cr = vec![vec![0.0f64; n_bins]; n_upairs];
+            let mut frame_counts = vec![vec![0.0f64; n_bins]; n_upairs];
             // Each atom's type index, once per frame rather than a string lookup per pair (as
             // angle, review R3-4). Every type is the first frame's: the composition check above
             // saw the same atom count and per-type counts in every frame (review 2026-11-06 A4-2)
@@ -315,12 +318,12 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
                     if r_val < params.r_min { continue; }
                     let bin = ((r_val - params.r_min) / dr) as usize;
                     if bin >= n_bins { continue; }
-                    cr[pair_lookup[ti[i]][ti[j]]][bin] += 1.0;
+                    frame_counts[pair_lookup[ti[i]][ti[j]]][bin] += 1.0;
                 }
             }
-            (cr, vol)
-        }, |(cr, vol)| {
-            for ((row, plain), vol_w) in cr.iter().zip(&mut acc.plain).zip(&mut acc.vol_w) {
+            (frame_counts, vol)
+        }, |(frame_counts, vol)| {
+            for ((row, plain), vol_w) in frame_counts.iter().zip(&mut acc.plain).zip(&mut acc.vol_w) {
                 for ((&c, pl), vw) in row.iter().zip(plain.iter_mut()).zip(vol_w.iter_mut()) {
                     if c != 0.0 {
                         *pl += c;
@@ -350,12 +353,14 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
     let mut rho_g_map: BTreeMap<String, Vec<f64>> = BTreeMap::new();
 
     // ── 展开为 n² 个有序对 ───────────────────────────────────────────────
-    // 逐帧归一化后时间平均（code1/gr.c:139-146、code2/dump2sq.c CalcGr）：
-    //   同种 (A=A): g_f = 2·cr_f·V_f / (4πr²Δr·N_A·(N_A−1))
-    //   异种 (A-B): g_f =   cr_f·V_f / (4πr²Δr·N_A·N_B)     —— 对调 A,B 数值不变
-    //   g = ⟨g_f⟩ —— NPT 下 ≠ ⟨cr⟩·⟨V⟩/…，两者相差一个 Cov(cr, V) 项
-    // 有向 CN（与体积无关）：
-    //   CN(A→B) = Σ_bins ni·⟨count_AB⟩ / N_A，同种 ni=2，异种 ni=1
+    // Normalised per frame, then averaged over time (code1/gr.c:139-146, code2/dump2sq.c CalcGr),
+    // c_f the frame's pair counts (`frame_counts`):
+    //   same type (A=A):  g_f = 2·c_f·V_f / (4πr²Δr·N_A·(N_A−1))
+    //   unlike (A-B):     g_f =   c_f·V_f / (4πr²Δr·N_A·N_B)     — symmetric in A, B
+    //   g = ⟨g_f⟩ — under NPT ≠ ⟨c⟩·⟨V⟩/…, which differs by a Cov(c, V) term
+    // Directed CN (volume-free):
+    //   CN(A→B) = Σ_bins pair_mult·⟨count_AB⟩ / N_A, pair_mult = 2 for one type, 1 for two
+    //   (each A-A pair is counted once, but is a neighbour of both its atoms)
     // S(q) 用的 ⟨ρ_f·g_f⟩：ρ_f = N/V_f 与 g_f ∝ V_f 相乘后体积消去，只剩纯计数
     for ti in 0..n_types {
         for tj in 0..n_types {
@@ -364,7 +369,7 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
 
             let pidx = pair_lookup[ti][tj];
             let same_type = ti == tj;
-            let (ni, n_neighbor) = if same_type { (2.0f64, n_a - 1.0) } else { (1.0f64, n_b) };
+            let (pair_mult, n_neighbor) = if same_type { (2.0f64, n_a - 1.0) } else { (1.0f64, n_b) };
             let key = format!("{}-{}", types[ti], types[tj]);
 
             let mut gr_vec = vec![0.0f64; n_bins];
@@ -372,13 +377,14 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
             let mut rho_g_vec = vec![0.0f64; n_bins];
             let mut running = 0.0f64;
             for (i, &r_c) in r_centers.iter().enumerate() {
-                // 几何 + 计数因子，不含体积
-                let bunbo = pi4 * r_c * r_c * dr * n_neighbor * n_a;
-                if bunbo > 0.0 {
-                    gr_vec[i] = ni * acc.vol_w[pidx][i] / (bunbo * nf);
-                    rho_g_vec[i] = ni * n_total * acc.plain[pidx][i] / (bunbo * nf);
+                // The geometric and count factors, without the volume. Names from code1
+                // (bunbo, ni, cr) replaced (review 2026-12-09 E4-15)
+                let denom = pi4 * r_c * r_c * dr * n_neighbor * n_a;
+                if denom > 0.0 {
+                    gr_vec[i] = pair_mult * acc.vol_w[pidx][i] / (denom * nf);
+                    rho_g_vec[i] = pair_mult * n_total * acc.plain[pidx][i] / (denom * nf);
                 }
-                running += ni * acc.plain[pidx][i] / (n_a * nf);
+                running += pair_mult * acc.plain[pidx][i] / (n_a * nf);
                 cn_vec[i] = running;
             }
             // 同种且只有 1 个原子：没有 A–A 对，归一化分母 N_A(N_A−1) = 0，g_AA 无定义 ——
