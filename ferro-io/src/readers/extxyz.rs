@@ -155,6 +155,24 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
         if find("species").is_none() && find("z").is_none() {
             bail!("frame {frame_no}, line {comment_no}: Properties has neither a species nor a Z column");
         }
+        let columns = Columns {
+            count: ncols,
+            species: find("species"),
+            z: find("z"), // names are lowercased
+            pos: pos_col,
+            // ASE writes the calculator's `charges` as a `charge` column and `initial_charges` under its own
+            // name (ase/io/extxyz.py PROPERTY_NAME_MAP); with several, take the one most like this frame's
+            // charges
+            charge: ["charges", "charge", "initial_charges"].into_iter()
+                .find_map(|name| find(name).map(|c| (name, c))),
+            masses: find("masses"),
+            magmoms: find("magmoms"),
+            label: find("label"),
+            forces: find("forces").or_else(|| find("force")),
+            // Velocities (review A-2): velocities (ferro's old spelling), vel (GPUMD) and velo (QUIP)
+            velocities: find("velocities").or_else(|| find("vel")).or_else(|| find("velo")),
+            momenta: find("momenta"),
+        };
 
         let mut frame = match cell {
             Some(c) => Frame::with_cell(c, pbc),
@@ -175,99 +193,18 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
                 break;
             };
             let last = lines.peek().is_none();
-            // Outer Err: a short line or a number that does not parse. On the file's last line that
-            // is a run cut off (as the dump reader judges it), anywhere else a bad file. Inner Err: a
-            // whole line that says something wrong, never a cut
-            let parsed = (|| -> Result<Result<AtomLine>> {
-                let cols: Vec<&str> = line.split_whitespace().collect();
-                if cols.len() < ncols {
-                    bail!("frame {frame_no}, line {line_no}: expected {ncols} columns, got {}", cols.len());
-                }
-                // Every parse failure is an error: a 0 would pose as "measured 0", a None as "no such column"
-                let num = |name: &str, c: usize| -> Result<f64> {
-                    cols[c].parse().with_context(|| {
-                        format!("frame {frame_no}, line {line_no}: invalid {name} value {:?}", cols[c])
-                    })
-                };
-                let vec3 = |name: &str, c: usize| -> Result<Vector3<f64>> {
-                    Ok(Vector3::new(num(name, c)?, num(name, c + 1)?, num(name, c + 2)?))
-                };
-
-                // species, or else ASE's atomic-number column Z (checked above that one exists)
-                let element = match find("species") {
-                    // An atomic number here becomes its symbol, as the xyz reader takes it (scan B-5)
-                    Some(c) => match species_element(cols[c]) {
-                        Ok(e) => e,
-                        Err(e) => return Ok(Err(anyhow::anyhow!("frame {frame_no}, line {line_no}: {e}"))),
-                    },
-                    None => {
-                        let c = find("z").expect("species or Z checked above"); // names are lowercased
-                        let z: u8 = cols[c].parse().with_context(|| format!(
-                            "frame {frame_no}, line {line_no}: invalid Z value {:?}", cols[c]))?;
-                        match ferro_core::data::elements::by_number(z) {
-                            Some(e) => e.symbol.to_string(),
-                            None => return Ok(Err(anyhow::anyhow!(
-                                "frame {frame_no}, line {line_no}: no element has atomic number {z}"))),
-                        }
-                    }
-                };
-
-                let pos = vec3("pos", pos_col)?;
-
-                let mut atom = Atom::new(element, pos);
-                // ASE writes the calculator's `charges` as a `charge` column and `initial_charges` under its own
-                // name (ase/io/extxyz.py PROPERTY_NAME_MAP); with several, take the one most like this frame's
-                // charges
-                let charge_col = ["charges", "charge", "initial_charges"].into_iter()
-                    .find_map(|name| find(name).map(|c| (name, c)));
-                if let Some((name, c)) = charge_col {
-                    atom.charge = Some(num(name, c)?);
-                }
-                if let Some(c) = find("masses") {
-                    atom.mass = Some(num("masses", c)?);
-                }
-                if let Some(c) = find("magmoms") {
-                    atom.magmom = Some(num("magmoms", c)?);
-                }
-                // The site label has a column of its own and species stays a plain element — unlike a
-                // LAMMPS dump there is nothing to split at an underscore, so nothing is guessed here
-                if let Some(c) = find("label") {
-                    atom.label = Some(cols[c].to_string());
-                }
-
-                let force = find("forces").or_else(|| find("force")).map(|c| vec3("forces", c)).transpose()?;
-                // Velocities (review A-2): velocities (ferro's old spelling), vel (GPUMD) and velo (QUIP)
-                // are all Å/fs. ASE knows only momenta = m·v in its own time unit: divide by the mass
-                // (masses column first, as ASE's get_velocities) and convert to Å/fs. Momenta used to be
-                // stored as velocities, off by m/ASE_FS
-                let vel = if let Some(c) = find("velocities").or_else(|| find("vel")).or_else(|| find("velo")) {
-                    Some(vec3("velocities", c)?)
-                } else if let Some(c) = find("momenta") {
-                    // An element with no mass is a wrong line, not a cut (review A-3: it used to be 1 amu)
-                    let mass = match atom.effective_mass() {
-                        Ok(m) => m,
-                        Err(e) => return Ok(Err(anyhow::anyhow!("frame {frame_no}, line {line_no}: {e}"))),
-                    };
-                    Some(vec3("momenta", c)? / mass * ASE_FS)
-                } else {
-                    None
-                };
-                Ok(Ok((atom, force, vel)))
-            })();
-
-            match parsed {
-                Ok(Ok((atom, force, vel))) => {
+            match parse_atom_line(&line, &columns, frame_no, line_no) {
+                Ok((atom, force, vel)) => {
                     frame.add_atom(atom);
                     all_forces.extend(force);
                     all_vels.extend(vel);
                 }
-                Ok(Err(e)) => return Err(e),
-                Err(_) if last => {
+                Err(LineError::Short(_)) if last => {
                     drop_truncated(&mut warnings, frame_no, count_no, &format!("{i} of {n} atoms"))?;
                     complete = false;
                     break;
                 }
-                Err(e) => return Err(e),
+                Err(LineError::Short(e) | LineError::Invalid(e)) => return Err(e),
             }
         }
 
@@ -284,6 +221,103 @@ fn parse_frames(lines: impl Iterator<Item = String>) -> Result<(Trajectory, Vec<
     }
 
     Ok((traj, warnings))
+}
+
+/// Where each property an atom line can carry starts among its fields, from the frame's
+/// Properties: looked up once per frame rather than once per atom line.
+struct Columns {
+    /// Fields an atom line has at least
+    count: usize,
+    species: Option<usize>,
+    /// ASE's atomic-number column; used only without species (one of the two is checked to exist)
+    z: Option<usize>,
+    pos: usize,
+    /// The charge column's name, for the error message, and where it starts
+    charge: Option<(&'static str, usize)>,
+    masses: Option<usize>,
+    magmoms: Option<usize>,
+    label: Option<usize>,
+    forces: Option<usize>,
+    velocities: Option<usize>,
+    momenta: Option<usize>,
+}
+
+/// Why an atom line did not read; the caller treats the two differently.
+enum LineError {
+    /// A short line or a number that does not parse: on the file's last line a run cut off (as
+    /// the dump reader judges it), anywhere else a bad file
+    Short(anyhow::Error),
+    /// A whole line that says something wrong; never a cut
+    Invalid(anyhow::Error),
+}
+
+/// Parses one atom line by the frame's [`Columns`].
+fn parse_atom_line(line: &str, c: &Columns, frame_no: usize, line_no: usize)
+    -> std::result::Result<AtomLine, LineError>
+{
+    let invalid = |e: &dyn std::fmt::Display| LineError::Invalid(anyhow::anyhow!("frame {frame_no}, line {line_no}: {e}"));
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < c.count {
+        return Err(LineError::Short(anyhow::anyhow!(
+            "frame {frame_no}, line {line_no}: expected {} columns, got {}", c.count, cols.len())));
+    }
+    // Every parse failure is an error: a 0 would pose as "measured 0", a None as "no such column"
+    let num = |name: &str, k: usize| -> std::result::Result<f64, LineError> {
+        cols[k].parse().with_context(|| {
+            format!("frame {frame_no}, line {line_no}: invalid {name} value {:?}", cols[k])
+        }).map_err(LineError::Short)
+    };
+    let vec3 = |name: &str, k: usize| -> std::result::Result<Vector3<f64>, LineError> {
+        Ok(Vector3::new(num(name, k)?, num(name, k + 1)?, num(name, k + 2)?))
+    };
+
+    // species, or else ASE's atomic-number column Z (checked with the header that one exists)
+    let element = match c.species {
+        // An atomic number here becomes its symbol, as the xyz reader takes it (scan B-5)
+        Some(k) => species_element(cols[k]).map_err(|e| invalid(&e))?,
+        None => {
+            let k = c.z.expect("species or Z checked with the header");
+            let z: u8 = cols[k].parse().with_context(|| format!(
+                "frame {frame_no}, line {line_no}: invalid Z value {:?}", cols[k])).map_err(LineError::Short)?;
+            match ferro_core::data::elements::by_number(z) {
+                Some(e) => e.symbol.to_string(),
+                None => return Err(invalid(&format!("no element has atomic number {z}"))),
+            }
+        }
+    };
+
+    let pos = vec3("pos", c.pos)?;
+
+    let mut atom = Atom::new(element, pos);
+    if let Some((name, k)) = c.charge {
+        atom.charge = Some(num(name, k)?);
+    }
+    if let Some(k) = c.masses {
+        atom.mass = Some(num("masses", k)?);
+    }
+    if let Some(k) = c.magmoms {
+        atom.magmom = Some(num("magmoms", k)?);
+    }
+    // The site label has a column of its own and species stays a plain element — unlike a
+    // LAMMPS dump there is nothing to split at an underscore, so nothing is guessed here
+    if let Some(k) = c.label {
+        atom.label = Some(cols[k].to_string());
+    }
+
+    let force = c.forces.map(|k| vec3("forces", k)).transpose()?;
+    // velocities / vel / velo are all Å/fs. ASE knows only momenta = m·v in its own time unit:
+    // divide by the mass (masses column first, as ASE's get_velocities) and convert to Å/fs.
+    // Momenta used to be stored as velocities, off by m/ASE_FS
+    let vel = if let Some(k) = c.velocities {
+        Some(vec3("velocities", k)?)
+    } else if let Some(k) = c.momenta {
+        // An element with no mass is a wrong line, not a cut (review A-3: it used to be 1 amu)
+        let mass = atom.effective_mass().map_err(|e| invalid(&e))?;
+        Some(vec3("momenta", k)? / mass * ASE_FS)
+    } else {
+        None
+    };
+    Ok((atom, force, vel))
 }
 
 // ─── Comment line parser ──────────────────────────────────────────────────────

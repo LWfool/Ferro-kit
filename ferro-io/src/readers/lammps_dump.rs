@@ -360,14 +360,28 @@ fn parse_frame(
         _ => convert_energy(1.0, EnergyUnit::KcalPerMol, EnergyUnit::EV),
     };
 
+    // Column positions, looked up once per frame rather than once per atom line
+    let id_col = get_col("id");
+    let type_col = get_col("type");
+    let element_col = get_col("element");
+    let name_col = element_col.or_else(|| get_col("typelabel"));
+    let q_col = get_col("q");
+    let mass_col = get_col("mass");
+    let triple = |a, b, c| Some([get_col(a)?, get_col(b)?, get_col(c)?]);
+    let vel_cols = triple("vx", "vy", "vz");
+    let force_cols = triple("fx", "fy", "fz");
+
     let mut atoms_raw: Vec<AtomRaw> = Vec::new();
+    // One field buffer for the frame, refilled per atom line
+    let mut parts: Vec<&str> = Vec::with_capacity(col_names.len());
 
     for k in 0..n {
         // 文件尾、下一个段头、空行都说明原子段没写完；列数不足是最后一行被截在中间
         let line = lines.get(ah + 1 + k)
             .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with("ITEM:"))
             .ok_or_else(|| fail_at(ah + 1 + k, format!("only {k} of {n} atom lines")))?;
-        let parts: Vec<&str> = line.split_whitespace().collect();
+        parts.clear();
+        parts.extend(line.split_whitespace());
         // 截断只会切在文件最后一行（常切在数字中间）；别处的列数不足或坏字段是文件写错了
         let fail = |msg: String| fail_at(ah + 1 + k, msg);
         if parts.len() < col_names.len() {
@@ -384,16 +398,14 @@ fn parse_frame(
         let vec3 = |[cx, cy, cz]: [usize; 3]| -> std::result::Result<Vector3<f64>, FrameError> {
             Ok(Vector3::new(num(cx)?, num(cy)?, num(cz)?))
         };
-        let triple = |a, b, c| Some([get_col(a)?, get_col(b)?, get_col(c)?]);
 
-        let atom_id = get_col("id").map(int).transpose()?.unwrap_or(0);
-        let tp = get_col("type").map(int).transpose()?;
+        let atom_id = id_col.map(int).transpose()?.unwrap_or(0);
+        let tp = type_col.map(int).transpose()?;
 
         // The element column may hold a site-type label (`O_b_P_P`, `Zn_f`), split at the first
         // underscore into element + label; a plain symbol without one passes as is. Without an element column the
         // typelabel column (LAMMPS type labels, set by labelmap) is used, split the same way
-        let element_col = get_col("element");
-        let raw: Cow<str> = match element_col.or_else(|| get_col("typelabel")).and_then(|c| parts.get(c)) {
+        let raw: Cow<str> = match name_col.and_then(|c| parts.get(c)) {
             Some(&s) => Cow::Borrowed(s),
             // The header check guarantees a type column when element and typelabel are absent
             None => Cow::Owned(format!("X{}", tp.expect("a type column, checked with the header"))),
@@ -430,11 +442,11 @@ fn parse_frame(
 
         let mut atom = Atom::new(element, pos);
         atom.label = label;
-        atom.charge = get_col("q").map(num).transpose()?;
+        atom.charge = q_col.map(num).transpose()?;
         // LAMMPS mass is g/mol, i.e. amu, under both real and metal. The table's own mass is
         // no explicit mass (as the QE reader), so a column ferro wrote for one isotope does not
         // turn every other atom explicit on read-back (review 2026-11-13 C2-4)
-        if let Some(m) = get_col("mass").map(num).transpose()? {
+        if let Some(m) = mass_col.map(num).transpose()? {
             // A NaN mass would pass the comparison and read as the table's mass
             if !m.is_finite() {
                 return Err(fail(format!("atom line {} of {n}: mass = '{m}' is not a finite number", k + 1)));
@@ -444,8 +456,8 @@ fn parse_frame(
             }
         }
 
-        let vel = triple("vx", "vy", "vz").map(vec3).transpose()?.map(|v| v * vscale);
-        let force = triple("fx", "fy", "fz").map(vec3).transpose()?.map(|f| f * fscale);
+        let vel = vel_cols.map(vec3).transpose()?.map(|v| v * vscale);
+        let force = force_cols.map(vec3).transpose()?.map(|f| f * fscale);
 
         atoms_raw.push((atom_id, atom, vel, force));
     }
