@@ -11,11 +11,11 @@
 //! Parallelism: per atom (each atom's three series are independent).
 
 use crate::check;
-use super::util::{check_frame_spacing, par_map_in_order, select_atoms, unwrapped_series, Series};
+use super::util::{par_map_in_order, select_atoms, unwrapped_series, Series};
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
-use super::correlate::{resolve_max_lag, AutocorrPlan};
+use super::correlate::{time_series_entry, AutocorrPlan};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -174,10 +174,7 @@ fn msd_sums(series: &Series, max_lag: usize) -> [Vec<f64>; 3] {
 /// - `fit_range` is invalid or selects fewer than 2 points
 pub fn calc_msd(traj: &Trajectory, params: &MsdParams) -> ferro_core::Result<MsdResult> {
     params.validate()?;
-    check_frame_spacing(traj)?;
-    let n_frames = traj.n_frames();
-    check::same_atoms(traj)?;
-    let max_lag = resolve_max_lag("max-lag", n_frames, params.max_lag)?;
+    let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
     // 按第一帧筛选元素
     let ref_frame = &traj.frames[0];
     let atom_indices = select_atoms(ref_frame, params.elements.as_deref())?;

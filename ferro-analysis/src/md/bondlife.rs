@@ -20,13 +20,13 @@
 //! Parallelism: per frame for distances, per candidate for the correlations.
 
 use crate::check;
-use super::util::{check_frame_spacing, select_atoms};
+use super::util::select_atoms;
 use rayon::prelude::*;
 use crate::neighbor::NeighborList;
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
-use super::correlate::{cumulative_trapezoid, resolve_max_lag, AutocorrPlan};
+use super::correlate::{cumulative_trapezoid, time_series_entry, AutocorrPlan};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -216,10 +216,7 @@ pub fn lifetimes(c: &[f64], dt: f64) -> (f64, usize, f64) {
 /// is absent, or no pair comes within `r_bond` in any frame.
 pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::Result<BondLifeResult> {
     params.validate()?;
-    check_frame_spacing(traj)?;
-    let n_frames = traj.n_frames();
-    check::same_atoms(traj)?;
-    let max_lag = resolve_max_lag("max-lag", n_frames, params.max_lag)?;
+    let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
     let r_bond = params.r_bond;
     // 0 < r_bond <= r_break 已由 validate 查过
     let r_break = params.r_break.unwrap_or(r_bond);

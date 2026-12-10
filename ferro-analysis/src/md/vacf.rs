@@ -15,11 +15,11 @@
 //! Parallelism: per atom.
 
 use crate::check;
-use super::util::{check_frame_spacing, par_map_in_order, select_atoms};
+use super::util::{par_map_in_order, select_atoms};
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
-use super::correlate::{cumulative_trapezoid, resolve_max_lag, AutocorrPlan};
+use super::correlate::{cumulative_trapezoid, time_series_entry, AutocorrPlan};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -91,10 +91,7 @@ pub struct VacfResult {
 /// element filter.
 pub fn calc_vacf(traj: &Trajectory, params: &VacfParams) -> ferro_core::Result<VacfResult> {
     params.validate()?;
-    check_frame_spacing(traj)?;
-    let n_frames = traj.n_frames();
-    check::same_atoms(traj)?;
-    let max_lag = resolve_max_lag("max-lag", n_frames, params.max_lag)?;
+    let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
     if let Some(k) = traj.frames.iter().position(|f| f.velocities().is_none()) {
         return Err(ChemError(format!(
             "frame {k} has no velocities; VACF needs velocities in every frame"

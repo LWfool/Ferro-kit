@@ -15,8 +15,8 @@
 //! Parallelism: per time-origin par_iter; each origin computed independently then reduced.
 
 use crate::check;
-use super::correlate::resolve_max_lag;
-use super::util::{check_frame_spacing, select_atoms, unwrapped_series};
+use super::correlate::time_series_entry;
+use super::util::{select_atoms, unwrapped_series};
 use rayon::prelude::*;
 use ferro_core::{Table, Trajectory};
 
@@ -119,13 +119,10 @@ pub struct VanHoveResult {
 ///   time-correlation analyses; it used to be clamped to `n_frames − 1` without a word)
 pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Result<VanHoveResult> {
     params.validate()?;
-    check_frame_spacing(traj)?;
-    let n_steps = traj.n_frames();
     // The same rule as max-lag: None takes half the trajectory (n_steps - 1 would leave a
     // single time origin), and τ must lie in 1 ..= n_steps − 1. It also refuses fewer than
     // 2 frames, which this function used to check a second time (review 2026-10-30 A2-L2)
-    let tau = resolve_max_lag("tau", n_steps, params.tau)?;
-    check::same_atoms(traj)?;
+    let (n_steps, tau) = time_series_entry(traj, "tau", params.tau)?;
     let cells = check::periodic_cells(traj, None)?;
 
     // 按第一帧筛选参与计算的原子下标
@@ -533,5 +530,16 @@ mod tests {
         let err = calc_vanhove(&traj, &p(10)).unwrap_err().to_string();
         assert!(err.contains("tau must be within 1..=9 for 10 frames, got 10"), "{err}");
         assert_eq!(calc_vanhove(&traj, &p(9)).unwrap().tau_frames, 9);
+    }
+
+    /// The same first error as the other time-correlation analyses: atoms before the lag
+    /// (review 2026-12-09 E4-1; vanhove used to check tau first)
+    #[test]
+    fn changing_atoms_are_reported_before_a_bad_tau() {
+        let mut traj = make_linear_traj(50.0, 1.0, 10);
+        traj.frames[3].add_atom(Atom::new("Ar", Vector3::zeros()));
+        let p = VanHoveParams { tau: Some(10), shift: 1, dt: 1.0, ..Default::default() };
+        let err = calc_vanhove(&traj, &p).unwrap_err().to_string();
+        assert!(err.contains("needs the same atoms in every frame"), "{err}");
     }
 }

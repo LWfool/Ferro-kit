@@ -100,6 +100,22 @@ pub fn resolve_max_lag(name: &str, n_frames: usize, max_lag: Option<usize>) -> f
     Ok(m)
 }
 
+/// The entry checks every time-correlation analysis makes, in one order so that a bad
+/// input gets the same first error from each: frame steps in order, the same atoms in
+/// every frame, then the lag (`lag_name` is the option the error names; at least 2
+/// frames). Returns `(n_frames, lag)`; each analysis still validates its own parameters
+/// first (review 2026-12-09 E4-1: vanhove had drifted to checking tau before the atoms).
+pub(crate) fn time_series_entry(
+    traj: &ferro_core::Trajectory,
+    lag_name: &str,
+    lag: Option<usize>,
+) -> ferro_core::Result<(usize, usize)> {
+    super::util::check_frame_spacing(traj)?;
+    crate::check::same_atoms(traj)?;
+    let n_frames = traj.n_frames();
+    Ok((n_frames, resolve_max_lag(lag_name, n_frames, lag)?))
+}
+
 /// Running trapezoidal integral: `out[0] = 0`,
 /// `out[m] = out[m−1] + dt·(y[m−1] + y[m])/2`.
 ///

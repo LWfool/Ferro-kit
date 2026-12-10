@@ -27,13 +27,13 @@
 //! Parallelism: per molecule.
 
 use crate::check;
-use super::util::{check_frame_spacing, par_map_in_order, select_atoms};
+use super::util::{par_map_in_order, select_atoms};
 use rayon::prelude::*;
 use crate::neighbor::NeighborList;
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
-use super::correlate::{cumulative_trapezoid, resolve_max_lag, AutocorrPlan};
+use super::correlate::{cumulative_trapezoid, time_series_entry, AutocorrPlan};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -145,10 +145,7 @@ const ZERO_NORM2: f64 = 1e-30;
 /// center has a neighbor within `rcut` in any frame.
 pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Result<RotCorrResult> {
     params.validate()?;
-    check_frame_spacing(traj)?;
-    let n_frames = traj.n_frames();
-    check::same_atoms(traj)?;
-    let max_lag = resolve_max_lag("max-lag", n_frames, params.max_lag)?;
+    let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
     // Bond vectors take the minimum image: past the bound, nearer neighbours in farther images are missed
     let cells = check::periodic_cells(traj, Some(("rcut", params.rcut)))?;
 
