@@ -348,8 +348,7 @@ impl Frame {
         const WRAP_TOL: f64 = 1e-10;
         let Some(cell) = self.cell.as_ref() else { return };
         let pbc = self.pbc;
-        // inverted once, not per atom: the same product as cartesian_to_fractional (review R6-7)
-        let inv = cell.matrix.transpose().try_inverse().expect("wrap_all: the cell is singular");
+        let inv = cell.to_fractional_matrix().expect("wrap_all: the cell is singular");
         for p in &mut self.positions {
             let f = inv * *p;
             let shift = Vector3::from_fn(|i, _| {

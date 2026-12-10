@@ -811,7 +811,7 @@ fn render_table(lines: &[&str], width: usize, style: Style) -> String {
         }
     }
     let avail = width.saturating_sub(3 * ncols + 1);
-    let mut widths = natural.clone();
+    let mut widths = natural;
     while widths.iter().sum::<usize>() > avail {
         // 最宽且还能让的那一列让出一格
         let Some(j) = (0..ncols).filter(|&j| widths[j] > floor[j]).max_by_key(|&j| widths[j]) else {

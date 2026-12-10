@@ -74,15 +74,16 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
         )));
     }
 
+    // No library name in the text, as make_supercell and add_vacuum (review 2026-12-09 E1-8)
     let cell_a = frame_a.cell.as_ref().ok_or_else(|| {
-        ChemError("merge_frames: frame_a has no cell".into())
+        ChemError(format!("the first structure needs a cell to merge, and {}", crate::NO_CELL))
     })?;
     let cell_b = frame_b.cell.as_ref().ok_or_else(|| {
-        ChemError("merge_frames: frame_b has no cell".into())
+        ChemError(format!("the second structure needs a cell to merge, and {}", crate::NO_CELL))
     })?;
 
-    cell_a.check("merge_frames: frame_a's cell")?;
-    cell_b.check("merge_frames: frame_b's cell")?;
+    cell_a.check("the first structure's cell")?;
+    cell_b.check("the second structure's cell")?;
 
     let (p, q) = ((join + 1) % 3, (join + 2) % 3);
     let rows = |c: &Cell| -> [Vector3<f64>; 3] { [0, 1, 2].map(|i| c.matrix.row(i).transpose()) };
@@ -99,7 +100,7 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
     let (n_b, h_b) = normal(&rb);
     if n_a.dot(&n_b) < 1f64.to_radians().cos() {
         return Err(ChemError(format!(
-            "merge_frames: the two interfaces are not parallel ({:.2}° apart along axis {axis}); \
+            "the two interfaces are not parallel ({:.2}° apart along axis {axis}); \
              a gap measured along the normal is undefined",
             n_a.dot(&n_b).clamp(-1.0, 1.0).acos().to_degrees()
         )));
@@ -138,9 +139,8 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
     let moved = |frame: &Frame, cell: &Cell, t: Vector3<f64>, name: &str| -> Result<Vec<Atom>> {
         let mut atoms = Vec::with_capacity(frame.n_atoms());
         let mut stranded = 0usize;
-        // inverted once, not per atom: the same product as cartesian_to_fractional (review R6-7)
         // Both cells passed check() above, so neither is singular
-        let inv = cell.matrix.transpose().try_inverse().expect("check() refused a singular cell");
+        let inv = cell.to_fractional_matrix().expect("check() refused a singular cell");
         for atom in frame.atoms() {
             let f = inv * (atom.position - cell.origin);
             let mut a = atom.to_atom();
@@ -158,7 +158,7 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
         }
         if stranded > 0 {
             return Err(ChemError(format!(
-                "merge_frames: {stranded} atom(s) of {name} lie outside its cell along a \
+                "{stranded} atom(s) of {name} lie outside its cell along a \
                  non-periodic axis, where they cannot be folded back"
             )));
         }
@@ -166,8 +166,8 @@ pub fn merge_frames(frame_a: &Frame, frame_b: &Frame, axis: &str, gap: f64) -> R
     };
 
     // ── 组装 ──────────────────────────────────────────────────────────────────
-    let mut atoms = moved(frame_a, cell_a, shift_a, "frame_a")?;
-    atoms.extend(moved(frame_b, cell_b, shift_b, "frame_b")?);
+    let mut atoms = moved(frame_a, cell_a, shift_a, "the first structure")?;
+    atoms.extend(moved(frame_b, cell_b, shift_b, "the second structure")?);
 
     let mut frame = Frame::with_cell(Cell::from_matrix(new_m), frame_a.pbc);
     frame.set_atoms(atoms);
@@ -423,7 +423,9 @@ mod tests {
         let mut a = Frame::new();
         a.add_atom(Atom::new("Fe", Vector3::zeros()));
         let b = cubic_frame(10.0, vec![("O", 0.0, 0.0, 0.0)]);
-        assert!(merge_frames(&a, &b, "z", 1.0).is_err());
+        // names the structure and the way out, not the library function (review 2026-12-09 E1-8)
+        let e = merge_frames(&a, &b, "z", 1.0).unwrap_err().to_string();
+        assert!(e.starts_with("the first structure needs a cell") && e.contains("POSCAR"), "{e}");
     }
 
     #[test]
@@ -461,10 +463,10 @@ mod tests {
         let mut flat = cubic_frame(10.0, vec![("O", 0.0, 0.0, 0.0)]);
         flat.cell.as_mut().unwrap().matrix[(0, 0)] = 0.0;
         let e = merge_frames(&a, &flat, "z", 1.0).unwrap_err().to_string();
-        assert!(e.contains("frame_b's cell is singular"), "{e}");
+        assert!(e.contains("the second structure's cell is singular"), "{e}");
         let mut nan = cubic_frame(10.0, vec![("O", 0.0, 0.0, 0.0)]);
         nan.cell.as_mut().unwrap().matrix[(0, 1)] = f64::NAN;
         let e = merge_frames(&nan, &a, "z", 1.0).unwrap_err().to_string();
-        assert!(e.contains("frame_a's cell is not finite"), "{e}");
+        assert!(e.contains("the first structure's cell is not finite"), "{e}");
     }
 }

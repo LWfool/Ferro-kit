@@ -85,18 +85,12 @@ mod tests {
     #[test]
     fn every_mass_is_the_sum_of_the_element_table() {
         // The table rounds to 3 decimals; a stale atomic weight shows up as a larger gap
-        // (review 2026-11-10 B1-2: S and Cl were pre-CIAAW-2024 values)
+        // (review 2026-11-10 B1-2: S and Cl were pre-CIAAW-2024 values). The box builder's
+        // own parser, not a second tokenizer here (review 2026-12-09 E1-10)
         for c in COMPOUNDS {
-            let mut rest = c.formula;
-            let mut sum = 0.0;
-            while !rest.is_empty() {
-                let sym_len = 1 + rest[1..].find(|ch: char| !ch.is_ascii_lowercase()).unwrap_or(rest.len() - 1);
-                let (sym, tail) = rest.split_at(sym_len);
-                let n_len = tail.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(tail.len());
-                let n: f64 = if n_len == 0 { 1.0 } else { tail[..n_len].parse().unwrap() };
-                sum += ferro_core::data::elements::by_symbol(sym).unwrap().atomic_mass * n;
-                rest = &tail[n_len..];
-            }
+            let sum: f64 = crate::box_builder::parse_formula(c.formula).unwrap().iter()
+                .map(|(sym, &n)| ferro_core::data::elements::by_symbol(sym).unwrap().atomic_mass * n as f64)
+                .sum();
             assert!((c.molecular_mass - sum).abs() <= 5e-4, "{}: {} vs {sum}", c.name, c.molecular_mass);
         }
     }

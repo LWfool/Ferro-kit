@@ -49,6 +49,12 @@ fn read_count(bytes: &[u8], i: &mut usize, formula: &str) -> Result<usize> {
     Ok(count)
 }
 
+/// An atom count past `usize`: in a release build the product used to wrap silently into a
+/// wrong, small count (review 2026-11-10 B1-5).
+fn overflow(what: &str) -> ChemError {
+    ChemError(format!("the atom count of '{what}' overflows"))
+}
+
 /// Parse a chemical formula into element counts.
 ///
 /// Supports nested groups in round or square brackets, which must be balanced and
@@ -59,13 +65,7 @@ fn read_count(bytes: &[u8], i: &mut usize, formula: &str) -> Result<usize> {
 /// Hydrate dot notation (`CuSO4·5H2O`) is *not* accepted — write it out as `CuSO9H10`
 /// only if that is genuinely what you mean, or list the water as a separate component,
 /// which is what the box builder wants anyway.
-/// An atom count past `usize`: in a release build the product used to wrap silently into a
-/// wrong, small count (review 2026-11-10 B1-5).
-fn overflow(what: &str) -> ChemError {
-    ChemError(format!("the atom count of '{what}' overflows"))
-}
-
-fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
+pub(crate) fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
     if formula.is_empty() {
         return Err(ChemError("empty formula".into()));
     }

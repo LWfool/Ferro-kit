@@ -55,7 +55,7 @@ pub fn find_supercell_dims(
     // Interplanar spacings, not vector lengths: a minimum-image cutoff needs the
     // perpendicular thickness, and in a triclinic cell d < |a|, so lengths would give
     // too small a supercell. Repeating n times makes the spacing exactly n·d
-    let lengths = cell.interplanar_spacings()?;
+    let spacings = cell.interplanar_spacings()?;
     // An empty cell counts as one atom in every cap below, so the multiples stay bounded
     // (and the f64 -> usize cast cannot saturate) even with no atoms to count
     let per_cell = n_atoms.max(1);
@@ -70,11 +70,11 @@ pub fn find_supercell_dims(
     // A ratio within 1e-9 (relative) of a whole number is that number, or 5.65 * 3 / 5.65
     // = 3.0000000000000004 takes 4 cells (review 2026-11-10 M10). The same rule as
     // ferro-analysis md/util.rs `bins`, written here because this crate cannot depend on it
-    let ceil_dim = |l: f64| {
-        let r = min_length / l;
+    let ceil_dim = |d: f64| {
+        let r = min_length / d;
         (r - r * 1e-9).ceil().max(1.0)
     };
-    let nf = [ceil_dim(lengths[0]), ceil_dim(lengths[1]), ceil_dim(lengths[2])];
+    let nf = [ceil_dim(spacings[0]), ceil_dim(spacings[1]), ceil_dim(spacings[2])];
     if nf[0] * nf[1] * nf[2] * per_cell as f64 > MAX_SUPERCELL_ATOMS as f64 {
         return Err(oversized(nf));
     }
@@ -83,10 +83,10 @@ pub fn find_supercell_dims(
     // Step 2: grow the thinnest axis until there are enough atoms
     while n[0] * n[1] * n[2] * per_cell < min_atoms {
         // The thinnest axis
-        let shortest = (0..3)
-            .min_by(|&i, &j| (n[i] as f64 * lengths[i]).total_cmp(&(n[j] as f64 * lengths[j])))
+        let thinnest = (0..3)
+            .min_by(|&i, &j| (n[i] as f64 * spacings[i]).total_cmp(&(n[j] as f64 * spacings[j])))
             .expect("three axes");
-        n[shortest] += 1;
+        n[thinnest] += 1;
     }
     // The last step adds a whole slab, which can carry the count past min_atoms
     if n[0] * n[1] * n[2] * per_cell > MAX_SUPERCELL_ATOMS {

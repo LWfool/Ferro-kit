@@ -126,7 +126,7 @@ impl Table {
     ///
     /// Errors if two parts disagree on a column's kind, which would otherwise write
     /// text into a numeric column.
-    pub fn concat_union(label: &str, parts: Vec<(String, Table)>) -> Result<Table> {
+    pub fn concat_union(label: &str, mut parts: Vec<(String, Table)>) -> Result<Table> {
         let mut names: Vec<String> = Vec::new();
         let mut is_text: Vec<bool> = Vec::new();
         for (_, t) in &parts {
@@ -159,14 +159,19 @@ impl Table {
         let mut nums: Vec<Vec<f64>>    = vec![Vec::new(); names.len()];
         let mut texts: Vec<Vec<String>> = vec![Vec::new(); names.len()];
 
-        for (tag, t) in &parts {
+        // 表的自述属于「这类表」,不属于某个输入 —— 各部分的说明是同一段静态文本,
+        // 取第一份即可;拼接会把同一段话重复 N 遍
+        let meta = parts.first_mut().map(|(_, t)| std::mem::take(&mut t.meta)).unwrap_or_default();
+        // The parts are consumed: each column moves into the union, not copied cell by cell
+        // (review 2026-12-09 E1-7); validate() leaves one column per name to take
+        for (tag, mut t) in parts {
             t.validate()?;
             let rows = t.n_rows();
-            labels.extend(std::iter::repeat_n(tag.clone(), rows));
+            labels.extend(std::iter::repeat_n(tag, rows));
             for (ci, name) in names.iter().enumerate() {
-                match t.column(name) {
-                    Some(Column::Num(v))  => nums[ci].extend_from_slice(v),
-                    Some(Column::Text(v)) => texts[ci].extend_from_slice(v),
+                match t.cols.iter().position(|(n, _)| n == name).map(|i| t.cols.swap_remove(i).1) {
+                    Some(Column::Num(mut v))  => nums[ci].append(&mut v),
+                    Some(Column::Text(mut v)) => texts[ci].append(&mut v),
                     // 该输入没有这一列:补空,不补零
                     None if is_text[ci] => texts[ci].extend(std::iter::repeat_n(String::new(), rows)),
                     None                => nums[ci].extend(std::iter::repeat_n(f64::NAN, rows)),
@@ -175,9 +180,7 @@ impl Table {
         }
 
         let mut out = Table::new();
-        // 表的自述属于「这类表」,不属于某个输入 —— 各部分的说明是同一段静态文本,
-        // 取第一份即可;拼接会把同一段话重复 N 遍
-        out.meta = parts.first().map(|(_, t)| t.meta.clone()).unwrap_or_default();
+        out.meta = meta;
         out.push_text(label, labels);
         for (ci, name) in names.into_iter().enumerate() {
             if is_text[ci] {

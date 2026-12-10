@@ -360,7 +360,7 @@ fn filter_one(
     }
     // A system without Al or without O has no Al-O pair to judge: the criterion is off for it
     // and its frames stay, as ferro net skips an input lacking the pair (review 2026-11-13 C4-7)
-    let has = |e: &str| traj.frames.iter().any(|f| f.symbols().contains(&e));
+    let has = |e: &str| traj.frames.iter().any(|f| f.sites().iter().any(|s| s.element == e));
     let no_pair = args.al6.is_some() && !(has("Al") && has("O"));
     if no_pair {
         params.al6_rcut = None;

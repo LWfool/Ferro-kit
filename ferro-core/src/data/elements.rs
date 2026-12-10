@@ -161,7 +161,9 @@ pub fn canonical_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 /// in canonical order is left untouched rather than reshuffled.
 pub fn canonical_order<S: AsRef<str>>(elements: &[S]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..elements.len()).collect();
-    idx.sort_by(|&a, &b| canonical_cmp(elements[a].as_ref(), elements[b].as_ref()).then_with(|| a.cmp(&b)));
+    // canonical_cmp's key, computed once per atom: comparing called symbol_to_z twice per
+    // comparison (review 2026-12-09 E1-6). The sort is stable, so ties keep the input order
+    idx.sort_by_cached_key(|&i| { let e = elements[i].as_ref(); (symbol_to_z(e), e) });
     idx
 }
 

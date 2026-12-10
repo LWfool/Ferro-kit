@@ -174,7 +174,7 @@ impl Cell {
         self.check("cell matrix")?;
         // check() refused a singular cell, so the inverse exists and no row of it is zero
         // (review 2026-10-30 A4-L6)
-        let inv = self.matrix.transpose().try_inverse().expect("check() refused a singular cell");
+        let inv = self.to_fractional_matrix().expect("check() refused a singular cell");
         let d = |i: usize| 1.0 / inv.row(i).norm();
         Ok([d(0), d(1), d(2)])
     }
