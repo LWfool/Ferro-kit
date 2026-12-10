@@ -122,7 +122,7 @@ pub(super) fn run_merge(args: &MergeCmd) -> Result<usize> {
 
     for (_, members) in groups {
         let n_members = members.len();
-        if let Err(e) = merge_group(members, &systems, out_root, args) {
+        if let Err(e) = merge_group(members, &systems, out_root, args, &split) {
             crate::report::error(crate::report::PROGRAM, format!("{e:#}; group skipped"));
             // counted in inputs, as main's summary says and collect counts (review 2026-10-30 A5-M10)
             failures += n_members;
@@ -137,6 +137,7 @@ fn merge_group(
     inputs: &[PathBuf],
     out_root: &Path,
     args: &MergeCmd,
+    split: &Split,
 ) -> Result<()> {
     // 各 system 的原子排列与 type_map 顺序都可能不同；统一到规范序，
     // 逐原子数据跟着同一个置换走。DP 对原子编号置换不变，改的是记法不是物理
@@ -147,8 +148,8 @@ fn merge_group(
 
     refuse_mixed_labels(&sorted, args.out_type)?;
     let name = group_name(&sorted[0].1);
-    let split = merge_split(args)?;
-    // 划分时后缀由 write_split 给三部分各自命名,这里不能先贴一个
+    // The split was parsed once at the entry (review 2026-12-09 E5-8). When splitting,
+    // write_split names the three parts itself, so no suffix goes on here
     let suffix = if split.is_off() {
         match args.dir_suffix.clone() {
             Some(forced) => forced,
@@ -176,14 +177,14 @@ fn merge_group(
     // A forced --dir-suffix names the set as given, as the screen line and by-source do:
     // through split_targets `.foo` became `.foo.train` and `.db` was stripped (review 2026-11-22
     // D5-1, user decision). A name split_targets keeps (`.train`) still goes through write_split
-    let as_given = args.dir_suffix.is_some() && split_targets(&dest, &split) != [dest.clone()];
+    let as_given = args.dir_suffix.is_some() && split_targets(&dest, split) != [dest.clone()];
     // Merging into the root of an earlier merge names the new set like that one, an input.
     // The name needs the composition, so this is checked per group, before writing
     let targets = match args.mode {
         MergeMode::BySource => vec![dest.clone()],
         MergeMode::Shuffle if args.out_type.stress_key().is_some() => Vec::new(),
         MergeMode::Shuffle if as_given => vec![dest.clone()],
-        MergeMode::Shuffle => split_targets(&dest, &split),
+        MergeMode::Shuffle => split_targets(&dest, split),
     };
     refuse_writing_over_inputs(&targets, inputs)?;
 
@@ -219,7 +220,7 @@ fn merge_group(
                     mixed,
                     &dest,
                     Path::new(&format!("{name}{suffix}")),
-                    &split,
+                    split,
                     args.out_type,
                     args.set_size,
                     args.overwrite,
@@ -661,7 +662,7 @@ mod tests {
     fn the_collect_suffix_is_stripped_and_is_not_a_split_suffix() {
         assert_eq!(without_suffix(Path::new("o/run1.db"), COLLECT_SUFFIX), PathBuf::from("o/run1"));
         assert_eq!(without_suffix(Path::new("o/run1"), COLLECT_SUFFIX), PathBuf::from("o/run1"));
-        // 不进 SPLIT_SUFFIXES：否则「.valid 不许再划分」那条守卫会连 .db 一起拒掉
+        // Not in SPLIT_PARTS: the "a .valid input is not split again" guard would refuse .db too
         assert_eq!(split_suffix_of("run1.db"), None);
         // 一批全 .db 判为「都没有划分后缀」→ .train，而不是混合后缀报错
         assert!(matches!(

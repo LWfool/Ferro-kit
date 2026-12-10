@@ -272,14 +272,14 @@ pub struct FrameTypes {
     pub ligand_formers: HashMap<usize, Vec<usize>>,
 }
 
-/// Classify every atom in one frame.  Returns one type per atom (same order as `frame.atoms`).
+/// Classifies every atom of one frame: one type per atom (same order as `frame.atoms`),
+/// plus the ligand→former adjacency for pairwise statistics.
 ///
-/// `Err` when the frame has no 3-D periodic cell, the cell is singular (e.g. a slab
-/// written with `c = 0`), or a cutoff exceeds its minimum-image bound.
-/// The types plus the ligand→former adjacency, for pairwise statistics, for a caller that
-/// has validated `params` and built the frame's cell already: `network` and the dataset
-/// Al6 criterion check both once for the whole trajectory. It went through a `classify_frame_detailed` that checked them
-/// again for every frame and rebuilt the cell (review 2026-10-30 A2-M4).
+/// The caller has validated `params` and built the frame's periodic cell: `network` and the
+/// dataset Al6 criterion do both once for the whole trajectory. `Err` only when a cutoff
+/// exceeds the cell's minimum-image bound.
+// Replaced classify_frame_detailed, which checked params and rebuilt the cell every frame
+// (review 2026-10-30 A2-M4); the doc rewritten as one paragraph (review 2026-12-09 E5-10)
 pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &TypeParams) -> Result<FrameTypes> {
     // Atom indices by element
     let elem_map = build_elem_map(frame);

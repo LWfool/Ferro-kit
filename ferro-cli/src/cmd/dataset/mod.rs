@@ -134,12 +134,11 @@ fn refuse_partial_labels(sys: &Path, traj: &Trajectory, out_type: OutType) -> Re
     Ok(())
 }
 
-/// The three split parts, in output order.
+/// The three split parts, in output order; their suffixes (dpgen / dpdata's) are recognised
+/// on input and written on output. One table: a second list of the suffixes, in another
+/// order, used to sit beside it (review 2026-12-09 E5-6).
 const SPLIT_PARTS: [(&str, &str); 3] =
     [("train", ".train"), ("valid", ".valid"), ("test", ".test")];
-
-/// dpgen / dpdata split suffixes, recognised on input and written on output.
-const SPLIT_SUFFIXES: [&str; 3] = [".train", ".test", ".valid"];
 
 /// What an unsplit product is called: everything filter and merge write is training
 /// data unless a split says otherwise.
@@ -148,7 +147,7 @@ const TRAIN_SUFFIX: &str = ".train";
 /// What `collect` calls its products — raw, unfiltered data straight off an AIMD run.
 ///
 /// Not a split suffix: it says where the data came from, not which part of a split
-/// it is, so it never enters `SPLIT_SUFFIXES`. Putting it there would make the
+/// it is, so it never enters `SPLIT_PARTS`. Putting it there would make the
 /// "a `.valid` input must not be split again" guard reject `.db` inputs too.
 /// `filter` and `merge` strip it before naming their own products, so a collected
 /// `run1.db` filters to `run1.train` rather than `run1.db.train`.
@@ -254,7 +253,7 @@ fn dest_of(base: &Path, ty: OutType) -> PathBuf {
 
 /// The split suffix `name` already carries, if any.
 fn split_suffix_of(name: &str) -> Option<&'static str> {
-    SPLIT_SUFFIXES.iter().copied().find(|s| name.ends_with(s))
+    SPLIT_PARTS.iter().map(|&(_, s)| s).find(|s| name.ends_with(s))
 }
 
 /// Strips a trailing `suffix` from the last component of a path, which is otherwise kept.

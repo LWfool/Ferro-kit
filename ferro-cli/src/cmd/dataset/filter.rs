@@ -96,10 +96,12 @@ fn parse_al6(v: &str) -> std::result::Result<Al6, String> {
 }
 
 impl FilterCmd {
-    /// `-f` 的实际值，没给取默认
-    fn f_max(&self) -> f64 { self.f_max.unwrap_or(DEFAULT_F_MAX) }
-    /// `-s` 的实际值（GPa），没给取默认
-    fn s_max(&self) -> f64 { self.s_max.unwrap_or(DEFAULT_S_MAX_GPA) }
+    // Not named f_max() / s_max(): beside the Option fields of those names, the call sites
+    // differed only by the parentheses (review 2026-12-09 E5-12)
+    /// The `-f` in force: as given, else the default.
+    fn f_max_or_default(&self) -> f64 { self.f_max.unwrap_or(DEFAULT_F_MAX) }
+    /// The `-s` in force, GPa: as given, else the default.
+    fn s_max_gpa(&self) -> f64 { self.s_max.unwrap_or(DEFAULT_S_MAX_GPA) }
 }
 
 pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
@@ -118,9 +120,9 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
     }
 
     let params = FilterParams {
-        f_max: args.f_max(),
+        f_max: args.f_max_or_default(),
         // CLI 收 GPa（用起来顺手），内部一律 eV/Å³
-        s_max: convert_pressure(args.s_max(), PressureUnit::GPa, PressureUnit::EVPerAng3),
+        s_max: convert_pressure(args.s_max_gpa(), PressureUnit::GPa, PressureUnit::EVPerAng3),
         start: args.start.unwrap_or(0),
         end: args.end,
         stride: args.stride.unwrap_or(1),
@@ -206,7 +208,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
         .collect();
     let (done, failed) = crate::batch::map_labelled(inputs, |input| {
         let (sys, rel) = jobs.iter().find(|(sys, _)| *sys == input.path).expect("an input is one of the jobs");
-        filter_one(sys, rel, args, &params)
+        filter_one(sys, rel, args, &params, &split)
     });
     let mut write_failures = 0;
     for (input, one) in done {
@@ -278,8 +280,8 @@ fn report_params(args: &FilterCmd, params: &FilterParams) -> Vec<String> {
     // ferro-analysis ml/dataset/filter.rs `meta_lines`; not shared (R6, review 2026-10-30 CR-9)
     let off = |v: f64, unit: &str| if v > 0.0 { format!("{v} {unit}") } else { "off".to_string() };
     let mut v = vec![
-        format!("f_max     = {}", off(args.f_max(), "eV/Ang")),
-        format!("s_max     = {}", off(args.s_max(), "GPa")),
+        format!("f_max     = {}", off(args.f_max_or_default(), "eV/Ang")),
+        format!("s_max     = {}", off(args.s_max_gpa(), "GPa")),
         format!("oo_min    = {}", off(params.oo_min, "Ang")),
         match args.al6 {
             None => "al6       = off".to_string(),
@@ -330,6 +332,7 @@ fn filter_one(
     rel: &Path,
     args: &FilterCmd,
     params: &FilterParams,
+    split: &Split,
 ) -> Result<FilterOne> {
     let (traj, warnings) = read_deepmd_npy(sys)?;
     crate::report::notices(sys, &warnings);
@@ -434,7 +437,7 @@ fn filter_one(
             traj.into_subset(&result.keep),
             &out_root.join(rel),
             rel,
-            &filter_split(args)?,
+            split,
             args.out_type,
             args.set_size,
             args.overwrite,

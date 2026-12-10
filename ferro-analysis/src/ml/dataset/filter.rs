@@ -65,13 +65,10 @@ impl Criterion {
         }
     }
 
+    /// Bit `n` for the n-th variant in declaration order: a fourth hand-kept match encoded
+    /// only that (review 2026-12-09 E5-14)
     fn bit(self) -> u32 {
-        match self {
-            Criterion::Force => 1,
-            Criterion::Stress => 2,
-            Criterion::OoMin => 4,
-            Criterion::Al6 => 8,
-        }
+        1 << self as u32
     }
 }
 
@@ -402,11 +399,7 @@ impl FilterResult {
                 true => format!(
                     "s_max      = {:.6} eV/Ang^3  ({:.4} GPa)",
                     p.s_max,
-                    ferro_core::units::convert_pressure(
-                        p.s_max,
-                        ferro_core::units::PressureUnit::EVPerAng3,
-                        ferro_core::units::PressureUnit::GPa,
-                    )
+                    convert_pressure(p.s_max, PressureUnit::EVPerAng3, PressureUnit::GPa)
                 ),
                 false => "s_max      = off".to_string(),
             },

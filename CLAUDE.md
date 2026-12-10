@@ -118,7 +118,7 @@ CLI 与 Python 不各写扩展名分支，reader 不打印（告警随结果返�
 `help_sync` 的 `PAGES`、`docs/src/build.md` 一节、`doc.rs` 的 `PAGES`）。
 
 **加数据集判据**：`ferro-analysis/src/ml/dataset/filter.rs` 的 `Criterion` 加变体（`ALL`、`name`、
-`bit`、`enabled` 四处）→ `FilterParams` 加参数 → `ferro-cli/src/cmd/dataset/filter.rs` 接 CLI。判据一律表达成「符合条件则**删**」，
+`enabled` 三处；位号由声明序派生）→ `FilterParams` 加参数 → `ferro-cli/src/cmd/dataset/filter.rs` 接 CLI。判据一律表达成「符合条件则**删**」，
 交叉表才不用分裂。
 
 ## 信息放在哪

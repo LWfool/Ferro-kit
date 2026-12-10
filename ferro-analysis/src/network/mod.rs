@@ -939,11 +939,6 @@ impl Accumulator {
         let to_dist = |m: &BTreeMap<u32, Moments>| -> Vec<(u32, Bin)> {
             m.iter().map(|(&v, mo)| (v, mo.finish(n_frames))).collect()
         };
-        // Every key counted at least one former
-        let mean_of = |sums: &HashMap<String, (f64, usize)>, k: &String| -> f64 {
-            let (s, n) = sums[k];
-            s / n as f64
-        };
         // Pooled mean of a histogram: Σ value·count / Σ count over every frame. The
         // products and sums are integers held exactly in f64, so the order is immaterial.
         // Every key was made by counting at least one atom, so n > 0
@@ -952,49 +947,48 @@ impl Accumulator {
                 .fold((0.0, 0usize), |(s, n), (&v, mo)| (s + v as f64 * mo.count as f64, n + mo.count));
             s / n as f64
         };
+        // The accumulator is consumed: its maps move into the result, their keys are not
+        // cloned; qn and cn give their distribution and mean in one pass (review 2026-12-09 E5-9)
+        let dist_and_mean = |map: HashMap<String, BTreeMap<u32, Moments>>| -> (HashMap<_, _>, HashMap<_, _>) {
+            map.into_iter().map(|(e, m)| ((e.clone(), to_dist(&m)), (e, pooled(&m)))).unzip()
+        };
 
-        // 只保留轨迹里真正出现过的元素。参数里点名但不存在的元素若留下,
-        // 均值会算成 0.0,把「不存在」伪装成「平均值为零」;长表下缺席就是不出行
-        let qn_dist: HashMap<_, _> = self.qn.iter()
-            .map(|(e, m)| (e.clone(), to_dist(m))).collect();
-        let qn_partner_dist: HashMap<_, _> = self.qn_partner.iter()
+        // Only elements the trajectory really holds are kept. One named in the parameters but
+        // absent would get a mean of 0.0, passing "absent" off as "averages zero"; in the long
+        // tables absence is simply no row
+        let (qn_dist, mean_qn) = dist_and_mean(self.qn);
+        let qn_partner_dist: HashMap<_, _> = self.qn_partner.into_iter()
             .map(|(e, m)| {
-                let rows = m.iter().map(|(k, mo)| (k.clone(), mo.finish(n_frames))).collect();
-                (e.clone(), rows)
+                let rows = m.into_iter().map(|(k, mo)| (k, mo.finish(n_frames))).collect();
+                (e, rows)
             })
             .collect();
-        let mean_qn: HashMap<_, _> = self.qn.iter()
-            .map(|(e, m)| (e.clone(), pooled(m))).collect();
-        let cn_dist: HashMap<_, _> = self.cn.iter()
-            .map(|(e, m)| (e.clone(), to_dist(m))).collect();
-        let mean_cn: HashMap<_, _> = self.cn.iter()
-            .map(|(e, m)| (e.clone(), pooled(m))).collect();
-        // 键取自 n_bo_sum 而非 qn:非 Qn 形成子(Al)也有桥氧数
-        let mean_n_bo: HashMap<_, _> = self.n_bo_sum.keys()
-            .map(|e| (e.clone(), mean_of(&self.n_bo_sum, e))).collect();
+        let (cn_dist, mean_cn) = dist_and_mean(self.cn);
+        // Keyed by n_bo_sum, not qn: a former without Q^n (Al) has bridging oxygens too.
+        // Every key counted at least one former
+        let mean_n_bo: HashMap<_, _> = self.n_bo_sum.into_iter()
+            .map(|(e, (s, n))| (e, s / n as f64)).collect();
 
-        let ligand_dist: HashMap<_, _> = self.ligand.iter()
+        let ligand_dist: HashMap<_, _> = self.ligand.into_iter()
             .map(|(e, m)| {
-                let rows: Vec<(String, Bin)> = m.iter()
-                    .map(|((_, lbl), mo)| (lbl.clone(), mo.finish(n_frames)))
+                let rows: Vec<(String, Bin)> = m.into_iter()
+                    .map(|((_, lbl), mo)| (lbl, mo.finish(n_frames)))
                     .collect();
-                (e.clone(), rows)
+                (e, rows)
             })
             .collect();
 
         // The maps order by string; the rows go in Z order, as every element list of net (D5)
-        let mut oxy: Vec<_> = self.oxy.iter().collect();
+        let mut oxy: Vec<_> = self.oxy.into_iter().collect();
         oxy.sort_by_cached_key(|((e, rank, lbl, partners), _)| {
             (z_key(e), *rank, lbl.clone(), partners.iter().map(|p| z_key(p)).collect::<Vec<_>>())
         });
         let oxy_dist: Vec<(String, Vec<String>, Bin)> = oxy.into_iter()
-            .map(|((_, _, lbl, partners), mo)| {
-                (lbl.clone(), partners.clone(), mo.finish(n_frames))
-            })
+            .map(|((_, _, lbl, partners), mo)| (lbl, partners, mo.finish(n_frames)))
             .collect();
 
-        let mut linkage: Vec<(LinkKey, Bin)> = self.linkage.iter()
-            .map(|(k, mo)| (k.clone(), mo.finish(n_frames)))
+        let mut linkage: Vec<(LinkKey, Bin)> = self.linkage.into_iter()
+            .map(|(k, mo)| (k, mo.finish(n_frames)))
             .collect();
         linkage.sort_by_cached_key(|((a, b, lig, n), _)| (site_key(a), site_key(b), z_key(lig), *n));
 

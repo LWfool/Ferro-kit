@@ -33,10 +33,9 @@ impl Split {
     /// every run prints the three parts by name, so a misread shows up on the
     /// first line of output rather than in a silently mislabelled dataset.
     pub fn parse(spec: &str, seed: u64) -> ferro_core::Result<Self> {
-        let invalid = |msg: String| ChemError(msg);
         let fields: Vec<&str> = spec.split(':').map(|f| f.trim()).collect();
         let bad = || {
-            invalid(format!(
+            ChemError(format!(
                 "--ratio must look like 8:1:1 (train:valid:test) or 9:1 \
                  (train:test), got {spec:?}"
             ))
@@ -48,7 +47,7 @@ impl Split {
         for f in &fields {
             let v: f64 = f.parse().map_err(|_| bad())?;
             if !v.is_finite() || v < 0.0 {
-                return Err(invalid(format!("--ratio takes non-negative numbers, got {f:?}")));
+                return Err(ChemError(format!("--ratio takes non-negative numbers, got {f:?}")));
             }
             w.push(v);
         }
@@ -58,14 +57,14 @@ impl Split {
         };
         let total = train + valid + test;
         if total <= 0.0 {
-            return Err(invalid("--ratio is all zeros, so nothing would be written".into()));
+            return Err(ChemError("--ratio is all zeros, so nothing would be written".into()));
         }
         if valid <= 0.0 && test <= 0.0 {
-            return Err(invalid(format!("--ratio {spec:?} holds out nothing; omit --ratio instead")));
+            return Err(ChemError(format!("--ratio {spec:?} holds out nothing; omit --ratio instead")));
         }
         // `parts` would refuse it on every system, after each was read (review 2026-11-10 M7)
         if train <= 0.0 {
-            return Err(invalid(format!("--ratio {spec:?} leaves no training share")));
+            return Err(ChemError(format!("--ratio {spec:?} leaves no training share")));
         }
         Ok(Split { valid: valid / total, test: test / total, seed })
     }
