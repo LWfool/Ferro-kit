@@ -244,8 +244,9 @@ fn block_head(lines: &[&str], i: usize) -> Option<usize> {
     Some(n)
 }
 
-/// Reads `n` atom rows starting at the block-head line, returning symbols and vectors.
-fn read_xyz_block(lines: &[&str], head: usize, n: usize) -> Option<(Vec<String>, Vec<Vector3<f64>>)> {
+/// Reads `n` atom rows starting at the block-head line, returning symbols (borrowed from
+/// `lines`) and vectors.
+fn read_xyz_block<'a>(lines: &[&'a str], head: usize, n: usize) -> Option<(Vec<&'a str>, Vec<Vector3<f64>>)> {
     let first = head + 2;
     if first + n > lines.len() {
         return None;
@@ -254,7 +255,7 @@ fn read_xyz_block(lines: &[&str], head: usize, n: usize) -> Option<(Vec<String>,
     let mut vecs = Vec::with_capacity(n);
     for line in &lines[first..first + n] {
         let (s, v) = xyz_line(line)?;
-        syms.push(s.to_string());
+        syms.push(s);
         vecs.push(v);
     }
     Some((syms, vecs))
@@ -394,18 +395,18 @@ fn parse_step(
     }
 
     // 组成必须与首帧一致；不一致多半是块错位而非体系真变了
-    let mut comp: Vec<String> = c_syms.clone();
+    let mut comp = c_syms.clone();
     comp.sort();
-    let mut fcomp: Vec<String> = f_syms;
+    let mut fcomp = f_syms;
     fcomp.sort();
     // The force block is checked against the coordinates on the first frame too, which
     // used to only set the reference (review 2026-10-30 A1-L10)
-    if fcomp != comp || acc.ref_comp.as_ref().is_some_and(|r| &comp != r) {
+    if fcomp != comp || acc.ref_comp.as_ref().is_some_and(|r| *r != comp) {
         stats.n_bad_composition += 1;
         return Ok(());
     }
     if acc.ref_comp.is_none() {
-        acc.ref_comp = Some(comp);
+        acc.ref_comp = Some(comp.iter().map(|s| s.to_string()).collect());
     }
 
     // 块相对锚点的偏移在同一 ensemble 下是固定的；漂移说明有额外输出插入
@@ -467,7 +468,7 @@ fn parse_step(
     let force_factor = HARTREE_TO_EV / BOHR_TO_ANG;
     // pbc is the header's, filled in once the whole file is read
     let mut frame = Frame::with_cell(Cell::from_matrix(h), [true; 3]);
-    frame.set_atoms(c_syms.iter().zip(&coords).map(|(s, p)| Atom::new(s.as_str(), *p)));
+    frame.set_atoms(c_syms.iter().zip(&coords).map(|(s, p)| Atom::new(*s, *p)));
     frame.energy = energy;
     frame.temperature = temperature;
     // 直接从锚点行取,不用上面那个并行的 steps —— 某个锚点的步号解析不出时
