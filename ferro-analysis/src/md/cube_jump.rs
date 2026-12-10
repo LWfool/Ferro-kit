@@ -57,6 +57,9 @@ impl CubeJumpParams {
     /// Range checks, run before any file is read (nx = 0 used to divide by zero;
     /// threshold ≤ 0 counted every displacement as a jump).
     pub fn validate(&self) -> ferro_core::Result<()> {
+        // Not yet check::grid, which also caps the voxel count as cube_density and cube_radius
+        // do: map jump is in the suspended group and switches to it with that group
+        // (review 2026-12-09 E4-6)
         check::at_least_one("nx", self.nx)?;
         check::at_least_one("ny", self.ny)?;
         check::at_least_one("nz", self.nz)?;

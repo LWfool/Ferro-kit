@@ -72,8 +72,11 @@ pub(crate) fn at_least_one(name: &str, n: usize) -> Check {
 /// abort the process on allocation, and a product past `usize` wrapped (review 2026-11-13 C5-8)
 pub(crate) const MAX_VOXELS: usize = 100_000_000;
 
-/// `nx * ny * nz` within [`MAX_VOXELS`]; each of them >= 1 is checked by the caller
-pub(crate) fn grid_size(nx: usize, ny: usize, nz: usize) -> Check {
+/// A map grid: each of `nx`, `ny`, `nz` >= 1 and `nx * ny * nz` within [`MAX_VOXELS`]
+pub(crate) fn grid(nx: usize, ny: usize, nz: usize) -> Check {
+    at_least_one("nx", nx)?;
+    at_least_one("ny", ny)?;
+    at_least_one("nz", nz)?;
     match nx.checked_mul(ny).and_then(|n| n.checked_mul(nz)) {
         Some(n) if n <= MAX_VOXELS => Ok(()),
         _ => fail(format!("nx x ny x nz = {nx} x {ny} x {nz} exceeds the {MAX_VOXELS} voxels a map may hold")),
@@ -196,6 +199,16 @@ mod tests {
         assert!(holds_a_bin("r", 0.0, 1.0, "dr", 1.0).is_ok());
         // 0.3 - 0.2 = 0.09999999999999998: one bin within the 1e-9 that `bins` allows
         assert!(holds_a_bin("r", 0.2, 0.3, "dr", 0.1).is_ok());
+    }
+
+    #[test]
+    fn grid_names_the_empty_axis_and_caps_the_voxel_count() {
+        let err = |nx, ny, nz| grid(nx, ny, nz).unwrap_err().to_string();
+        assert!(err(0, 1, 1).contains("nx must be >= 1"));
+        assert!(err(1, 1, 0).contains("nz must be >= 1"));
+        assert!(grid(1000, 1000, 100).is_ok(), "exactly MAX_VOXELS");
+        assert!(err(1000, 1000, 101).contains("exceeds"));
+        assert!(err(usize::MAX, 2, 1).contains("exceeds"), "a product past usize");
     }
 
     /// 每个参数结构体：默认值合法，每个受检字段各改一个坏值都被拦下。

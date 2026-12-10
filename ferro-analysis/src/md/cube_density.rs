@@ -60,10 +60,7 @@ impl CubeDensityParams {
     /// Value ranges that do not depend on the trajectory; the CLI calls this
     /// before reading the first file, and the `calc_*` entry calls it again.
     pub fn validate(&self) -> ferro_core::Result<()> {
-        check::at_least_one("nx", self.nx)?;
-        check::at_least_one("ny", self.ny)?;
-        check::at_least_one("nz", self.nz)?;
-        check::grid_size(self.nx, self.ny, self.nz)
+        check::grid(self.nx, self.ny, self.nz)
     }
 }
 
