@@ -2,7 +2,7 @@ use clap::ValueEnum;
 use ferro_analysis::{RotVector, SqWeighting};
 
 /// CLI-side weighting enum; converts into `SqWeighting`.
-#[derive(ValueEnum, Clone, Debug, Default)]
+#[derive(ValueEnum, Clone, Copy, Debug, Default)]
 pub enum SqWeightingCli {
     None,
     Xrd,

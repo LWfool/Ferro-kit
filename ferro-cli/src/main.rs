@@ -177,17 +177,36 @@ fn run() -> Result<usize> {
                 cmd::net::run(c, &pair_args)?
             }
         }
-        // 裸命令（无 -i）打富文本帮助，与 traj / map / net 一致；`-h` 仍归 clap 的参数表
+        // A bare command (no -i) prints the rich help page, as traj / map / net do; `-h` stays
+        // clap's parameter table. Every "help or run" arm has one shape (review 2026-12-09 E6-6)
         Command::Bader(c) => {
-            if cmd::bader::wants_help(c) { page_or_fail(1)?; help::print_bader() } else { cmd::bader::run(c)? }
-            0
+            if cmd::bader::wants_help(c) {
+                page_or_fail(1)?;
+                help::print_bader();
+                0
+            } else {
+                cmd::bader::run(c)?;
+                0
+            }
         }
         Command::Convert(c) => {
-            if cmd::convert::wants_help(c) { page_or_fail(1)?; help::print_convert() } else { cmd::convert::run(c)? }
-            0
+            if cmd::convert::wants_help(c) {
+                page_or_fail(1)?;
+                help::print_convert();
+                0
+            } else {
+                cmd::convert::run(c)?;
+                0
+            }
         }
         Command::Info(c) => {
-            if cmd::info::wants_help(c) { page_or_fail(1)?; help::print_info(); 0 } else { cmd::info::run(c)? }
+            if cmd::info::wants_help(c) {
+                page_or_fail(1)?;
+                help::print_info();
+                0
+            } else {
+                cmd::info::run(c)?
+            }
         }
         Command::Build { cmd: None } => {
             help::print_build_overview();
@@ -197,17 +216,14 @@ fn run() -> Result<usize> {
             if cmd::build::wants_help(c) {
                 page_or_fail(2)?;
                 cmd::build::print_help(c);
+                0
             } else {
-                cmd::build::run(c)?
+                cmd::build::run(c)?;
+                0
             }
-            0
         }
         Command::Dataset { cmd: None } => {
             help::print_dataset_overview();
-            0
-        }
-        Command::Doc { topic } => {
-            doc::run(topic)?;
             0
         }
         Command::Dataset { cmd: Some(c) } => {
@@ -218,6 +234,10 @@ fn run() -> Result<usize> {
             } else {
                 cmd::dataset::run(c)?
             }
+        }
+        Command::Doc { topic } => {
+            doc::run(topic)?;
+            0
         }
     };
 

@@ -179,8 +179,9 @@ pub fn run(cmd: &MapCmd) -> Result<usize> {
 /// One grid file per input: [`batch::drive`] with nothing to stack afterwards.
 ///
 /// `map` has no type selection, so its `Output` carries no label; `body` gets the
-/// input's label for the file name.
-fn drive(
+/// input's label for the file name. Not called `drive`: it sat beside `batch::drive`,
+/// whose closure and return differ (review 2026-12-09 E6-9).
+fn each_input(
     common: &CommonArgs,
     body: impl Fn(&Trajectory, &str, &batch::Output) -> Result<()>,
 ) -> Result<usize> {
@@ -201,7 +202,7 @@ fn run_grid(c: &GridCmd, mode: CubeMode, name: &str) -> Result<usize> {
     params.validate()?;
     // --elements is the selection segment, `all` without it, as in traj msd (review 2026-10-30 A5-M1)
     let selection = batch::set_label(c.grid.elements.as_ref())?;
-    drive(&c.common, |traj, input, out| {
+    each_input(&c.common, |traj, input, out| {
         let result = calc_cube_density(traj, &params)?;
 
         let path = out.join(&batch::product_name(&[name, &selection, input], out.suffix.as_deref(), "cube"));
@@ -226,7 +227,7 @@ fn run_radius(c: &RadiusCmd) -> Result<usize> {
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     params.validate()?;
     let selection = batch::set_label(c.grid.elements.as_ref())?;
-    drive(&c.common, |traj, input, out| {
+    each_input(&c.common, |traj, input, out| {
         let result = calc_cube_radius(traj, &params)?;
 
         let path = out.join(&batch::product_name(&["radius", &selection, input], out.suffix.as_deref(), "cube"));
@@ -257,7 +258,7 @@ fn run_sdf(c: &SdfCmd) -> Result<usize> {
     params.validate()?;
     // Q<n> is the selection segment, as chg-sdf names it
     let qn = format!("Q{}", c.cluster.qn);
-    drive(&c.common, |traj, input, out| {
+    each_input(&c.common, |traj, input, out| {
         let result = calc_cluster_sdf(traj, &params)?
             .ok_or_else(|| anyhow!("No Q{} clusters found in trajectory", c.cluster.qn))?;
 

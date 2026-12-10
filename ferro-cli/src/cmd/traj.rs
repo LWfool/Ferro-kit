@@ -300,10 +300,10 @@ pub fn print_help(cmd: &TrajCmd) {
 
 // ─── 各分析 ──────────────────────────────────────────────────────────────────
 
-/// `--dt`, which the time-correlation analyses need and clap leaves optional (the other
-/// analyses share the flag group).
-fn required_dt(dt: Option<f64>, analysis: &str) -> Result<f64> {
-    dt.ok_or_else(|| anyhow!("--dt is required for {analysis} (run without -i to see help)"))
+/// An option `analysis` needs and clap leaves optional: `--dt` (the other analyses share
+/// its flag group), `--center` / `--neighbor` (one error for all four, review 2026-12-09 E6-5).
+fn required<T>(value: Option<T>, flag: &str, analysis: &str) -> Result<T> {
+    value.ok_or_else(|| anyhow!("{flag} is required for {analysis} (run without -i to see help)"))
 }
 
 /// What `-a/-b/-c` (elements) or `-x/-y/-z` (labels) name, for the missing-pair messages.
@@ -378,7 +378,7 @@ fn run_sq(c: &SqCmd) -> Result<usize> {
         q_min: c.q_min,
         q_max: c.q_max,
         dq: c.dq,
-        weighting: c.weighting.clone().into(),
+        weighting: c.weighting.into(),
     };
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     gr_params.validate()?;
@@ -440,7 +440,7 @@ fn run_msd(c: &MsdCmd) -> Result<usize> {
         )),
     };
     let params = MsdParams {
-        dt: required_dt(c.time.dt, "msd")?,
+        dt: required(c.time.dt, "--dt", "msd")?,
         max_lag: c.time.max_lag,
         elements: c.elements.clone(),
         fit_range,
@@ -479,7 +479,7 @@ fn run_msd(c: &MsdCmd) -> Result<usize> {
         if let Some(f) = &r.fit {
             outln!(
                 "{}: D = {:.6e} ± {:.1e} Å²/fs = {:.6e} cm²/s = {:.6e} m²/s  (R²={:.4})",
-                input.label.clone(),
+                input.label,
                 f.d_ang2_per_fs,
                 f.d_err,
                 f.d_ang2_per_fs * ANG2_FS_TO_CM2_S,
@@ -561,7 +561,7 @@ fn run_angle(c: &AngleCmd) -> Result<usize> {
 
 fn run_vacf(c: &VacfCmd) -> Result<usize> {
     let params = VacfParams {
-        dt: required_dt(c.time.dt, "vacf")?,
+        dt: required(c.time.dt, "--dt", "vacf")?,
         max_lag: c.time.max_lag,
         elements: c.elements.clone(),
     };
@@ -594,10 +594,8 @@ fn run_vacf(c: &VacfCmd) -> Result<usize> {
 }
 
 fn run_rotcorr(c: &RotcorrCmd) -> Result<usize> {
-    let center = c.center.clone()
-        .ok_or_else(|| anyhow!("--center is required for rotcorr (run without -i to see help)"))?;
-    let neighbor = c.neighbor.clone()
-        .ok_or_else(|| anyhow!("--neighbor is required for rotcorr (run without -i to see help)"))?;
+    let center = required(c.center.clone(), "--center", "rotcorr")?;
+    let neighbor = required(c.neighbor.clone(), "--neighbor", "rotcorr")?;
 
     // 两个参数都是必填的(上面已 bail),所以 rotcorr 恒有 label,走不到 "all"
     let label = batch::file_label(&[&center, &neighbor])?;
@@ -606,7 +604,7 @@ fn run_rotcorr(c: &RotcorrCmd) -> Result<usize> {
         center,
         neighbor,
         rcut: c.rcut,
-        dt: required_dt(c.time.dt, "rotcorr")?,
+        dt: required(c.time.dt, "--dt", "rotcorr")?,
         max_lag: c.time.max_lag,
         vector: c.vector.into(),
         legendre: if c.legendre == 1 { Legendre::P1 } else { Legendre::P2 },
@@ -640,10 +638,8 @@ fn run_rotcorr(c: &RotcorrCmd) -> Result<usize> {
 }
 
 fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
-    let center = c.center.clone()
-        .ok_or_else(|| anyhow!("--center is required for bondlife (run without -i to see help)"))?;
-    let neighbor = c.neighbor.clone()
-        .ok_or_else(|| anyhow!("--neighbor is required for bondlife (run without -i to see help)"))?;
+    let center = required(c.center.clone(), "--center", "bondlife")?;
+    let neighbor = required(c.neighbor.clone(), "--neighbor", "bondlife")?;
     let r_bond = c.r_bond
         .ok_or_else(|| anyhow!("--r-bond is required: take the first minimum of the {center}-{neighbor} g(r)"))?;
     let label = batch::file_label(&[&center, &neighbor])?;
@@ -652,7 +648,7 @@ fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
         r_break: c.r_break,
         intermittency: c.intermittency,
         max_lag: c.time.max_lag,
-        dt: required_dt(c.time.dt, "bondlife")?,
+        dt: required(c.time.dt, "--dt", "bondlife")?,
     };
     // 取值范围（含 r-break >= r-bond）在建目录、读第一个文件之前查完
     params.validate()?;
@@ -690,7 +686,7 @@ fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
 fn run_vanhove(c: &VanhoveCmd) -> Result<usize> {
     let params = VanHoveParams {
         tau: c.time.tau,
-        dt: required_dt(c.time.dt, "vanhove")?,
+        dt: required(c.time.dt, "--dt", "vanhove")?,
         shift: c.time.shift,
         r_max: c.r_max,
         dr: c.dr,

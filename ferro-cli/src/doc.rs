@@ -45,195 +45,63 @@ struct Page {
 /// The order is the manual's own, not alphabetical: `ferro doc` with no topic
 /// prints this list, and a reader scanning it should meet the pages in the order
 /// the book introduces them.
+/// One `PAGES` entry: `source` is written once and is both the path shown and the file
+/// compiled in, so a wrong `include_str!` can no longer serve another page's text under
+/// the right name (review 2026-12-09 E6-10).
+/// A topic that is one `` ## `NAME` `` section of `file` is written `page!(topic, file, section NAME)`.
+macro_rules! page {
+    ($topic:literal, $source:literal) => {
+        Page {
+            topic: $topic,
+            source: $source,
+            text: include_str!(concat!("../../docs/src/", $source)),
+            section: None,
+        }
+    };
+    ($topic:literal, $file:literal, section $name:literal) => {
+        Page {
+            topic: $topic,
+            source: concat!($file, " § ", $name),
+            text: include_str!(concat!("../../docs/src/", $file)),
+            section: Some(concat!("## `", $name, "`")),
+        }
+    };
+}
+
 const PAGES: &[Page] = &[
-    Page {
-        topic: "introduction",
-        source: "introduction.md",
-        text: include_str!("../../docs/src/introduction.md"),
-        section: None,
-    },
-    Page {
-        topic: "installation",
-        source: "installation.md",
-        text: include_str!("../../docs/src/installation.md"),
-        section: None,
-    },
-    Page {
-        topic: "data-model",
-        source: "data-model.md",
-        text: include_str!("../../docs/src/data-model.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj gr",
-        source: "analysis/gr.md",
-        text: include_str!("../../docs/src/analysis/gr.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj sq",
-        source: "analysis/sq.md",
-        text: include_str!("../../docs/src/analysis/sq.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj msd",
-        source: "analysis/msd.md",
-        text: include_str!("../../docs/src/analysis/msd.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj angle",
-        source: "analysis/angle.md",
-        text: include_str!("../../docs/src/analysis/angle.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj vanhove",
-        source: "analysis/vanhove.md",
-        text: include_str!("../../docs/src/analysis/vanhove.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj vacf",
-        source: "analysis/vacf.md",
-        text: include_str!("../../docs/src/analysis/vacf.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj rotcorr",
-        source: "analysis/rotcorr.md",
-        text: include_str!("../../docs/src/analysis/rotcorr.md"),
-        section: None,
-    },
-    Page {
-        topic: "traj bondlife",
-        source: "analysis/bondlife.md",
-        text: include_str!("../../docs/src/analysis/bondlife.md"),
-        section: None,
-    },
-    Page {
-        topic: "map density",
-        source: "analysis/cube-density.md",
-        text: include_str!("../../docs/src/analysis/cube-density.md"),
-        section: None,
-    },
-    Page {
-        topic: "map radius",
-        source: "analysis/cube-radius.md",
-        text: include_str!("../../docs/src/analysis/cube-radius.md"),
-        section: None,
-    },
-    Page {
-        topic: "map sdf",
-        source: "analysis/cube-sdf.md",
-        text: include_str!("../../docs/src/analysis/cube-sdf.md"),
-        section: None,
-    },
-    Page {
-        topic: "map chg-sdf",
-        source: "analysis/chg-sdf.md",
-        text: include_str!("../../docs/src/analysis/chg-sdf.md"),
-        section: None,
-    },
-    Page {
-        topic: "net",
-        source: "analysis/network.md",
-        text: include_str!("../../docs/src/analysis/network.md"),
-        section: None,
-    },
-    Page {
-        topic: "build",
-        source: "build.md",
-        text: include_str!("../../docs/src/build.md"),
-        section: None,
-    },
-    Page {
-        topic: "build supercell",
-        source: "build.md § ferro build supercell",
-        text: include_str!("../../docs/src/build.md"),
-        section: Some("## `ferro build supercell`"),
-    },
-    Page {
-        topic: "build vacuum",
-        source: "build.md § ferro build vacuum",
-        text: include_str!("../../docs/src/build.md"),
-        section: Some("## `ferro build vacuum`"),
-    },
-    Page {
-        topic: "build merge",
-        source: "build.md § ferro build merge",
-        text: include_str!("../../docs/src/build.md"),
-        section: Some("## `ferro build merge`"),
-    },
-    Page {
-        topic: "build box",
-        source: "build.md § ferro build box",
-        text: include_str!("../../docs/src/build.md"),
-        section: Some("## `ferro build box`"),
-    },
-    Page {
-        topic: "dataset collect",
-        source: "dataset/collect.md",
-        text: include_str!("../../docs/src/dataset/collect.md"),
-        section: None,
-    },
-    Page {
-        topic: "dataset filter",
-        source: "dataset/filter.md",
-        text: include_str!("../../docs/src/dataset/filter.md"),
-        section: None,
-    },
-    Page {
-        topic: "dataset merge",
-        source: "dataset/merge.md",
-        text: include_str!("../../docs/src/dataset/merge.md"),
-        section: None,
-    },
+    page!("introduction", "introduction.md"),
+    page!("installation", "installation.md"),
+    page!("data-model", "data-model.md"),
+    page!("traj gr", "analysis/gr.md"),
+    page!("traj sq", "analysis/sq.md"),
+    page!("traj msd", "analysis/msd.md"),
+    page!("traj angle", "analysis/angle.md"),
+    page!("traj vanhove", "analysis/vanhove.md"),
+    page!("traj vacf", "analysis/vacf.md"),
+    page!("traj rotcorr", "analysis/rotcorr.md"),
+    page!("traj bondlife", "analysis/bondlife.md"),
+    page!("map density", "analysis/cube-density.md"),
+    page!("map radius", "analysis/cube-radius.md"),
+    page!("map sdf", "analysis/cube-sdf.md"),
+    page!("map chg-sdf", "analysis/chg-sdf.md"),
+    page!("net", "analysis/network.md"),
+    page!("build", "build.md"),
+    page!("build supercell", "build.md", section "ferro build supercell"),
+    page!("build vacuum", "build.md", section "ferro build vacuum"),
+    page!("build merge", "build.md", section "ferro build merge"),
+    page!("build box", "build.md", section "ferro build box"),
+    page!("dataset collect", "dataset/collect.md"),
+    page!("dataset filter", "dataset/filter.md"),
+    page!("dataset merge", "dataset/merge.md"),
     // ferro-python 的概览（构成、依赖、职责、架构）。它的用法手册 docs/src/python/ 只由
     // `ferro-py doc` 收录，这里不收 —— 两处收录同一份手册迟早走样
-    Page {
-        topic: "python",
-        source: "python.md",
-        text: include_str!("../../docs/src/python.md"),
-        section: None,
-    },
-    Page {
-        topic: "convert",
-        source: "cli-reference.md § ferro convert",
-        text: include_str!("../../docs/src/cli-reference.md"),
-        section: Some("## `ferro convert`"),
-    },
-    Page {
-        topic: "info",
-        source: "cli-reference.md § ferro info",
-        text: include_str!("../../docs/src/cli-reference.md"),
-        section: Some("## `ferro info`"),
-    },
-    Page {
-        topic: "bader",
-        source: "cli-reference.md § ferro bader",
-        text: include_str!("../../docs/src/cli-reference.md"),
-        section: Some("## `ferro bader`"),
-    },
-    Page {
-        topic: "plotting",
-        source: "plotting.md",
-        text: include_str!("../../docs/src/plotting.md"),
-        section: None,
-    },
-    Page {
-        topic: "cli-reference",
-        source: "cli-reference.md",
-        text: include_str!("../../docs/src/cli-reference.md"),
-        section: None,
-    },
-    Page {
-        topic: "changelog",
-        source: "changelog.md",
-        text: include_str!("../../docs/src/changelog.md"),
-        section: None,
-    },
+    page!("python", "python.md"),
+    page!("convert", "cli-reference.md", section "ferro convert"),
+    page!("info", "cli-reference.md", section "ferro info"),
+    page!("bader", "cli-reference.md", section "ferro bader"),
+    page!("plotting", "plotting.md"),
+    page!("cli-reference", "cli-reference.md"),
+    page!("changelog", "changelog.md"),
 ];
 
 /// Topics that are one command's page but reachable under a shorter name too.
