@@ -82,7 +82,7 @@ pub fn write_extxyz_with(
     let mut w = BufWriter::new(file);
 
     // Nine numbers in row-major order, the one place the layout is decided (array_order.rs)
-    let nine = |m: &Matrix3<f64>| matrix3_row_major(m).map(fmt).join(" ");
+    let nine = |m: &Matrix3<f64>| matrix3_row_major(m).map(|v| Num(v).to_string()).join(" ");
     for (frame, &(has_mass, has_charge, has_magmom, stress)) in trajectory.frames.iter().zip(&columns) {
         // Line 1: atom count
         writeln!(w, "{}", frame.n_atoms())?;
@@ -112,7 +112,7 @@ pub fn write_extxyz_with(
         if has_label { prop_spec.push_str(":label:S:1"); }
         parts.push(format!("Properties={prop_spec}"));
 
-        if let Some(e) = frame.energy { parts.push(format!("energy={}", fmt(e))); }
+        if let Some(e) = frame.energy { parts.push(format!("energy={}", Num(e))); }
         // frame.temperature 有意不写。reader 收它,writer 不写:filter / merge 的
         // 输入是 DeePMD npy 系统,那里根本没有温度,开了这个键之后产物里有没有
         // `Temperature=` 就取决于数据走的哪条路 —— 产物形态随来源而变,正是
@@ -131,27 +131,27 @@ pub fn write_extxyz_with(
         for (i, atom) in frame.atoms().enumerate() {
             write!(w, "{} {} {} {}",
                 symbol_case(atom.element),
-                fmt(atom.position.x), fmt(atom.position.y), fmt(atom.position.z))?;
+                Num(atom.position.x), Num(atom.position.y), Num(atom.position.z))?;
 
             if let Some(f) = forces.map(|f| f[i]) {
-                write!(w, " {} {} {}", fmt(f.x), fmt(f.y), fmt(f.z))?;
+                write!(w, " {} {} {}", Num(f.x), Num(f.y), Num(f.z))?;
             }
             // Velocities imply has_mass; every mass was checked before the file was created
             if has_mass {
                 let m = atom.effective_mass()?;
-                write!(w, " {}", fmt(m))?;
+                write!(w, " {}", Num(m))?;
                 if let Some(v) = vels.map(|v| v[i]) {
                     // Å/fs -> amu·Å/(ASE time unit)
                     let p = v * (m / ASE_FS);
-                    write!(w, " {} {} {}", fmt(p.x), fmt(p.y), fmt(p.z))?;
+                    write!(w, " {} {} {}", Num(p.x), Num(p.y), Num(p.z))?;
                 }
             }
             if has_charge {
                 // has_charge / has_magmom come from partial_column: every atom has one
-                write!(w, " {}", fmt(atom.charge.expect("partial_column checked")))?;
+                write!(w, " {}", Num(atom.charge.expect("partial_column checked")))?;
             }
             if has_magmom {
-                write!(w, " {}", fmt(atom.magmom.expect("partial_column checked")))?;
+                write!(w, " {}", Num(atom.magmom.expect("partial_column checked")))?;
             }
             if has_label {
                 // An atom without a label falls back to its element: an S column cannot be
@@ -166,11 +166,18 @@ pub fn write_extxyz_with(
     Ok(())
 }
 
-// -0.0 与 0.0 在这里没有区别,但 "-0.0000000000" 读起来像个 bug
-fn fmt(v: f64) -> String {
-    let v = if v == 0.0 { 0.0 } else { v };
-    format!("{v:.10}")
+/// A number as the file writes it, `{:.10}`: -0.0 and 0.0 do not differ here, but
+/// "-0.0000000000" reads like a bug. Written straight into the output rather than through a
+/// String per number (review 2026-12-09 E3-3)
+struct Num(f64);
+
+impl std::fmt::Display for Num {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let v = if self.0 == 0.0 { 0.0 } else { self.0 };
+        write!(f, "{v:.10}")
+    }
 }
+
 fn bool_str(b: bool) -> &'static str { if b { "T" } else { "F" } }
 
 #[cfg(test)]
