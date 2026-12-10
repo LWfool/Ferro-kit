@@ -67,22 +67,32 @@ fn check_read_options(
     parse_atom_style(atom_style)?;
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     for path in &paths {
-        check_fits(path, given, type_map.is_some(), atom_style, cli)?;
+        check_fits(path, given, type_map.is_some(), atom_style, if cli { Wording::Cli } else { Wording::Python })?;
     }
     Ok(())
 }
 
+/// Whose names an error uses for the options: a Python call's keywords, or the `ferro-py`
+/// command line's flags. A bare `bool` at the call sites read as nothing (review 2026-12-09 E7-9).
+#[derive(Clone, Copy, PartialEq)]
+enum Wording {
+    Python,
+    Cli,
+}
+
 /// The options that do not fit `path`, the format `given` or else the one its name declares;
-/// the Rust CLI's `io_dispatch::check_read_args`, in Python's words or, with `cli`, in its own.
-fn check_fits(path: &str, given: Option<Format>, type_map: bool, atom_style: Option<&str>, cli: bool) -> PyResult<()> {
+/// the Rust CLI's `io_dispatch::check_read_args`, in the words `wording` names.
+fn check_fits(path: &str, given: Option<Format>, type_map: bool, atom_style: Option<&str>, wording: Wording) -> PyResult<()> {
     let by_name = given.or_else(|| Format::from_name(Path::new(path)));
     if type_map && by_name != Some(Format::LammpsDump) {
-        let name = if cli { "--type-map" } else { "type_map" };
+        let name = match wording { Wording::Cli => "--type-map", Wording::Python => "type_map" };
         return Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {path}")));
     }
     if atom_style.is_none() && by_name == Some(Format::LammpsData) {
-        let how = if cli { "give its atom style with --atom-style atomic|charge|full" }
-                  else { "pass atom_style='atomic', 'charge' or 'full'" };
+        let how = match wording {
+            Wording::Cli => "give its atom style with --atom-style atomic|charge|full",
+            Wording::Python => "pass atom_style='atomic', 'charge' or 'full'",
+        };
         return Err(pyerr(format!("{path} is a LAMMPS data file: {how}")));
     }
     Ok(())
@@ -131,7 +141,7 @@ fn read(
     let p = Path::new(path);
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     // Checked before reading, in Python's own words: the parameters are what is wrong
-    check_fits(path, given, type_map.is_some(), atom_style, false)?;
+    check_fits(path, given, type_map.is_some(), atom_style, Wording::Python)?;
     let options = ReadOptions {
         units: parse_units(units)?,
         atom_style: parse_atom_style(atom_style)?,

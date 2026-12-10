@@ -75,16 +75,21 @@ def d_label(fit):
     return f"$D = {body}\\times10^{{{exp}}}$ cm$^2$/s"
 
 
-def build_panel(path, df, ax, ctx, components, loglog):
-    shared, inputs = common.read_header(path)
+def build_panel(path, df, header, ax, ctx, components, loglog):
+    """``header`` is ``common.read_header(path)``, read once by ``plot`` (review 2026-12-09 E7-6)."""
+    shared, inputs = header
     scale = TIME_SCALE[CFG["time_unit"]]
     first_fit = None
+    shown = ctx.shown(df)
+    first_sub = None   # the first shown trajectory's rows, for the slope-1 guide
 
-    for name in ctx.shown(df):
+    for name in shown:
         sub = df[df["file"] == name].sort_values("time")
         if loglog:
             # MSD = 0 at t = 0, which is -inf on log axes
             sub = sub[sub["time"] > 0]
+        if first_sub is None:
+            first_sub = sub
         c = ctx.colors[name]
         fit = fit_of(inputs, name)
         label = ctx.label(name) if fit is None else f"{ctx.label(name)}, {d_label(fit)}"
@@ -110,9 +115,8 @@ def build_panel(path, df, ax, ctx, components, loglog):
     if loglog:
         ax.set_xscale("log")
         ax.set_yscale("log")
-        shown = ctx.shown(df)
         if shown:   # a panel whose trajectories are all hidden draws no curve to guide
-            add_slope_one(ax, first_fit, df[df["file"] == shown[0]], scale)
+            add_slope_one(ax, first_fit, first_sub, scale)
     else:
         ax.set_xlim(*CFG["xlim"])
         ax.set_ylim(*CFG["ylim"])
@@ -137,15 +141,17 @@ def add_slope_one(ax, first_fit, first, scale):
 
     Anchor: the start of the first trajectory's fit window — if the window was chosen in the
     diffusive regime, the curve should follow this line. Without a fit, the geometric middle
-    of the first trajectory's time axis. ``first`` is that trajectory's rows: the first one
-    shown, not the first in the csv, which labels.csv may hide (review R8-7). An anchor less
-    than a factor 2 from the end moves back, or the guide is too short to show a slope.
+    of the first trajectory's time axis. ``first`` is that trajectory's rows, t > 0 in time
+    order, as build_panel drew them: the first one shown, not the first in the csv, which
+    labels.csv may hide (review R8-7); no longer filtered again here (review 2026-12-09
+    E7-7). An anchor less than a factor 2 from the end moves back, or the guide is too short
+    to show a slope.
     """
     if first_fit is not None:
         fit, sub = first_fit
         t0 = fit["t_lo"]
     else:
-        sub = first[first["time"] > 0].sort_values("time")
+        sub = first
         t0 = math.sqrt(sub["time"].iloc[0] * sub["time"].iloc[-1])
     t_min, t_max = sub["time"].iloc[0], sub["time"].iloc[-1]
     if min(10 * t0, t_max) < 2 * t0:
@@ -160,11 +166,11 @@ def add_slope_one(ax, first_fit, first, scale):
                 color=CFG["ref_color"], ha="right", va="bottom")
 
 
-def build_figure(frames, ctx, components, loglog):
-    """frames: [(path, df)]; returns the figure."""
+def build_figure(frames, headers, ctx, components, loglog):
+    """frames: [(path, df)], headers: their ``common.read_header``; returns the figure."""
     fig, flat = common.panel_grid(len(frames), CFG)
-    for ax, (path, df) in zip(flat, frames):
-        build_panel(path, df, ax, ctx, components, loglog)
+    for ax, (path, df), header in zip(flat, frames, headers):
+        build_panel(path, df, header, ax, ctx, components, loglog)
     return fig
 
 
@@ -180,8 +186,7 @@ def plot(inputs, outdir=None, suffix=None, components=False, loglog=False):
         # no open figure behind (review 2026-11-22 D7-3). The header too, which build_panel
         # reads for the fits: a csv saved from pandas without its # block (review of 4dd7093)
         common.require(frames, {"file", "time", "msd", *(CFG["comp_styles"] if components else ())}, "msd")
-        for path, _ in frames:
-            common.read_header(path)
+        headers = [common.read_header(path) for path, _ in frames]
         ctx = common.context(frames, outdir)
-        fig = build_figure(frames, ctx, components, loglog)
+        fig = build_figure(frames, headers, ctx, components, loglog)
         return common.save(fig, common.product_name("msd", suffix), outdir, ctx)

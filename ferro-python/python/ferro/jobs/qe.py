@@ -9,7 +9,7 @@ import re
 
 import ferro
 from ferro import config as _config
-from ferro.jobs.base import DEFAULT_KSPACING, Generator, InputSet, JobError, kmesh, multiplicity
+from ferro.jobs.base import DEFAULT_KSPACING, Generator, InputSet, JobError, kmesh, spin
 
 # The Rydberg atomic time unit [fs], pw.x's unit of dt: 2 · AU_SEC of QE's constants.f90
 # (AU_SEC = 2.4188843265857e-17 s). QE's unit, so it lives here, not in ferro's units.rs
@@ -357,8 +357,7 @@ class QeGenerator(Generator):
                     else f"the largest UPF suggestion is {suggested:g}"
                 notes.append(f"ecutrho = {4 * wfc:g} Ry (4 x ecutwfc; {why})")
 
-        n_valence = sum(symbols.count(e) * chosen[e][1] for e in elements)
-        mult = multiplicity(n_valence, options.charge, options.multiplicity)
+        _, mult, spin_note = spin(symbols, {e: chosen[e][1] for e in elements}, options)
         qe.set("system", "tot_charge", options.charge)
         if mult > 1:
             qe.set("system", "nspin", 2)
@@ -386,7 +385,7 @@ class QeGenerator(Generator):
                            "ATOMIC_SPECIES card that numbers its species"
                            + "".join(f"; {k} was removed, for an element this structure does not have"
                                      for k in dropped if k.startswith("starting_magnetization")))
-        notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
+        notes.append(spin_note)
 
         for name, card in ferro.qe_structure_cards(one, {e: p[0] for e, p in chosen.items()}):
             qe.set_card(name, card)

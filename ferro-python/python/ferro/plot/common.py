@@ -142,7 +142,8 @@ def read_header(path):
     reasons contain spaces, so it is cut at the start columns of the header's fields, not at
     whitespace. ``-`` means "no value" → NaN.
     """
-    lines = [l[2:].rstrip("\n") for l in open(path, encoding="utf-8") if l.startswith("# ")]
+    with open(path, encoding="utf-8") as f:   # closed, not left to the collector (review 2026-12-09 E7-11)
+        lines = [l[2:].rstrip("\n") for l in f if l.startswith("# ")]
     shared = {}
     inputs = None
     for i, line in enumerate(lines):

@@ -40,11 +40,12 @@ CFG = {
 
 def build_row(df, axes, ctx, path):
     """Draw one product on the two panels of a row."""
+    # Each trajectory's rows, selected and sorted once for both panels (review 2026-12-09 E7-7)
+    subs = [(name, df[df["file"] == name].sort_values("q")) for name in ctx.shown(df)]
     for ax, (col, ylabel) in zip(axes, CFG["panels"]):
         if CFG["hline"] is not None:
             ax.axhline(CFG["hline"], **CFG["hline_kw"])
-        for name in ctx.shown(df):
-            sub = df[df["file"] == name].sort_values("q")
+        for name, sub in subs:
             ax.plot(sub["q"], sub[col], color=ctx.colors[name], lw=CFG["lw"],
                     label=ctx.label(name))
             ctx.record_curve(path.stem, name, col, sub["q"], sub[col])

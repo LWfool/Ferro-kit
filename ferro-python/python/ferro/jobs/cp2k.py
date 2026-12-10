@@ -11,7 +11,7 @@ import re
 
 import ferro
 from ferro import config as _config
-from ferro.jobs.base import DEFAULT_KSPACING, ENSEMBLES, Generator, InputSet, JobError, kmesh, multiplicity
+from ferro.jobs.base import DEFAULT_KSPACING, ENSEMBLES, Generator, InputSet, JobError, kmesh, spin
 
 
 class Cp2kInputError(ValueError):
@@ -290,14 +290,13 @@ class Cp2kGenerator(Generator):
         elements = one.elements()
         symbols = one.symbols(0)
         kinds = self.kinds(elements, dft, all_electron)
-        n_electrons = sum(symbols.count(e) * kinds[e][2] for e in elements)
-        mult = multiplicity(n_electrons, options.charge, options.multiplicity)
+        _, mult, spin_note = spin(symbols, {e: kinds[e][2] for e in elements}, options)
         dft.set("CHARGE", options.charge)
         dft.set("MULTIPLICITY", mult)
         if mult > 1:
             dft.set("UKS", "T")
         notes.append(f"{method}: " + ", ".join(f"{e} {b} / {p}" for e, (b, p, _) in kinds.items()))
-        notes.append(f"{n_electrons - options.charge:g} electrons, multiplicity {mult}")
+        notes.append(spin_note)
 
         # 结构：&CELL / &COORD 用 Rust 写的两段，&KIND 每元素一个
         subsys = force_eval.section("SUBSYS", create=True)

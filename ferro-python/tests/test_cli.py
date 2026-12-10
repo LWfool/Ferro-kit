@@ -362,7 +362,7 @@ def test_msd_slope_one_guide_follows_the_first_shown_trajectory(tmp_path):
     (tmp_path / "labels.csv").write_text("key,label,show\na,a,0\nb,b,1\n")
     with common.style():
         frames = common.read_all([str(tmp_path / "msd_all.csv")])
-        fig = msd.build_figure(frames, common.context(frames, tmp_path), False, True)
+        fig = msd.build_figure(frames, [common.read_header(p) for p, _ in frames], common.context(frames, tmp_path), False, True)
     scale = msd.TIME_SCALE[msd.CFG["time_unit"]]
     guide = [ln for ln in fig.axes[0].get_lines() if ln.get_linestyle() == "--"]
     assert len(guide) == 1 and min(guide[0].get_xdata()) >= 1e3 * scale, \
@@ -385,7 +385,7 @@ def test_input_names_that_look_like_numbers_or_na_stay_names(tmp_path):
     for _ in range(2):
         with common.style():
             frames = common.read_all([str(tmp_path / "msd_all.csv")])
-            fig = msd.build_figure(frames, common.context(frames, tmp_path), False, False)
+            fig = msd.build_figure(frames, [common.read_header(p) for p, _ in frames], common.context(frames, tmp_path), False, False)
         ax = fig.axes[0]
         labels = [t.get_text() for t in ax.get_legend().get_texts()]
         fits = [ln for ln in ax.get_lines() if ln.get_linestyle() == "--"]

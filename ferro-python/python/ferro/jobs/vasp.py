@@ -9,7 +9,7 @@ import re
 
 import ferro
 from ferro import config as _config
-from ferro.jobs.base import DEFAULT_KSPACING, Generator, InputSet, JobError, kmesh, multiplicity
+from ferro.jobs.base import DEFAULT_KSPACING, Generator, InputSet, JobError, kmesh, spin
 
 # VASP 官方推荐的 PBE POTCAR（vasp.at wiki「Available pseudopotentials」，potpaw.64，
 # 2026-10-16 查）。表里没有的元素用元素名本身；配置 [vasp.potcar] 逐元素覆盖
@@ -268,7 +268,6 @@ class VaspGenerator(Generator):
             raise JobError(f"PREC = {prec}: write PREC in full as {' or '.join(PREC_VALUES)}")
         elements = one.elements()   # sort_atoms 之后即 POSCAR 的元素顺序
         symbols = one.symbols(0)
-        counts = [symbols.count(e) for e in elements]
         notes = []
 
         potcars = [self.potcar(e) for e in elements]
@@ -298,8 +297,7 @@ class VaspGenerator(Generator):
             if not is_metagga:
                 notes.append("no METAGGA: a GGA rarely needs an explicit fine grid")
 
-        n_valence = sum(c * z for c, z in zip(counts, zval))
-        mult = multiplicity(n_valence, options.charge, options.multiplicity)
+        n_valence, mult, spin_note = spin(symbols, dict(zip(elements, zval)), options)
         # A template's NELECT / NUPDOWN belong to the system it was tested on: left in,
         # they override the count and multiplicity reported below (review R8-1).
         # Commented out rather than deleted (user's choice), so the INCAR still shows them
@@ -318,7 +316,7 @@ class VaspGenerator(Generator):
             old = incar.comment_out("NUPDOWN")
             notes.append(f"template NUPDOWN = {old} commented out: multiplicity 1, the moment relaxes "
                          "in the SCF (give --multiplicity to fix it)")
-        notes.append(f"{n_valence - options.charge:g} electrons, multiplicity {mult}")
+        notes.append(spin_note)
         # Arrays over the POSCAR's species (LDAU*, RWIGS, LANGEVIN_GAMMA, POMASS, ROPT, VCA, QUAD_EFG,
         # NGYROMAG, VDW_C6, VDW_R0), a species number (CLNT) or arrays over the atoms (MAGMOM,
         # M_CONSTR) follow an order the INCAR does not record, and the

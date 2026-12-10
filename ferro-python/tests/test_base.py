@@ -4,7 +4,7 @@ import pytest
 
 import ferro
 from ferro import config
-from ferro.jobs.base import Generator, InputSet, JobError, JobOptions, kmesh, multiplicity, write_batch
+from ferro.jobs.base import Generator, InputSet, JobError, JobOptions, kmesh, multiplicity, spin, write_batch
 
 from conftest import NVT
 
@@ -26,6 +26,17 @@ def test_multiplicity_errors(n, charge, requested, message):
     with pytest.raises(JobError, match=message):
         multiplicity(n, charge, requested)
 
+
+
+@pytest.mark.parametrize("charge, requested, expected", [
+    (0, None, (20.0, 1, "20 electrons, multiplicity 1")),
+    (1, None, (20.0, 2, "19 electrons, multiplicity 2")),
+    (0, 3, (20.0, 3, "20 electrons, multiplicity 3")),
+])
+def test_spin_counts_the_valence_and_words_the_note(charge, requested, expected):
+    # The one count and note of the VASP, QE and CP2K generators (review 2026-12-09 E7-2)
+    options = JobOptions("sp", charge=charge, multiplicity=requested)
+    assert spin(["Fe", "O", "O"], {"Fe": 8.0, "O": 6.0}, options) == expected
 
 def test_kmesh():
     assert kmesh([[4, 0, 0], [0, 8, 0], [0, 0, 20]], 0.5) == [4, 2, 1], "⌈2π/(a·kspacing)⌉"

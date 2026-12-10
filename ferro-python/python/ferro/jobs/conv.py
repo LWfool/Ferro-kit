@@ -34,14 +34,13 @@ def _vasp_fine_grid(text, value, options):
 def _cp2k_set(path, key, switch=False):
     def apply(text, value, options):
         root = Section.from_str(text)
+        section = root.section(path)   # looked up once for both branches (review 2026-12-09 E7-10)
         if switch:
-            section = root.section(path)
             if value == "on":
-                root.section(path, create=True).set(key, "T")
+                (section if section is not None else root.section(path, create=True)).set(key, "T")
             elif section is not None:
                 section.remove(key)
         else:
-            section = root.section(path)
             if section is None:
                 raise JobError(f"the template has no &{path.replace('/', ' &')} for {key}")
             section.set(key, f"{value:g}")

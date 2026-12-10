@@ -179,6 +179,17 @@ def multiplicity(n_valence, charge, requested):
     return requested
 
 
+def spin(symbols, valence, options):
+    """The valence electrons of the atoms `symbols`, `valence[element]` each (from the chosen
+    pseudopotentials, in the order to sum them), the multiplicity, and the note that reports
+    both: ``(n_valence, multiplicity, note)``. One count and one wording for VASP, QE and
+    CP2K (review 2026-12-09 E7-2).
+    """
+    n_valence = sum(symbols.count(e) * z for e, z in valence.items())
+    mult = multiplicity(n_valence, options.charge, options.multiplicity)
+    return n_valence, mult, f"{n_valence - options.charge:g} electrons, multiplicity {mult}"
+
+
 def kmesh(cell, kspacing):
     """Γ 中心网格：N_i = max(1, ⌈|b_i|·2π / kspacing⌉)，b_i 为倒格矢（VASP KSPACING 的定义）。
 
