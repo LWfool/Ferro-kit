@@ -216,7 +216,7 @@ fn merge_group(
                 outln!("  -> {}", written.display());
             } else {
                 write_split(
-                    &mixed,
+                    mixed,
                     &dest,
                     Path::new(&format!("{name}{suffix}")),
                     &split,

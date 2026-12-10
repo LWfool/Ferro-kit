@@ -275,16 +275,29 @@ impl Trajectory {
     /// 2026-12-09 E5-2). Each index may appear once; past-the-end and repeated indices
     /// are skipped, and a debug build asserts on either.
     pub fn into_subset(self, indices: &[usize]) -> Trajectory {
+        self.into_parts(&[indices]).pop().expect("one part asked, one returned")
+    }
+
+    /// [`Trajectory::into_subset`] for several disjoint parts at once — a train / valid /
+    /// test split — each part a trajectory of its own with the metadata. An index may
+    /// appear once across all the parts.
+    pub fn into_parts<P: AsRef<[usize]>>(self, parts: &[P]) -> Vec<Trajectory> {
         let mut slots: Vec<Option<Frame>> = self.frames.into_iter().map(Some).collect();
-        let frames = indices
+        parts
             .iter()
-            .filter_map(|&i| {
-                let frame = slots.get_mut(i).and_then(Option::take);
-                debug_assert!(frame.is_some(), "into_subset: index {i} is past the end or given twice");
-                frame
+            .map(|part| {
+                let frames = part
+                    .as_ref()
+                    .iter()
+                    .filter_map(|&i| {
+                        let frame = slots.get_mut(i).and_then(Option::take);
+                        debug_assert!(frame.is_some(), "into_parts: index {i} is past the end or given twice");
+                        frame
+                    })
+                    .collect();
+                Trajectory { frames, metadata: self.metadata.clone() }
             })
-            .collect();
-        Trajectory { frames, metadata: self.metadata }
+            .collect()
     }
 
     /// The trajectory with every frame's atoms — and the per-atom arrays — in
@@ -417,6 +430,20 @@ mod tests {
         let x = |t: &Trajectory| t.frames.iter().map(|f| f.positions()[0].x).collect::<Vec<_>>();
         assert_eq!(x(&got), x(&want));
         assert_eq!(x(&got), [3.0, 0.0, 4.0]);
+    }
+
+    #[test]
+    fn into_parts_moves_each_part_out_in_the_order_given() {
+        let t = numbered_traj(6);
+        let parts = [vec![4, 1, 0], vec![5], vec![]];
+        let want: Vec<Trajectory> = parts.iter().map(|p| t.subset(p)).collect();
+        let got = t.into_parts(&parts);
+        let x = |t: &Trajectory| t.frames.iter().map(|f| f.positions()[0].x).collect::<Vec<_>>();
+        assert_eq!(got.len(), 3);
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(x(g), x(w));
+        }
+        assert_eq!(x(&got[0]), [4.0, 1.0, 0.0]);
     }
 
     #[test]

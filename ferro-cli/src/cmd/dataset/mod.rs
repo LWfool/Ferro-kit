@@ -284,7 +284,7 @@ fn without_suffix(base: &Path, suffix: &str) -> PathBuf {
 /// one nobody can place. A name that already ends in a split suffix keeps it — appending
 /// would give `sysA.train.train`. `system` is `base` relative to `-o`; it seeds the split.
 fn write_split(
-    traj: &Trajectory,
+    traj: Trajectory,
     base: &Path,
     system: &Path,
     split: &Split,
@@ -295,7 +295,7 @@ fn write_split(
     check_split_dests(base, split, ty, overwrite)?;
     let targets = split_targets(base, split);
     if split.is_off() {
-        let dest = write_as(traj, &targets[0], ty, set_size, overwrite)?;
+        let dest = write_as(&traj, &targets[0], ty, set_size, overwrite)?;
         outln!("  -> {}", dest.display());
         return Ok(());
     }
@@ -322,11 +322,12 @@ fn write_split(
     // A part that fails takes the parts written before it along: a new train without its
     // held-out parts is half a split (review of b3d9156)
     let mut written: Vec<PathBuf> = Vec::new();
-    for (idx, (label, _)) in SPLIT_PARTS.iter().enumerate() {
+    // Moved, not copied: the parts together hold the system once (review 2026-12-09 E5-2)
+    let subs = traj.into_parts(&parts);
+    for (idx, ((label, _), sub)) in SPLIT_PARTS.iter().zip(subs).enumerate() {
         if parts[idx].is_empty() {
             continue;
         }
-        let sub = traj.subset(&parts[idx]);
         match write_as(&sub, &targets[idx], ty, set_size, overwrite) {
             Ok(dest) => {
                 outln!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
@@ -594,7 +595,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ferro_split_seed_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let test_energies = |rel: &str, stem: &str| -> Vec<f64> {
-            write_split(&traj, &root.join(rel), Path::new(rel), &split, OutType::Deepmd, 5000, true).unwrap();
+            write_split(traj.clone(), &root.join(rel), Path::new(rel), &split, OutType::Deepmd, 5000, true).unwrap();
             read_deepmd_npy(&root.join(format!("{stem}.test"))).unwrap().0
                 .frames.iter().map(|f| f.energy.unwrap()).collect()
         };
@@ -619,7 +620,7 @@ mod tests {
             std::fs::write(root.join("md.valid/type.raw"), "0\n").unwrap();
         };
         let write = |split: &Split, overwrite: bool| {
-            write_split(&traj, &md, Path::new("md"), split, OutType::Deepmd, 5000, overwrite)
+            write_split(traj.clone(), &md, Path::new("md"), split, OutType::Deepmd, 5000, overwrite)
         };
         let ratio = |spec: &str| Split::parse(spec, DEFAULT_SEED).unwrap();
         let _ = std::fs::remove_dir_all(&root);
