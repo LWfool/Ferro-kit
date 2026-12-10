@@ -380,10 +380,11 @@ impl CellList {
         }
     }
 
-    /// 返回 atom_i 的近邻原子下标（排除自身）。
-    fn neighbors(&self, atoms: &[Atom], i: usize) -> Vec<usize> {
+    /// Fills `result` with the indices of atom i's neighbours (itself excluded); the
+    /// caller reuses one buffer across atoms and steps.
+    fn neighbors(&self, atoms: &[Atom], i: usize, result: &mut Vec<usize>) {
         let (ix, iy, iz) = self.bin_index(&atoms[i].position);
-        let mut result = Vec::new();
+        result.clear();
         // The up-to-27 neighbouring bins, each once (see `shifts`).
         for &dx in &self.shifts {
             for &dy in &self.shifts {
@@ -400,7 +401,6 @@ impl CellList {
                 }
             }
         }
-        result
     }
 }
 
@@ -432,14 +432,17 @@ fn relax(atoms: &mut [Atom], box_len: f64, min_dist: f64, max_steps: usize) -> u
     let n = atoms.len();
 
     let mut cl = CellList::new(box_len, cutoff, n);
+    let mut forces = vec![Vector3::zeros(); n];
+    let mut nbrs = Vec::new();
 
     for _step in 0..max_steps {
         cl.rebuild(atoms);
 
         // The repulsion on each atom
-        let mut forces = vec![Vector3::zeros(); n];
+        forces.fill(Vector3::zeros());
         for i in 0..n {
-            for j in cl.neighbors(atoms, i) {
+            cl.neighbors(atoms, i, &mut nbrs);
+            for &j in &nbrs {
                 if j <= i {
                     continue; // each pair once
                 }
@@ -479,7 +482,8 @@ fn relax(atoms: &mut [Atom], box_len: f64, min_dist: f64, max_steps: usize) -> u
     let limit = min_dist * (1.0 - 1e-3);
     (0..n)
         .map(|i| {
-            cl.neighbors(atoms, i).into_iter().filter(|&j| {
+            cl.neighbors(atoms, i, &mut nbrs);
+            nbrs.iter().filter(|&&j| {
                 j > i && minimum_image_ortho(&(atoms[j].position - atoms[i].position), box_len).norm() < limit
             }).count()
         })
@@ -815,7 +819,8 @@ mod tests {
         ];
         cl.rebuild(&atoms);
 
-        let nbrs = cl.neighbors(&atoms, 0);
+        let mut nbrs = Vec::new();
+        cl.neighbors(&atoms, 0, &mut nbrs);
         let mut deduped = nbrs.clone();
         deduped.sort_unstable();
         deduped.dedup();
@@ -837,7 +842,9 @@ mod tests {
             Atom::new("Ar", Vector3::new(9.0, 9.0, 9.0)),
         ];
         cl.rebuild(&atoms);
-        assert!(cl.neighbors(&atoms, 0).contains(&1));
+        let mut nbrs = Vec::new();
+        cl.neighbors(&atoms, 0, &mut nbrs);
+        assert!(nbrs.contains(&1));
     }
 
     #[test]
