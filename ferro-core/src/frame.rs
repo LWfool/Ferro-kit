@@ -161,6 +161,12 @@ impl Frame {
         Arc::make_mut(&mut self.sites).as_mut_slice()
     }
 
+    /// Makes this frame use `other`'s site table whatever the two hold; the caller
+    /// knows they describe the same atoms.
+    pub(crate) fn adopt_sites_of(&mut self, other: &Frame) {
+        self.sites = Arc::clone(&other.sites);
+    }
+
     /// Whether two frames share one site table (so their atoms are the same by construction).
     pub fn shares_sites_with(&self, other: &Frame) -> bool {
         Arc::ptr_eq(&self.sites, &other.sites)

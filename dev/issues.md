@@ -911,7 +911,7 @@ spglib 530 条 Hall 符号全部一致；530 条 H-M 设置符号 518 条一致�
 | 位置 | 陷阱 | 正确做法 |
 |---|---|---|
 | 构造帧 | 先 `set_forces` 再 `add_atom` | `add_atom` 在已有力 / 速度时 panic（会少一个）；先加原子再设力。`set_atoms` 会丢掉旧的力与速度 |
-| 改元素 / 标签 | 以为改的是这一帧 | `sites_mut()` 在位点表被别的帧共享时先复制（copy-on-write），只改这一帧；要改整条轨迹就逐帧改 |
+| 改元素 / 标签 | 以为改的是这一帧 | `sites_mut()` 在位点表被别的帧共享时先复制（copy-on-write），只改这一帧；要改整条轨迹用 `Trajectory::try_map_sites`（共享的表只改一次；逐帧 `sites_mut` 会给每帧复制一整张表，E2-1） |
 | 自己拼 `Trajectory { frames, .. }` | 位点表各帧一份，内存回到逐帧 | 用 `add_frame`，或拼完调 `share_sites()`；`ferro_io::read` 出口已统一调 |
 | 重排原子 | 只排坐标，漏了力 / 速度 / 电荷 / 键 | `Frame::permuted(order)` 一次全带走（`issues.md` 两次「重排漏了 bonds」就是这个） |
 | `AtomRef` 的字段 | `&*a.element`、`a.label.as_deref()` 再从闭包返回 | 字段本身已是 `&str` / `Option<&str>`，直接用；经局部变量再借一次会把生命周期缩到闭包内 |

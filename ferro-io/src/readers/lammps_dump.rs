@@ -66,18 +66,16 @@ pub fn apply_type_map(traj: &mut Trajectory, map: &[(u32, String)]) -> Result<()
         anyhow::ensure!(ferro_core::data::elements::by_symbol(sym).is_some(),
                         "type map: unknown element symbol {sym:?}");
     }
-    for frame in &mut traj.frames {
-        for atom in frame.sites_mut() {
-            let tp: u32 = atom.element.strip_prefix('X').and_then(|n| n.parse().ok())
-                .with_context(|| format!(
-                    "a type map was given, but the dump already names elements ({:?}) in its element or typelabel column",
-                    atom.element))?;
-            let (_, sym) = map.iter().find(|(t, _)| *t == tp)
-                .with_context(|| format!("atom type {tp} is missing from the type map"))?;
-            atom.element = sym.clone();
-        }
-    }
-    Ok(())
+    traj.try_map_sites(|atom| {
+        let tp: u32 = atom.element.strip_prefix('X').and_then(|n| n.parse().ok())
+            .with_context(|| format!(
+                "a type map was given, but the dump already names elements ({:?}) in its element or typelabel column",
+                atom.element))?;
+        let (_, sym) = map.iter().find(|(t, _)| *t == tp)
+            .with_context(|| format!("atom type {tp} is missing from the type map"))?;
+        atom.element = sym.clone();
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -654,6 +652,8 @@ ITEM: ATOMS id type element x y z
         for f in &t.frames {
             assert_eq!((f.atom(0).element, f.atom(1).element), ("Zr", "O"), "每帧都要换");
         }
+        assert!(t.frames.len() > 1 && t.frames.iter().all(|f| f.shares_sites_with(&t.frames[0])),
+                "mapping keeps one site table for the run, not a copy per frame");
 
         let err = |map: &[(u32, String)], t: &mut Trajectory| format!("{:#}", apply_type_map(t, map).unwrap_err());
         assert!(err(&[(1, "Zr".into())], &mut read()).contains("type 2 is missing"));

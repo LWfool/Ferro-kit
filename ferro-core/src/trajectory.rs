@@ -1,6 +1,7 @@
 //! Trajectory data structure.
 
 
+use crate::atom::Site;
 use crate::data::elements::canonical_order;
 use crate::error::{ChemError, Result};
 use crate::frame::Frame;
@@ -123,6 +124,25 @@ impl Trajectory {
             let (done, rest) = self.frames.split_at_mut(k);
             rest[0].share_sites_with(&done[k - 1]);
         }
+    }
+
+    /// Applies `f` to every site of every frame, editing each site table once: a frame
+    /// that shared its predecessor's table shares the edited one, instead of
+    /// `sites_mut` copying the table frame by frame (review 2026-12-09 E2-1).
+    pub fn try_map_sites<E>(&mut self, mut f: impl FnMut(&mut Site) -> std::result::Result<(), E>)
+                            -> std::result::Result<(), E> {
+        let shared: Vec<bool> = (1..self.frames.len())
+            .map(|k| self.frames[k].shares_sites_with(&self.frames[k - 1]))
+            .collect();
+        for k in 0..self.frames.len() {
+            let (done, rest) = self.frames.split_at_mut(k);
+            if k > 0 && shared[k - 1] {
+                rest[0].adopt_sites_of(&done[k - 1]);
+            } else {
+                rest[0].sites_mut().iter_mut().try_for_each(&mut f)?;
+            }
+        }
+        Ok(())
     }
 
     /// Check that every frame has the same atoms as frame 0: same count, same element
@@ -369,6 +389,26 @@ mod tests {
         let t = sort_input(&["O", "O", "Al"]);
         let s = t.canonically_sorted();
         assert_eq!(t.frames[0].positions(), s.frames[0].positions());
+    }
+
+    #[test]
+    fn try_map_sites_edits_each_shared_table_once() {
+        let mut t = numbered_traj(3);
+        let mut other = make_frame(3.0);
+        other.sites_mut()[0].label = Some("own".into());
+        t.add_frame(other);
+        assert!(t.frames[1].shares_sites_with(&t.frames[0]) && !t.frames[3].shares_sites_with(&t.frames[2]));
+
+        let mut calls = 0;
+        t.try_map_sites(|s| { calls += 1; s.element = "Ni".into(); Ok::<(), ()>(()) }).unwrap();
+        assert_eq!(calls, 2, "one call per distinct table, not per frame");
+        assert!(t.frames.iter().all(|f| f.element(0) == "Ni"));
+        assert!(t.frames[1].shares_sites_with(&t.frames[0]) && t.frames[2].shares_sites_with(&t.frames[0]),
+                "frames that shared a table still share the edited one");
+        assert!(!t.frames[3].shares_sites_with(&t.frames[2]));
+        assert_eq!(t.frames[3].atom(0).label, Some("own"));
+
+        assert_eq!(numbered_traj(2).try_map_sites(|_| Err("stop")), Err("stop"));
     }
 
     fn make_frame(x: f64) -> Frame {
