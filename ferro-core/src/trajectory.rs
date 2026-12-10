@@ -270,6 +270,23 @@ impl Trajectory {
         Trajectory { frames, metadata: self.metadata.clone() }
     }
 
+    /// [`Trajectory::subset`] that consumes the trajectory, moving the frames out instead
+    /// of copying them, for a caller that has no further use for the whole (review
+    /// 2026-12-09 E5-2). Each index may appear once; past-the-end and repeated indices
+    /// are skipped, and a debug build asserts on either.
+    pub fn into_subset(self, indices: &[usize]) -> Trajectory {
+        let mut slots: Vec<Option<Frame>> = self.frames.into_iter().map(Some).collect();
+        let frames = indices
+            .iter()
+            .filter_map(|&i| {
+                let frame = slots.get_mut(i).and_then(Option::take);
+                debug_assert!(frame.is_some(), "into_subset: index {i} is past the end or given twice");
+                frame
+            })
+            .collect();
+        Trajectory { frames, metadata: self.metadata }
+    }
+
     /// The trajectory with every frame's atoms — and the per-atom arrays — in
     /// canonical (Z, symbol) order ([`crate::data::elements::canonical_cmp`]).
     ///
@@ -389,6 +406,24 @@ mod tests {
         let t = sort_input(&["O", "O", "Al"]);
         let s = t.canonically_sorted();
         assert_eq!(t.frames[0].positions(), s.frames[0].positions());
+    }
+
+    #[test]
+    fn into_subset_moves_the_frames_subset_copies() {
+        let t = numbered_traj(5);
+        let idx = [3, 0, 4];
+        let want = t.subset(&idx);
+        let got = t.into_subset(&idx);
+        let x = |t: &Trajectory| t.frames.iter().map(|f| f.positions()[0].x).collect::<Vec<_>>();
+        assert_eq!(x(&got), x(&want));
+        assert_eq!(x(&got), [3.0, 0.0, 4.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "given twice")]
+    #[cfg(debug_assertions)]
+    fn into_subset_refuses_an_index_given_twice() {
+        numbered_traj(3).into_subset(&[1, 1]);
     }
 
     #[test]

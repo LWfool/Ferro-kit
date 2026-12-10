@@ -431,7 +431,7 @@ fn filter_one(
         Err(anyhow::anyhow!("every frame was dropped; nothing to write"))
     } else {
         write_split(
-            &traj.subset(&result.keep),
+            &traj.into_subset(&result.keep),
             &out_root.join(rel),
             rel,
             &filter_split(args)?,

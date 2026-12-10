@@ -209,7 +209,7 @@ fn merge_group(
         MergeMode::Shuffle => {
             let seed = args.seed.unwrap_or(DEFAULT_SEED);
             let order = shuffle_order(all.n_frames(), seed);
-            let mixed = all.subset(&order);
+            let mixed = all.into_subset(&order);
             outln!("  shuffled with seed {seed}");
             if as_given {
                 let written = write_as(&mixed, &dest, args.out_type, args.set_size, args.overwrite)?;
@@ -234,7 +234,7 @@ fn merge_group(
             // system, avoiding a lopsided 400 + 100.
             let seed = args.seed.unwrap_or(DEFAULT_SEED);
             let spans: Vec<(usize, usize)> = source_spans.iter().map(|(_, lo, hi)| (*lo, *hi)).collect();
-            let all = all.subset(&shuffle_within(&spans, seed));
+            let all = all.into_subset(&shuffle_within(&spans, seed));
             outln!("  shuffled within each system with seed {seed}");
             let mut bounds: Vec<(usize, usize)> = Vec::new();
             let mut record: Vec<(usize, usize, PathBuf)> = Vec::new();
