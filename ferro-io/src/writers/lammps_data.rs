@@ -23,8 +23,7 @@ pub fn write_lammps_data(trajectory: &Trajectory, path: &Path, drop_partial: boo
         // the box would be the bounding box of nothing, ±f64::MAX (review R2-10)
         bail!("{path_}: a frame with no cell and no atoms has no box to write");
     }
-    let with_charge = frame.atoms().filter(|a| a.charge.is_some()).count();
-    let use_charge = super::partial_column("charge", with_charge, n, 0, drop_partial)?;
+    let use_charge = super::partial_column("charge", frame, |a| a.charge.is_some(), 0, drop_partial)?;
     // A singular cell fails the fractional conversion halfway through the atoms (review 2026-10-30 A1-L9)
     if let Some(c) = &frame.cell {
         c.check("the cell")?;
@@ -88,7 +87,9 @@ pub fn write_lammps_data(trajectory: &Trajectory, path: &Path, drop_partial: boo
     writeln!(w, "Atoms # full")?;
     writeln!(w)?;
 
-    // Build LAMMPS cell for coordinate transformation
+    // The cell -> LAMMPS canonical cell map, the same chain as writers/lammps_dump.rs, which
+    // also rotates velocities and forces with it. Not shared: two copies by R6 (review
+    // 2026-12-09 E3-6); change both together
     let lammps_cell = lammps_cell(lx, ly, lz, xy, xz, yz);
     // Inverted once, not per atom (review 2026-11-06 A3-2)
     let to_frac = frame.cell.as_ref().map(|c| c.to_fractional_matrix()).transpose()?;
@@ -100,7 +101,8 @@ pub fn write_lammps_data(trajectory: &Trajectory, path: &Path, drop_partial: boo
 
         // Transform position to LAMMPS coordinate frame
         let pos = match (&frame.cell, &to_frac) {
-            // 旋转绕盒子原点做：非规范取向的胞带非零原点时，原点那段平移不能跟着转
+            // The rotation is about the box origin: for a cell in a non-canonical orientation
+            // with a nonzero origin, the translation to the origin must not rotate along
             (Some(orig_cell), Some(inv)) => {
                 let frac = inv * (atom.position - orig_cell.origin);
                 lammps_cell.fractional_to_cartesian(frac) + orig_cell.origin

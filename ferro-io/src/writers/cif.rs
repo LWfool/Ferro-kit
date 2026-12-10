@@ -75,7 +75,6 @@ pub fn write_cif(trajectory: &Trajectory, path: &Path) -> Result<()> {
                 if !used.contains(&c) && !explicit.contains(c.as_str()) { break c; }
             }
         };
-        used.insert(label.clone());
         // Relative to the cell origin (a LAMMPS lo), which CIF has no place for; the rule of the
         // POSCAR, QE and CP2K writers (review 2026-11-22 D3-5)
         let frac = to_frac * (atom.position - cell.origin);
@@ -84,6 +83,7 @@ pub fn write_cif(trajectory: &Trajectory, path: &Path) -> Result<()> {
             "{:<8} {:<4} {:>14.10} {:>14.10} {:>14.10}",
             quote(&label), atom.element, frac.x, frac.y, frac.z
         )?;
+        used.insert(label);
     }
 
     writeln!(w)?;

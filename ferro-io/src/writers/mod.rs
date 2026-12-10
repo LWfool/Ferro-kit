@@ -26,7 +26,7 @@ pub use cube::write_cube;
 pub use table::{write_table, TableFormat};
 pub use deepmd::{set_bounds, write_deepmd_npy, write_deepmd_npy_bounds, write_deepmd_npy_sets};
 
-use ferro_core::{Frame, Trajectory};
+use ferro_core::{AtomRef, Frame, Trajectory};
 use std::path::{Path, PathBuf};
 
 /// The one frame a single-structure format (POSCAR, CIF, LAMMPS data) holds.
@@ -45,8 +45,8 @@ pub(crate) fn single_frame<'a>(trajectory: &'a Trajectory, format: &str) -> anyh
     }
 }
 
-/// Whether to write a per-atom column (charge, magnetic moment) that `with` of the
-/// frame's `n` atoms carry.
+/// Whether to write a per-atom column (charge, magnetic moment) of `frame`, whose atoms
+/// carry it when `has` says so; counted here, not by each writer (review 2026-12-09 E3-7).
 ///
 /// None: no column. All: the column. Some but not all is an error, unless
 /// `drop_partial`, which leaves the column out: filling the gaps with 0 (as the
@@ -54,11 +54,12 @@ pub(crate) fn single_frame<'a>(trajectory: &'a Trajectory, format: &str) -> anyh
 /// LAMMPS dump and LAMMPS data writers.
 pub(crate) fn partial_column(
     name: &str,
-    with: usize,
-    n: usize,
+    frame: &Frame,
+    has: impl Fn(&AtomRef) -> bool,
     frame_no: usize,
     drop_partial: bool,
 ) -> anyhow::Result<bool> {
+    let (with, n) = (frame.atoms().filter(|a| has(a)).count(), frame.n_atoms());
     if with == 0 || with == n {
         return Ok(with > 0);
     }
@@ -116,7 +117,6 @@ mod tests {
     use ferro_core::{Atom, Cell, Frame, Trajectory};
     use nalgebra::Vector3;
 
-    /// POSCAR, CIF and LAMMPS data hold one structure: several frames are refused
     /// A singular cell is refused before the file is created: the fractional conversion
     /// used to fail mid-file and leave half of it behind (review 2026-10-30 A1-L9).
     #[test]
@@ -125,8 +125,7 @@ mod tests {
         let mut frame = Frame::with_cell(flat, [true; 3]);
         frame.add_atom(Atom::new("Fe", Vector3::zeros()));
         let traj = Trajectory::from_frame(frame);
-        let dir = crate::testutil::tmp_path(&format!("ferro_singular_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("ferro_singular");
         type Writer = fn(&Trajectory, &std::path::Path) -> anyhow::Result<()>;
         let writers: [(&str, Writer); 3] = [
             ("x.cif", write_cif),
@@ -151,8 +150,7 @@ mod tests {
         let mut traj = Trajectory::from_frame(frame.clone());
         traj.add_frame(frame);
 
-        let dir = crate::testutil::tmp_path(&format!("ferro_single_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("ferro_single");
         type Writer = fn(&Trajectory, &std::path::Path) -> anyhow::Result<()>;
         let writers: [(&str, Writer); 3] = [
             ("x.vasp", write_poscar),
@@ -179,9 +177,7 @@ mod tests {
         frame.add_atom(Atom::new("Fe", Vector3::new(1.0, 0.0, 0.0)));
         frame.add_atom(Atom::new("O", Vector3::new(2.0, 0.0, 0.0)));
         let traj = Trajectory::from_frame(frame);
-        let dir = crate::testutil::tmp_path(&format!("ferro_symbol_case_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("ferro_symbol_case");
 
         let p = dir.join("x.xyz");
         write_xyz(&traj, &p).unwrap();
@@ -245,8 +241,7 @@ mod tests {
         frame.add_atom(na);
         frame.add_atom(Atom::new("O", Vector3::new(2.0, 0.0, 0.0)));
         let traj = Trajectory::from_frame(frame);
-        let dir = crate::testutil::tmp_path(&format!("ferro_partial_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("ferro_partial");
         for name in ["x.extxyz", "x.lammpstrj", "x.data"] {
             let path = dir.join(name);
             let _ = std::fs::remove_file(&path);
@@ -276,8 +271,7 @@ mod tests {
         frame.add_atom(Atom::new("Si", cell.fractional_to_cartesian(Vector3::new(0.1, 0.2, 0.3))));
         frame.add_atom(Atom::new("O", cell.fractional_to_cartesian(Vector3::new(0.6, 0.7, 0.9))));
         let traj = Trajectory::from_frame(frame.clone());
-        let dir = crate::testutil::tmp_path(&format!("ferro_skew_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::testutil::fresh_dir("ferro_skew");
         for name in ["x.data", "x.lammpstrj"] {
             let path = dir.join(name);
             write(&traj, &path, &WriteOptions::default()).unwrap();
@@ -313,8 +307,7 @@ mod tests {
             let mut frame = Frame::with_cell(cell, [true; 3]);
             frame.add_atom(Atom::new("Si", Vector3::new(0.5, 0.5, 0.5)));
             let traj = Trajectory::from_frame(frame);
-            let dir = crate::testutil::tmp_path(&format!("ferro_hex_{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = crate::testutil::fresh_dir("ferro_hex");
             for name in ["x.data", "x.lammpstrj"] {
                 let path = dir.join(name);
                 write(&traj, &path, &WriteOptions::default()).unwrap();

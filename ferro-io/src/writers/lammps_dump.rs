@@ -52,10 +52,9 @@ pub fn write_lammps_dump(
         // the box would be the bounding box of nothing, ±f64::MAX (review R2-10)
         bail!("{path_}: frame {k} has no cell and no atoms, so no box to write");
     }
-    let has_charge: Vec<bool> = trajectory.frames.iter().enumerate().map(|(k, f)| {
-        let with = f.atoms().filter(|a| a.charge.is_some()).count();
-        super::partial_column("charge", with, f.n_atoms(), k, drop_partial)
-    }).collect::<Result<_>>()?;
+    let has_charge: Vec<bool> = trajectory.frames.iter().enumerate()
+        .map(|(k, f)| super::partial_column("charge", f, |a| a.charge.is_some(), k, drop_partial))
+        .collect::<Result<_>>()?;
     // A singular cell fails the fractional conversion halfway through the file (review 2026-10-30 A1-L9)
     for (k, f) in trajectory.frames.iter().enumerate() {
         if let Some(c) = &f.cell {
@@ -156,9 +155,12 @@ pub fn write_lammps_dump(
         writeln!(w, "{header}")?;
 
         let lammps_cell = lammps_cell(lx, ly, lz, xy, xz, yz);
-        // 原胞 → LAMMPS 规范胞（下三角）的线性变换，即 ASE `Prism.rot_mat` 那个旋转。
-        // 坐标、速度、力**必须用同一个变换**：只转坐标的话，非下三角胞下 v、f 还在
-        // 原坐标系里，与坐标对不上（ASE 的 lammpsdata / lammpsrun 三者同转）
+        // The linear map from the cell to the LAMMPS canonical (lower-triangular) cell, the
+        // rotation of ASE's `Prism.rot_mat`. Positions, velocities and forces **must take the
+        // same map**: rotating positions alone leaves v and f in the old frame for a cell that is
+        // not lower-triangular (ASE's lammpsdata / lammpsrun rotate all three).
+        // writers/lammps_data.rs writes the same chain for positions only. Not shared: two
+        // copies by R6, and this one also rotates vectors (review 2026-12-09 E3-6)
         // Inverted once per frame, not per vector (review 2026-11-06 A3-2)
         let to_frac = frame.cell.as_ref().map(|c| c.to_fractional_matrix()).transpose()?;
         let to_lammps = |v: nalgebra::Vector3<f64>| match &to_frac {

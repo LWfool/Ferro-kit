@@ -294,15 +294,10 @@ mod tests {
         Trajectory { frames, metadata: Default::default() }
     }
 
-    pub(super) fn out_dir(name: &str) -> std::path::PathBuf {
-        let d = crate::testutil::tmp_path(name);
-        let _ = fs::remove_dir_all(&d);
-        d
-    }
 
     #[test]
     fn writes_a_system_directory() {
-        let d = out_dir("ferro_dp_basic");
+        let d = crate::testutil::fresh_dir("ferro_dp_basic");
         write_deepmd_npy(&demo_traj(), &d).unwrap();
         // type_map 按 (Z, 符号)：O(8) 在 Si(14) 之前
         assert_eq!(fs::read_to_string(d.join("type_map.raw")).unwrap(), "O\nSi\n");
@@ -317,7 +312,7 @@ mod tests {
     /// periodic system marked non-periodic (review 2026-11-06 A2-33)
     #[test]
     fn a_stale_nopbc_that_cannot_be_removed_is_an_error() {
-        let d = out_dir("ferro_dp_stale_nopbc");
+        let d = crate::testutil::fresh_dir("ferro_dp_stale_nopbc");
         fs::create_dir_all(d.join("nopbc")).unwrap();
         let err = format!("{:#}", write_deepmd_npy(&demo_traj(), &d).unwrap_err());
         assert!(err.contains("cannot remove") && err.contains("nopbc"), "{err}");
@@ -327,7 +322,7 @@ mod tests {
     fn rejects_a_changing_composition() {
         let mut t = demo_traj();
         t.frames[1].sites_mut()[0].element = "N".to_string();
-        let err = write_deepmd_npy(&t, &out_dir("ferro_dp_comp")).unwrap_err().to_string();
+        let err = write_deepmd_npy(&t, &crate::testutil::fresh_dir("ferro_dp_comp")).unwrap_err().to_string();
         assert!(err.contains("atom 0 is N in frame 1") && err.contains("one composition"), "{err}");
     }
 
@@ -340,7 +335,7 @@ mod tests {
             f.cell = None;
             f.pbc = [false; 3];
         }
-        let err = format!("{:#}", write_deepmd_npy(&t, &out_dir("ferro_dp_nocell")).unwrap_err());
+        let err = format!("{:#}", write_deepmd_npy(&t, &crate::testutil::fresh_dir("ferro_dp_nocell")).unwrap_err());
         assert!(err.contains("frame 0") && err.contains("needs the volume"), "{err}");
     }
 
@@ -352,7 +347,7 @@ mod tests {
         t.frames[1].cell = Some(Cell::from_matrix(Matrix3::from_row_slice(&[
             5.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0,
         ])));
-        let err = format!("{:#}", write_deepmd_npy(&t, &out_dir("ferro_dp_flat")).unwrap_err());
+        let err = format!("{:#}", write_deepmd_npy(&t, &crate::testutil::fresh_dir("ferro_dp_flat")).unwrap_err());
         assert!(err.contains("frame 1") && err.contains("singular (volume 0"), "{err}");
     }
 
@@ -360,7 +355,7 @@ mod tests {
     fn rejects_a_partially_labelled_property() {
         let mut t = demo_traj();
         t.frames[1].energy = None;
-        let err = write_deepmd_npy(&t, &out_dir("ferro_dp_part")).unwrap_err().to_string();
+        let err = write_deepmd_npy(&t, &crate::testutil::fresh_dir("ferro_dp_part")).unwrap_err().to_string();
         assert!(err.contains("partially labelled"), "{err}");
     }
 
@@ -368,7 +363,7 @@ mod tests {
     /// leaving a directory with nothing but type.raw; now the old system survives byte for byte.
     #[test]
     fn a_refused_rewrite_leaves_the_old_system_intact() {
-        let d = out_dir("ferro_dp_refused");
+        let d = crate::testutil::fresh_dir("ferro_dp_refused");
         write_deepmd_npy(&demo_traj(), &d).unwrap();
         let snapshot = |d: &Path| -> Vec<Vec<u8>> {
             ["type.raw", "type_map.raw", "set.000/coord.npy", "set.000/energy.npy", "set.000/virial.npy"]
@@ -395,7 +390,7 @@ mod tests {
             f.cell = None;
             f.stress = None;
         }
-        let d = out_dir("ferro_dp_nopbc");
+        let d = crate::testutil::fresh_dir("ferro_dp_nopbc");
         write_deepmd_npy(&t, &d).unwrap();
         assert!(d.join("nopbc").exists());
         assert!(!d.join("set.000/box.npy").exists());
@@ -412,7 +407,7 @@ mod tests {
         for f in &mut t.frames {
             f.stress = None;
         }
-        let d = out_dir("ferro_dp_mixed_nopbc");
+        let d = crate::testutil::fresh_dir("ferro_dp_mixed_nopbc");
         write_deepmd_npy(&t, &d).unwrap();
         assert!(d.join("nopbc").exists());
         assert!(!d.join("set.000/box.npy").exists());
@@ -421,7 +416,7 @@ mod tests {
 
 #[cfg(test)]
 mod set_tests {
-    use super::tests::{demo_traj, out_dir};
+    use super::tests::demo_traj;
     use super::*;
 
     #[test]
@@ -441,7 +436,7 @@ mod set_tests {
         // Each sums to 2 frames, the old total-only check passed them all: the overlap
         // silently wrote frame 0 twice, the gap and the reversed pair panicked on the slice
         for bounds in [&[(0, 1), (0, 1)][..], &[(0, 1), (2, 3)], &[(0, 2), (2, 1), (1, 1)]] {
-            let d = out_dir("ferro_dp_bad_bounds");
+            let d = crate::testutil::fresh_dir("ferro_dp_bad_bounds");
             let err = write_deepmd_npy_bounds(&demo_traj(), &d, bounds).unwrap_err().to_string();
             assert!(err.contains("must be non-empty and start where"), "{bounds:?}: {err}");
         }
@@ -455,7 +450,7 @@ mod set_tests {
 
     #[test]
     fn splitting_writes_every_set_and_drops_stale_ones() {
-        let d = out_dir("ferro_dp_sets");
+        let d = crate::testutil::fresh_dir("ferro_dp_sets");
         let mut t = demo_traj();
         // demo 只有 2 帧，扩到 5 帧
         while t.frames.len() < 5 {
@@ -476,12 +471,12 @@ mod set_tests {
     fn partially_periodic_frames_are_refused() {
         let mut t = demo_traj();
         t.frames[1].pbc = [true, true, false];
-        let err = write_deepmd_npy(&t, &out_dir("ferro_dp_slab")).unwrap_err().to_string();
+        let err = write_deepmd_npy(&t, &crate::testutil::fresh_dir("ferro_dp_slab")).unwrap_err().to_string();
         assert!(err.contains("frame 1") && err.contains("some axes only"), "{err}");
         // Non-periodic along all three axes still writes nopbc
         let mut t = demo_traj();
         for f in &mut t.frames { f.pbc = [false; 3]; }
-        let d = out_dir("ferro_dp_nopbc_all");
+        let d = crate::testutil::fresh_dir("ferro_dp_nopbc_all");
         write_deepmd_npy(&t, &d).unwrap();
         assert!(d.join("nopbc").exists());
     }

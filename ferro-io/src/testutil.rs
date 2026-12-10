@@ -15,6 +15,15 @@ pub(crate) fn tmp_path(name: &str) -> PathBuf {
     dir.join(name)
 }
 
+/// [`tmp_path`]`(name)` as a new, empty directory: whatever an earlier run left there is
+/// removed. The one way a test gets a directory of its own (review 2026-12-09 E3-11).
+pub(crate) fn fresh_dir(name: &str) -> PathBuf {
+    let dir = tmp_path(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
 /// Writes `content` to [`tmp_path`]`(name)` and returns the path.
 pub(crate) fn write_tmp(name: &str, content: &str) -> PathBuf {
     let path = tmp_path(name);

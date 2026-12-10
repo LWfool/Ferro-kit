@@ -37,8 +37,6 @@ pub fn write_extxyz_with(
     // for every frame before the file is created, so a refusal leaves no half-written file
     type Columns = (bool, bool, bool, Option<(&'static str, Matrix3<f64>)>);
     let columns: Vec<Columns> = trajectory.frames.iter().enumerate().map(|(fi, frame)| {
-        let n = frame.n_atoms();
-        let count = |has: fn(&ferro_core::AtomRef) -> bool| frame.atoms().filter(|a| has(a)).count();
         // Only ever one key: two keys are two facts that may contradict each other (the reader
         // cross-checks them for that reason), so there is no call to produce such a file.
         //   stress= is ASE's convention (positive = tension), hence negated
@@ -54,17 +52,17 @@ pub fn write_extxyz_with(
                 Some(("virial", v))
             }
         };
+        // The per-atom columns are split on blanks, by ASE and by this crate's reader:
+        // a label holding one would shift every column after it (review R2-8)
+        if let Some(l) = frame.atoms().filter_map(|a| a.label).find(|l| l.contains(char::is_whitespace)) {
+            bail!("frame {fi}: label '{l}' holds a blank, which the extxyz columns cannot carry");
+        }
         // The masses used go along; ASE's get_velocities and this repository's reader divide by them,
         // so the round trip is lossless.
         // Masses are written too without velocities when an atom carries an explicit one (an isotope,
         // a dump mass column), or converting would drop it;
         // atoms without one get the element's mass, so the column is always full. An element with
         // neither is an error (review A-3; it used to be written as 1 amu)
-        // The per-atom columns are split on blanks, by ASE and by this crate's reader:
-        // a label holding one would shift every column after it (review R2-8)
-        if let Some(l) = frame.atoms().filter_map(|a| a.label).find(|l| l.contains(char::is_whitespace)) {
-            bail!("frame {fi}: label '{l}' holds a blank, which the extxyz columns cannot carry");
-        }
         let has_mass = frame.velocities().is_some() || frame.atoms().any(|a| a.mass.is_some());
         if has_mass {
             for a in frame.atoms() {
@@ -73,8 +71,8 @@ pub fn write_extxyz_with(
         }
         Ok((
             has_mass,
-            super::partial_column("charge", count(|a| a.charge.is_some()), n, fi, drop_partial)?,
-            super::partial_column("magnetic moment", count(|a| a.magmom.is_some()), n, fi, drop_partial)?,
+            super::partial_column("charge", frame, |a| a.charge.is_some(), fi, drop_partial)?,
+            super::partial_column("magnetic moment", frame, |a| a.magmom.is_some(), fi, drop_partial)?,
             stress,
         ))
     }).collect::<Result<_>>()?;

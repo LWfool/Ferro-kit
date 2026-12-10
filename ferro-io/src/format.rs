@@ -612,10 +612,7 @@ mod tests {
     }
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = crate::testutil::tmp_path(&format!("ferro_format_{name}"));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
+        crate::testutil::fresh_dir(&format!("ferro_format_{name}"))
     }
 
     fn read_plain(path: &Path) -> Result<Trajectory> {

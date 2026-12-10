@@ -4,6 +4,7 @@
 //! `ferro-analysis`. Analysis code now only builds a `Table`; deciding what the bytes
 //! look like happens here.
 
+use std::borrow::Cow;
 use std::path::Path;
 use ferro_core::Table;
 use std::fs::File;
@@ -54,15 +55,25 @@ fn write_csv(table: &Table, path: &Path) -> Result<()> {
         }
     }
 
-    let names: Vec<String> = table.names().into_iter().map(escape).collect();
-    writeln!(w, "{}", names.join(","))?;
-
+    write_record(&mut w, table.names())?;
     for row in 0..table.n_rows() {
-        let cells: Vec<String> = table.cols.iter().map(|(_, c)| escape(&c.cell(row))).collect();
-        writeln!(w, "{}", cells.join(","))?;
+        write_record(&mut w, table.cols.iter().map(|(_, c)| c.cell(row)))?;
     }
 
     w.flush()?;
+    Ok(())
+}
+
+/// One CSV record: the fields escaped and written straight out, comma-separated. Every
+/// analysis table goes through here, so no per-row Vec and join (review 2026-12-09 E3-4).
+fn write_record<S: AsRef<str>>(w: &mut impl Write, fields: impl IntoIterator<Item = S>) -> Result<()> {
+    for (i, field) in fields.into_iter().enumerate() {
+        if i > 0 {
+            w.write_all(b",")?;
+        }
+        w.write_all(escape(field.as_ref()).as_bytes())?;
+    }
+    writeln!(w)?;
     Ok(())
 }
 
@@ -72,11 +83,11 @@ fn write_csv(table: &Table, path: &Path) -> Result<()> {
 /// in a file name or a failure message cannot shift every following column. `#` is
 /// quoted because the manual reads these files with `read_csv(comment="#")`, which
 /// would cut the row there, and `\r` because it ends a line as `\n` does (review R2-5).
-fn escape(s: &str) -> String {
+fn escape(s: &str) -> Cow<'_, str> {
     if s.contains([',', '"', '\n', '\r', '#']) {
-        format!("\"{}\"", s.replace('"', "\"\""))
+        Cow::Owned(format!("\"{}\"", s.replace('"', "\"\"")))
     } else {
-        s.to_string()
+        Cow::Borrowed(s)
     }
 }
 
