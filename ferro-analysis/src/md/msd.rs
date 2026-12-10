@@ -11,7 +11,7 @@
 //! Parallelism: per atom (each atom's three series are independent).
 
 use crate::check;
-use super::util::{par_map_in_order, select_atoms, unwrapped_series, Series};
+use super::util::{par_map_init_in_order, select_atoms, unwrapped_series, Series};
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
@@ -130,8 +130,7 @@ fn msd_sums(series: &Series, max_lag: usize) -> [Vec<f64>; 3] {
     // Summed in atom order, so the result does not depend on the thread count; a
     // parallel `reduce` grouped the float sum by the thread schedule (review R3-1)
     let mut sum = zero();
-    par_map_in_order(series, |atom| {
-            let (ac, x, s2) = &mut (plan.worker(), vec![0.0; n], vec![0.0; max_lag + 1]);
+    par_map_init_in_order(series, || (plan.worker(), vec![0.0; n], vec![0.0; max_lag + 1]), |(ac, x, s2), atom| {
             let mut out = zero();
             for (axis, raw) in atom.iter().enumerate() {
                 // MSD 与平移无关；减去均值让 S1 与 2·S2 的量级接近原子的活动范围，

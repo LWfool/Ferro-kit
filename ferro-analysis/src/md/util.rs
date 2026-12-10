@@ -4,6 +4,7 @@
 use ferro_core::{ChemError, Result};
 use ferro_core::{Cell, CubeData, Frame, PeriodicCell, Trajectory};
 use rayon::prelude::*;
+use std::sync::Mutex;
 use nalgebra::{Matrix3, Vector3};
 use ndarray::Array3;
 
@@ -59,6 +60,29 @@ pub(crate) fn par_map_in_order<T: Sync, R: Send>(
         let out: Vec<R> = chunk.par_iter().map(&map).collect();
         out.into_iter().for_each(&mut consume);
     }
+}
+
+/// [`par_map_in_order`] with a scratch state per thread, such as an FFT worker.
+///
+/// A state is taken from a pool shared by all batches and put back after each item, so
+/// a run builds at most one per thread; `map_init` inside each batch would build one per
+/// batch, and `init` per item cost an FFT plan clone and a `next_pow2(2N)` buffer per
+/// atom (review 2026-12-09 E4-2). `map` must not depend on what an earlier item left in
+/// the state.
+pub(crate) fn par_map_init_in_order<T: Sync, S: Send, R: Send>(
+    items: &[T],
+    init: impl Fn() -> S + Sync,
+    map: impl Fn(&mut S, &T) -> R + Sync,
+    mut consume: impl FnMut(R),
+) {
+    let pool = Mutex::new(Vec::new());
+    par_map_in_order(items, |item| {
+        let popped = pool.lock().unwrap().pop();
+        let mut state = popped.unwrap_or_else(&init);
+        let out = map(&mut state, item);
+        pool.lock().unwrap().push(state);
+        out
+    }, &mut consume);
 }
 
 /// Indices of the atoms of `frame` whose element is in `elements` (`None` = every atom).
@@ -304,6 +328,21 @@ mod tests {
     use super::*;
     use ferro_core::Atom;
     use nalgebra::Matrix3;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Results come in item order and the states are reused across batches: at most one
+    /// per thread, not one per item or per batch (review 2026-12-09 E4-2)
+    #[test]
+    fn par_map_init_in_order_keeps_order_and_builds_a_state_per_thread_at_most() {
+        let items: Vec<usize> = (0..1000).collect();
+        let built = AtomicUsize::new(0);
+        let mut seen = Vec::new();
+        par_map_init_in_order(&items, || { built.fetch_add(1, Ordering::Relaxed); vec![0usize; 4] },
+            |buf, &i| { buf.fill(i); buf.iter().sum::<usize>() / 4 }, |r| seen.push(r));
+        assert_eq!(seen, items);
+        let built = built.into_inner();
+        assert!((1..=rayon::current_num_threads()).contains(&built), "{built} states built");
+    }
 
     /// An empty element list says so, not "no atom of element  …" (review 2026-11-22 D7-10)
     #[test]

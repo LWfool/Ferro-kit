@@ -15,7 +15,7 @@
 //! Parallelism: per atom.
 
 use crate::check;
-use super::util::{par_map_in_order, select_atoms};
+use super::util::{par_map_init_in_order, select_atoms};
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
 
@@ -110,8 +110,7 @@ pub fn calc_vacf(traj: &Trajectory, params: &VacfParams) -> ferro_core::Result<V
     // Summed in atom order, so the result does not depend on the thread count; a
     // parallel `reduce` grouped the float sum by the thread schedule (review R3-1)
     let mut sums = zero();
-    par_map_in_order(&atom_indices, |&i| {
-            let (ac, x, s) = &mut (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]);
+    par_map_init_in_order(&atom_indices, || (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]), |(ac, x, s), &i| {
             let mut out = zero();
             for (axis, o) in out.iter_mut().enumerate() {
                 for (xk, f) in x.iter_mut().zip(&traj.frames) {

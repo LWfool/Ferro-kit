@@ -27,7 +27,7 @@
 //! Parallelism: per molecule.
 
 use crate::check;
-use super::util::{par_map_in_order, select_atoms};
+use super::util::{par_map_init_in_order, select_atoms};
 use rayon::prelude::*;
 use crate::neighbor::NeighborList;
 use ferro_core::{Table, Trajectory};
@@ -259,8 +259,7 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
     // parallel `reduce` grouped the float sum by the thread schedule (review R3-1)
     let units: Vec<usize> = (0..n_units).collect();
     let (mut sq, mut cnt) = zero();
-    par_map_in_order(&units, |&k| {
-            let (ac, x, s) = &mut (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]);
+    par_map_init_in_order(&units, || (plan.worker(), vec![0.0; n_frames], vec![0.0; max_lag + 1]), |(ac, x, s), &k| {
             let unit: Vec<Option<[f64; 3]>> = orient.iter().map(|step| {
                 let [a, b, c] = step[k];
                 let n2 = a * a + b * b + c * c;
