@@ -123,16 +123,16 @@ def read_all(paths):
     return [(Path(p), read(p)) for p in paths]
 
 
-def require(frames, columns, figure):
+def require(frames, columns, figure, hint=None):
     """Refuses a product without a column the figure reads, before ``labels.csv`` is written or a
     figure opened: the wrong table names itself instead of surfacing as a bare KeyError (review
-    2026-11-22 D7-3). net's ``NEEDS`` and sq's ``--weighting`` check are the same check, kept
-    apart for their messages: net names the table, sq says which run option left a column out."""
+    2026-11-22 D7-3). ``hint`` follows the missing columns in place of "is this a `ferro traj
+    <figure>` product?": net names its table, sq says which run option left a column out."""
     for path, df in frames:
         missing = set(columns) - set(df.columns)
         if missing:
             raise ferro.FerroError(f"{path}: the {figure} figure needs column(s) {', '.join(sorted(missing))}; "
-                                   f"is this a `ferro traj {figure}` product?")
+                                   f"{hint or f'is this a `ferro traj {figure}` product?'}")
 
 
 def read_header(path):

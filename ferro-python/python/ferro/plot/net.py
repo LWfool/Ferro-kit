@@ -561,9 +561,8 @@ def run_linkmap(frames, ctx, elements):
 
 RUN = {"qn": run_qn, "cn": run_cn, "bridge": run_bridge, "linkmap": run_linkmap}
 
-# Columns each figure reads; checked up front so the wrong table names itself
-# instead of surfacing as a bare KeyError deep inside a plot. common.require does the same
-# for gr / angle / msd; kept apart because this message names the ferro net table
+# Columns each figure reads; checked up front (common.require) so the wrong table names itself
+# instead of surfacing as a bare KeyError deep inside a plot
 NEEDS = {
     "qn": {"file", "former", "qn", "count"},
     "cn": {"file", "element", "cn", "count"},
@@ -588,11 +587,7 @@ def plot(inputs, table, outdir=None, suffix=None, elements=None):
         first.setdefault(Path(p).resolve(), p)
     with common.style():
         frames = common.read_all(first.values())
-        for p, df in frames:
-            missing = NEEDS[table] - set(df.columns)
-            if missing:
-                raise ferro.FerroError(f"{p}: '{table}' needs column(s) {', '.join(sorted(missing))}; "
-                                       "is this the right ferro net table?")
+        common.require(frames, NEEDS[table], table, hint="is this the right ferro net table?")
 
         # Group names show only with several csv side by side; with one csv the name falls back
         # to the whole stem and registering it would only clutter labels.csv

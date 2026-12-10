@@ -10,7 +10,6 @@ select the columns in pandas to look at them.
 """
 
 
-import ferro
 from ferro.plot import common
 
 # ── Settings: the quantities one changes ─────────────────────────────────────
@@ -73,13 +72,11 @@ def plot(inputs, outdir=None, suffix=None):
     with common.style():
         frames = common.read_all(inputs)
         # Before the context and the figure: a refused input writes no labels.csv and leaves
-        # no open figure behind (review of 753f240). common.require's check, kept apart for
-        # the --weighting hint
-        for path, df in frames:
-            for col, _ in CFG["panels"]:
-                if col not in df.columns:
-                    raise ferro.FerroError(
-                        f"{path} has no '{col}' column: that run's --weighting left it out; "
-                        "run it again with --weighting both")
+        # no open figure behind (review of 753f240). A table that is not an S(q) product at all
+        # is told so; only a missing total is put down to --weighting (review 2026-12-09 E7-1:
+        # a g(r) csv was told to rerun with --weighting both)
+        common.require(frames, {"file", "q"}, "sq")
+        common.require(frames, {col for col, _ in CFG["panels"]}, "sq",
+                       hint="that run's --weighting left it out; run it again with --weighting both")
         ctx = common.context(frames, outdir)
         return common.save(build_figure(frames, ctx), common.product_name("sq", suffix), outdir, ctx)

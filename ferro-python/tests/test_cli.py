@@ -421,7 +421,8 @@ def test_plot_gr_writes_figure_data_and_labels(tmp_path, monkeypatch, capsys):
 def test_plot_net_names_the_wrong_table(tmp_path, capsys):
     (tmp_path / "gr.csv").write_text(GR_CSV)
     assert cli.main(["plot", "net", "qn", "-i", str(tmp_path / "gr.csv"), "-o", str(tmp_path)]) == 1
-    assert "'qn' needs column(s) count, former, qn" in capsys.readouterr().err
+    assert "the qn figure needs column(s) count, former, qn; is this the right ferro net table?" \
+        in capsys.readouterr().err
 
 
 QN_CSV = """\
@@ -521,7 +522,8 @@ def test_plot_sq_draws_both_totals_and_names_a_missing_one(tmp_path, capsys):
         (tmp_path / "sq.csv").write_text("\n".join(lines) + "\n")
         open_before = plt.get_fignums()
         code, _, err = plot_run(tmp_path, ["sq", "-i", str(tmp_path / "sq.csv")], capsys)
-        assert code == 1 and f"no '{gone}' column" in err and "--weighting both" in err, err
+        assert code == 1 and f"needs column(s) {gone}; that run's --weighting" in err \
+            and "--weighting both" in err, err
         assert not (out / "labels.csv").exists() and plt.get_fignums() == open_before, "a refused run left traces"
 
 
@@ -564,7 +566,10 @@ def test_plot_gr_angle_msd_refuse_before_writing_labels(tmp_path, capsys):
         ([fig, "-i", str(tmp_path / "sq.csv")], f"the {fig} figure needs column(s)")
         for fig in ("gr", "angle", "msd")] + [
         (["msd", "-i", msd, "--components"], "needs column(s) msd_x, msd_y, msd_z"),
-        (["msd", "-i", msd], "[inputs]")]
+        (["msd", "-i", msd], "[inputs]"),
+        # A g(r) table is not put down to --weighting (review 2026-12-09 E7-1)
+        (["sq", "-i", str(tmp_path / "gr_all.csv")],
+         "the sq figure needs column(s) q; is this a `ferro traj sq` product?")]
     for args, want in cases:
         open_before = plt.get_fignums()
         code, out, err = plot_run(tmp_path, args, capsys)
