@@ -243,6 +243,14 @@ impl Frame {
     /// # Panics
     /// When `order` is not a permutation of `0..n_atoms`.
     pub fn permuted(&self, order: &[usize]) -> Frame {
+        self.permuted_onto(order, None)
+    }
+
+    /// [`Frame::permuted`] that puts the result on `table_of`'s site table instead of
+    /// building one, for a caller that knows the permuted table equals it:
+    /// `Trajectory::canonically_sorted` on a frame that shared its predecessor's table
+    /// (review 2026-12-09 E1-12). `None` builds the table, as `permuted` does.
+    pub(crate) fn permuted_onto(&self, order: &[usize], table_of: Option<&Frame>) -> Frame {
         let n = self.n_atoms();
         let mut seen = vec![false; n];
         assert!(
@@ -250,8 +258,16 @@ impl Frame {
             "permuted: the order is not a permutation of 0..{n}"
         );
         let pick = |v: &[Vector3<f64>]| order.iter().map(|&i| v[i]).collect::<Vec<_>>();
+        let sites = match table_of {
+            Some(g) => {
+                debug_assert!(order.iter().zip(g.sites.iter()).all(|(&i, s)| self.sites[i] == *s),
+                              "permuted_onto: the permuted table differs from the one given");
+                Arc::clone(&g.sites)
+            }
+            None => Arc::new(order.iter().map(|&i| self.sites[i].clone()).collect()),
+        };
         Frame {
-            sites: Arc::new(order.iter().map(|&i| self.sites[i].clone()).collect()),
+            sites,
             positions: pick(&self.positions),
             charges: self.charges.as_ref().map(|c| order.iter().map(|&i| c[i]).collect()),
             forces: self.forces.as_deref().map(pick),

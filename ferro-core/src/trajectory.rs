@@ -309,26 +309,32 @@ impl Trajectory {
     pub fn canonically_sorted(&self) -> Trajectory {
         // (element sequence, permutation), reused while consecutive frames keep the sequence
         let mut cached: Option<(Vec<&str>, Vec<usize>)> = None;
-        let frames = self
-            .frames
-            .iter()
-            .map(|f| {
+        let mut frames: Vec<Frame> = Vec::with_capacity(self.frames.len());
+        for (k, f) in self.frames.iter().enumerate() {
+            // A frame on its predecessor's site table has the predecessor's element
+            // sequence, so its permutation and its sorted table are the predecessor's
+            // too: no symbol comparison, no table copy (review 2026-12-09 E1-12)
+            let on_prev_table = k > 0 && f.shares_sites_with(&self.frames[k - 1]);
+            if !on_prev_table {
                 let elements = f.symbols();
                 if cached.as_ref().is_none_or(|(e, _)| *e != elements) {
                     let order = canonical_order(&elements);
                     cached = Some((elements, order));
                 }
-                let (_, order) = cached.as_ref().expect("cached above");
-                if order.iter().enumerate().all(|(i, &j)| i == j) {
-                    return f.clone();
-                }
+            }
+            let (_, order) = cached.as_ref().expect("cached above");
+            let sorted = if order.iter().enumerate().all(|(i, &j)| i == j) {
+                f.clone()
+            } else {
                 // Frame::permuted moves forces, velocities and charges with the atoms;
                 // energy, cell and stress do not depend on atom numbering
-                f.permuted(order)
-            })
-            .collect();
+                f.permuted_onto(order, on_prev_table.then(|| &frames[k - 1]))
+            };
+            frames.push(sorted);
+        }
         let mut out = Trajectory { frames, metadata: self.metadata.clone() };
-        // Each permuted frame got a site table of its own; equal ones are shared again
+        // Frames that did not share their predecessor's table got one of their own;
+        // equal ones are shared again
         out.share_sites();
         out
     }
@@ -412,6 +418,27 @@ mod tests {
             assert_eq!(f.positions()[0].x, 1.0, "frame {k}: the position of O did not come along");
             assert!((f.forces().unwrap()[0].x - 0.1).abs() < 1e-12, "frame {k}: the force of O did not come along");
         }
+    }
+
+    /// Frames that share one site table on input share one sorted table on output,
+    /// each with its own coordinates permuted (review 2026-12-09 E1-12).
+    #[test]
+    fn frames_on_one_table_share_one_sorted_table() {
+        let mut t = sort_input(&["Zn", "O", "Zn"]);
+        let mut f1 = t.frames[0].clone();
+        f1.positions_mut()[1].x = 7.0;
+        t.frames.push(f1.clone());
+        t.frames.push(f1);
+        assert!(t.frames[2].shares_sites_with(&t.frames[0]));
+
+        let s = t.canonically_sorted();
+        for (k, f) in s.frames.iter().enumerate() {
+            assert_eq!(f.symbols(), vec!["O", "Zn", "Zn"], "frame {k} is not in canonical order");
+            assert!(f.shares_sites_with(&s.frames[0]), "frame {k} has a table of its own");
+        }
+        assert_eq!(s.frames[0].positions()[0].x, 1.0);
+        assert_eq!(s.frames[1].positions()[0].x, 7.0, "frame 1: the position of O did not come along");
+        assert!((s.frames[2].forces().unwrap()[0].x - 0.1).abs() < 1e-12);
     }
 
     #[test]
