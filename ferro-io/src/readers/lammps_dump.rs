@@ -1,5 +1,6 @@
 use std::path::Path;
 use crate::Notice;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ferro_core::data::elements::by_symbol;
 use ferro_core::{Atom, Cell, Frame, Trajectory};
@@ -392,28 +393,34 @@ fn parse_frame(
         // underscore into element + label; a plain symbol without one passes as is. Without an element column the
         // typelabel column (LAMMPS type labels, set by labelmap) is used, split the same way
         let element_col = get_col("element");
-        let raw = element_col.or_else(|| get_col("typelabel"))
-            .and_then(|c| parts.get(c))
-            .map(|s| s.to_string())
+        let raw: Cow<str> = match element_col.or_else(|| get_col("typelabel")).and_then(|c| parts.get(c)) {
+            Some(&s) => Cow::Borrowed(s),
             // The header check guarantees a type column when element and typelabel are absent
-            .unwrap_or_else(|| format!("X{}", tp.expect("a type column, checked with the header")));
-        let (element, label) = match split_element_label(&raw) {
-            LabelSplit::Plain(e) => (e.to_string(), None),
-            LabelSplit::Split { element, label } => {
-                (element.to_string(), Some(label.to_string()))
-            }
-            LabelSplit::Unknown(s) => {
-                unknown_prefixes.insert(s.to_string());
-                (s.to_string(), None)
+            None => Cow::Owned(format!("X{}", tp.expect("a type column, checked with the header"))),
+        };
+        // Each distinct name is split and checked once; later atoms take the cached element
+        let element = match site_map.get(raw.as_ref()) {
+            Some(e) => e.clone(),
+            None => {
+                let element = match split_element_label(&raw) {
+                    LabelSplit::Plain(e) | LabelSplit::Split { element: e, .. } => e,
+                    LabelSplit::Unknown(s) => {
+                        unknown_prefixes.insert(s.to_string());
+                        s
+                    }
+                };
+                // Only the element column is held to symbol case: a typelabel is a force-field type by
+                // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written
+                if element_col.is_some() {
+                    super::util::check_symbol_case(element)
+                        .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
+                }
+                site_map.insert(raw.to_string(), element.to_string());
+                element.to_string()
             }
         };
-        // Only the element column is held to symbol case: a typelabel is a force-field type by
-        // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written. Checked once per name
-        if element_col.is_some() && !site_map.contains_key(&raw) {
-            super::util::check_symbol_case(&element)
-                .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
-        }
-        site_map.entry(raw).or_insert_with(|| element.clone());
+        // A split name keeps the whole string as its label; a plain or unknown one has none
+        let label = (element != raw).then(|| raw.into_owned());
 
         let pos = if scaled {
             origin + cell.fractional_to_cartesian(vec3(xyz)?)
