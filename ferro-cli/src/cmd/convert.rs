@@ -150,12 +150,9 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // Every product has its atoms in (Z, symbol) order, one block per element in
     // periodic-table order as in a POSCAR, so one system is written in the same atom
     // order whichever program it came from. The sort takes a permutation per frame:
-    // xyz and the like do not promise a constant atom order
-    let picked = Trajectory {
-        frames: indices.iter().map(|&i| traj.frames[i].clone()).collect(),
-        metadata: traj.metadata.clone(),
-    }
-    .canonically_sorted();
+    // xyz and the like do not promise a constant atom order. The picked frames are moved
+    // out, not copied: the input can run to GBs (review 2026-12-09 E6-2)
+    let picked = traj.into_subset(&indices).canonically_sorted();
 
     // One file when the format holds several frames, one per frame when it does not:
     // 20 frames to POSCAR can only be 20 files, so there is no switch to remember.
