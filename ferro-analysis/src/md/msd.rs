@@ -169,12 +169,15 @@ fn msd_sums(traj: &Trajectory, cells: &[Option<PeriodicCell>], atom_indices: &[u
 
 /// Computes the MSD, averaging each lag over all time origins.
 ///
-/// Returns `Err` if:
-/// - The trajectory has fewer than 2 frames
-/// - `max_lag` is outside `1 ..= n_frames − 1`
-/// - No atoms match the element filter
-/// - A periodic trajectory has a frame without a cell, or a singular cell
-/// - `fit_range` is invalid or selects fewer than 2 points
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
+/// - a parameter is out of range ([`MsdParams::validate`], `fit_range` included)
+/// - frames are repeated or unevenly spaced by their step numbers
+/// - the frames hold different atoms
+/// - `max_lag` is not within `1 ..= n_frames − 1`, which refuses fewer than 2 frames
+/// - no atom matches the element filter
+/// - some frames have a cell and others do not, or a cell is singular or not periodic on
+///   all three axes
+/// - `fit_range` selects fewer than 2 points of the curve, or a window without spread
 pub fn calc_msd(traj: &Trajectory, params: &MsdParams) -> ferro_core::Result<MsdResult> {
     params.validate()?;
     let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
@@ -321,10 +324,7 @@ impl MsdResult {
         v.push("unwrap   = TOR for periodic inputs: minimum image in the later frame's cell (Bullerjahn 2023)".to_string());
         v.push("axes     = Cartesian x/y/z; msd = msd_x + msd_y + msd_z".to_string());
         v.push(format!("dt       = {} fs", p.dt));
-        v.push(match &p.elements {
-            Some(els) => format!("elements = {}", els.join(" ")),
-            None => "elements = all".to_string(),
-        });
+        v.push(super::correlate::elements_meta_line("elements ", p.elements.as_deref()));
         match p.fit_range {
             Some((lo, hi)) => {
                 // as given: two decimals turned 0.125 into 0.12, a different window when copied

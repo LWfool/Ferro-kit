@@ -160,9 +160,17 @@ fn each_candidate(
 /// Computes C₂(t), or C₁(t) with `legendre: Legendre::P1` (see [`Legendre`]), averaging
 /// each lag over all valid (molecule, origin) pairs.
 ///
-/// Returns `Err` if the trajectory has fewer than 2 frames, `max_lag` is outside
-/// `1 ..= n_frames − 1`, no atom is of the center element or of the neighbor element, or no
-/// center has a neighbor within `rcut` in any frame.
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
+/// - a parameter is out of range ([`RotCorrParams::validate`])
+/// - frames are repeated or unevenly spaced by their step numbers
+/// - the frames hold different atoms
+/// - `max_lag` is not within `1 ..= n_frames − 1`, which refuses fewer than 2 frames
+/// - some frames have a cell and others do not, a cell is singular or not periodic on all
+///   three axes, or `rcut` exceeds a frame's minimum-image bound
+/// - no atom is of the center element, or none of the neighbor element
+/// - with `vector: Bond`, no center-neighbor bond lies within `rcut` in the first frame
+/// - no center has an orientation in any frame: no neighbor within `rcut`, or its bonds
+///   cancel (`vector: Sum`)
 pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Result<RotCorrResult> {
     params.validate()?;
     let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;

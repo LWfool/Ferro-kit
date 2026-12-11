@@ -15,7 +15,6 @@
 //! - 对每个原子计算 bounding-box，只遍历可能在 radius 内的 voxel
 
 use crate::check;
-use ferro_core::ChemError;
 use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
@@ -177,11 +176,7 @@ pub fn calc_cube_radius(
     params.validate()?;
     let (nx, ny, nz) = (params.nx, params.ny, params.nz);
 
-    // An empty trajectory is named as such: it used to be reported as "no frame has a
-    // periodic cell" (review 2026-10-30 A2-M2)
-    if traj.frames.is_empty() {
-        return Err(ChemError("trajectory is empty".into()));
-    }
+    // An empty trajectory is refused here too (check.rs)
     let pcs = check::all_periodic_cells(traj, Some(("radius", params.radius)))?;
     let ref_frame = &traj.frames[0];
     let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");

@@ -140,11 +140,13 @@ pub struct AngleResult {
 /// All possible center elements B and endpoint pairs (A, C) are considered
 /// automatically; no manual selection is needed.
 ///
-/// Returns `Err`, each with its own message, if:
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
 /// - a parameter is out of range ([`AngleParams::validate`])
 /// - the trajectory is empty
-/// - any frame is missing a cell
-/// - no valid angle triplets are found
+/// - a site label holds a `-`, which separates the names of a triplet
+/// - a frame has no cell or is not periodic on all three axes, a cell is singular, or the
+///   larger cutoff exceeds a frame's minimum-image bound
+/// - no triplet lies within the cutoffs and the angle window in any frame
 ///
 /// # Canonical key and counting convention
 /// For a given B center, its neighbors are enumerated as unordered pairs
@@ -201,29 +203,40 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
     };
     let cells = check::all_periodic_cells(traj, Some((rcut_name, max_rcut)))?;
 
-    // 并行逐帧计数：每个线程独立维护局部直方图，最后 reduce 合并
-    let init = || BTreeMap::<String, Vec<u64>>::new();
+    // Each atom's type is its index into `elements`, the types of every frame in canonical
+    // order: ordering two ends is comparing two integers, and a triplet is counted under three
+    // of them until the end — not a canonical_cmp element-table scan and a format! per angle
+    // (review R3-4). Built once here, not per frame (review 2026-12-10 F4-2)
+    let index: HashMap<&str, usize> = elements.iter().enumerate().map(|(k, t)| (t.as_str(), k)).collect();
+    // The cutoffs of the end types (lo, hi), lo <= hi in canonical order, as `rcut[lo][hi]`:
+    // low end -> rcut_ab, high end -> rcut_bc, decided once rather than per angle
+    let rcut: Vec<Vec<(f64, f64)>> = (0..elements.len()).map(|lo| (0..elements.len()).map(|hi| {
+        if lo == hi {
+            // With both ends of one type, which is "lo" follows the neighbour enumeration
+            // order; only the smaller of the two gives a reproducible result
+            let m = params.rcut_ab.min(params.rcut_bc);
+            (m, m)
+        } else {
+            match &params.ends {
+                // The caller named the triplet: --rcut-ab belongs to the end written first.
+                // A swap is needed only when the user's A lands on the hi end.
+                Some((ea, ec)) if elements[hi] == *ea && elements[lo] == *ec => (params.rcut_bc, params.rcut_ab),
+                _ => (params.rcut_ab, params.rcut_bc),
+            }
+        }
+    }).collect()).collect();
 
-    let total_hist: BTreeMap<String, Vec<u64>> = traj.frames.par_iter().zip(cells.par_iter())
+    // Counted per frame in parallel: each thread keeps its own histograms, merged at the end
+    let init = HashMap::<(usize, usize, usize), Vec<u64>>::new;
+
+    let by_type: HashMap<(usize, usize, usize), Vec<u64>> = traj.frames.par_iter().zip(cells.par_iter())
         .fold(init, |mut h, (frame, pc)| {
             let n = frame.n_atoms();
 
-            // 每帧构建 linked-cell list，将邻居搜索从 O(N²) 降至 O(N)
+            // A linked-cell list per frame takes the neighbour search from O(N²) to O(N)
             let cl = NeighborList::build(frame.positions(), pc, max_rcut)
                 .expect("checked against every frame's minimum-image bound at the entry");
-
-            // The frame's types in canonical order and each atom's index into them: ordering
-            // two ends is then comparing two integers, and a triplet is counted under three of
-            // them until the frame is done — not a canonical_cmp element-table scan and a
-            // format! per angle (review R3-4)
-            let keys: Vec<&str> = frame.atoms().map(|a| group_key(a, by)).collect();
-            let mut types = keys.clone();
-            types.sort_unstable();
-            types.dedup();
-            types.sort_by(|a, b| canonical_cmp(a, b));
-            let index: HashMap<&str, usize> = types.iter().enumerate().map(|(k, &t)| (t, k)).collect();
-            let ti: Vec<usize> = keys.iter().map(|k| index[k]).collect();
-            let mut local: HashMap<(usize, usize, usize), Vec<u64>> = HashMap::new();
+            let ti: Vec<usize> = frame.atoms().map(|a| index[group_key(a, by)]).collect();
 
             let mut neighbors = Vec::new();
             for b_idx in 0..n {
@@ -237,9 +250,7 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
                         let (a_idx, a_dist, a_vec) = neighbors[ai];
                         let (c_idx, c_dist, c_vec) = neighbors[ci];
 
-                        // 规范排序：低 Z 端 → rcut_ab，高 Z 端 → rcut_bc
-                        // 相同元素两端使用 min(rcut_ab, rcut_bc)
-                        // The same canonical_cmp order as canonical_triplet (`types` is sorted
+                        // The same canonical_cmp order as canonical_triplet (`elements` is sorted
                         // by it); otherwise which of two same-Z labels gets rcut_ab would
                         // follow neighbour order
                         let (a_t, c_t) = (ti[a_idx], ti[c_idx]);
@@ -249,25 +260,7 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
                             } else {
                                 (c_t, c_dist, c_vec, a_t, a_dist, a_vec)
                             };
-                        let (lo_elem, hi_elem) = (types[lo_t], types[hi_t]);
-
-                        let (rcut_lo, rcut_hi) = if lo_t == hi_t {
-                            // 两端同类型时谁被排成 lo 取决于邻居枚举顺序，
-                            // 只有取两者较小值才能给出可复现的结果
-                            let m = params.rcut_ab.min(params.rcut_bc);
-                            (m, m)
-                        } else {
-                            match &params.ends {
-                                // The caller named the triplet: --rcut-ab belongs to the end written first.
-                                // A swap is needed only when the user's A lands on the hi end.
-                                Some((ea, ec))
-                                    if hi_elem == ea.as_str() && lo_elem == ec.as_str() =>
-                                {
-                                    (params.rcut_bc, params.rcut_ab)
-                                }
-                                _ => (params.rcut_ab, params.rcut_bc),
-                            }
-                        };
+                        let (rcut_lo, rcut_hi) = rcut[lo_t][hi_t];
 
                         if lo_dist >= rcut_lo || hi_dist >= rcut_hi { continue; }
                         // A coincident atom (the neighbour list keeps d = 0) has no bond
@@ -286,15 +279,9 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
                         let bin = (((angle_deg - params.angle_min) / params.d_angle) as usize)
                             .min(n_bins - 1);
 
-                        local.entry((lo_t, ti[b_idx], hi_t)).or_insert_with(|| vec![0u64; n_bins])[bin] += 1;
+                        h.entry((lo_t, ti[b_idx], hi_t)).or_insert_with(|| vec![0u64; n_bins])[bin] += 1;
                     }
                 }
-            }
-            // lo 已是低 Z 端，canonical_triplet 确保与其他调用点的键一致
-            for ((lo_t, b_t, hi_t), counts) in local {
-                let key = canonical_triplet(types[lo_t], types[b_t], types[hi_t]);
-                let entry = h.entry(key).or_insert_with(|| vec![0u64; n_bins]);
-                for (x, y) in entry.iter_mut().zip(&counts) { *x += y; }
             }
             h
         })
@@ -305,6 +292,10 @@ pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result
             }
             a
         });
+    // lo is already the low end; canonical_triplet keeps the key the other call sites make
+    let total_hist: BTreeMap<String, Vec<u64>> = by_type.into_iter()
+        .map(|((lo_t, b_t, hi_t), counts)| (canonical_triplet(&elements[lo_t], &elements[b_t], &elements[hi_t]), counts))
+        .collect();
 
     if total_hist.is_empty() {
         return Err(ChemError(format!(

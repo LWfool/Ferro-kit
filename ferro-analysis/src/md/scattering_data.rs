@@ -17,7 +17,6 @@ type WkCoeff = (f64,f64, f64,f64, f64,f64, f64,f64, f64,f64, f64);
 
 /// Form factor table for Z = 0..=98.  Index 0 is unused (dummy zeros).
 /// Source: code2/coefficient.c (xcoeff/xcoeff.f via RMC++)
-#[allow(clippy::excessive_precision)]
 pub static WAASMAIER_KIRFEL: [WkCoeff; 99] = [
     // Z=0 unused
     (0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0,0.0, 0.0),

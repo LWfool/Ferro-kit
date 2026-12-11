@@ -187,9 +187,6 @@ struct Acc {
 /// or the per-type counts change between frames (review 2026-12-09 E4-17).
 pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrResult> {
     params.validate()?;
-    if traj.frames.is_empty() {
-        return Err(ChemError("trajectory is empty".into()));
-    }
 
     // The minimum-image bound is half the smallest interplanar spacing over all frames.
     // Beyond it the minimum image no longer finds every neighbour and the g(r) tail is
@@ -197,6 +194,7 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
     // so edge lengths would overstate the usable cutoff.
     let mut mic_max = f64::INFINITY;
     let mut volumes: Vec<f64> = Vec::with_capacity(traj.frames.len());
+    // An empty trajectory is refused here too (check.rs)
     let cells = check::all_periodic_cells(traj, None)?;
     for (frame, pc) in traj.frames.iter().zip(&cells) {
         mic_max = mic_max.min(pc.mic_bound());
@@ -217,7 +215,7 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
     // width actually used, never `params.dr`, the request
 
     // ── 分组类型列表（元素或位点标签），按 (Z, 字符串) 升序 ──────────────
-    let first_frame = &traj.frames[0]; // not empty: checked at the top
+    let first_frame = &traj.frames[0]; // not empty: all_periodic_cells refuses that
     let by = params.group_by;
     let types = sorted_types(first_frame, by)?;
     let n_types = types.len();
@@ -239,42 +237,9 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
         pair_lookup[j][i] = pidx;
     }
 
-    // ── 粒子数守恒校验 ───────────────────────────────────────────────────────
     // The normalisation takes N_A / N_B / N out of the sum as constants, which holds only
-    // when the particle numbers are the same in every frame. Unchecked, a trajectory joined
-    // from two systems computes garbage silently. It is also what lets the main loop index
-    // every atom's type by the first frame's types.
-    let count_types = |frame: &ferro_core::Frame| -> Vec<usize> {
-        let mut c = vec![0usize; n_types];
-        for atom in frame.atoms() {
-            if let Some(&ti) = type_idx.get(group_key(atom, by)) { c[ti] += 1; }
-        }
-        c
-    };
-    let first_counts = count_types(first_frame);
-    for (fi, frame) in traj.frames.iter().enumerate().skip(1) {
-        if frame.n_atoms() != first_frame.n_atoms() {
-            return Err(ChemError(format!(
-                "atom count changes across the trajectory (frame 0 has {}, frame {} has {}); \
-                 g(r) is normalised by a fixed particle number: analyse a stretch of frames \
-                 that keeps one",
-                first_frame.n_atoms(), fi, frame.n_atoms()
-            )));
-        }
-        if count_types(frame) != first_counts {
-            let way_out = match by {
-                GroupBy::Label => "site labels that change between frames (Q^n labels) hold for \
-                                   one frame at a time; select by element for several",
-                GroupBy::Element => "analyse a stretch of frames that keeps one composition",
-            };
-            return Err(ChemError(format!(
-                "per-type atom counts change at frame {fi}; g(r) is normalised by a fixed \
-                 particle number per type: {way_out}"
-            )));
-        }
-    }
-
-    let type_counts: Vec<f64> = first_counts.iter().map(|&c| c as f64).collect();
+    // when the particle numbers are the same in every frame
+    let first_counts = type_counts_per_frame(traj, &type_idx, by)?;
     let element_counts: BTreeMap<String, usize> = types
         .iter().cloned().zip(first_counts.iter().copied())
         .collect(); // every type comes from the first frame, so each count is at least 1
@@ -347,6 +312,86 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
         .map(|i| params.r_min + (i as f64 + 0.5) * dr)
         .collect();
 
+    let [gr_map, cn_map, rho_g_map] = normalise(&acc, &types, &first_counts, &pair_lookup, &r_centers, dr, n_frames);
+
+    Ok(GrResult {
+        r: r_centers,
+        gr: gr_map,
+        cn: cn_map,
+        rho_g: rho_g_map,
+        elements: types,
+        element_counts,
+        key_element,
+        group_by: by,
+        n_frames,
+        avg_volume,
+        volume_std,
+        rho,
+        r_max_used: r_max,
+        dr_used: dr,
+        params: params.clone(),
+    })
+}
+
+/// Each type's atom count, the same in every frame, or an error naming the frame that
+/// changes it.
+///
+/// The normalisation takes N_A / N_B / N out of the sum as constants, which holds only
+/// when the particle numbers are the same in every frame. Unchecked, a trajectory joined
+/// from two systems computes garbage silently. It is also what lets the main loop index
+/// every atom's type by the first frame's types.
+fn type_counts_per_frame(
+    traj: &Trajectory,
+    type_idx: &std::collections::HashMap<&str, usize>,
+    by: GroupBy,
+) -> ferro_core::Result<Vec<usize>> {
+    let first_frame = &traj.frames[0];
+    let count_types = |frame: &ferro_core::Frame| -> Vec<usize> {
+        let mut c = vec![0usize; type_idx.len()];
+        for atom in frame.atoms() {
+            if let Some(&ti) = type_idx.get(group_key(atom, by)) { c[ti] += 1; }
+        }
+        c
+    };
+    let first_counts = count_types(first_frame);
+    for (fi, frame) in traj.frames.iter().enumerate().skip(1) {
+        if frame.n_atoms() != first_frame.n_atoms() {
+            return Err(ChemError(format!(
+                "atom count changes across the trajectory (frame 0 has {}, frame {} has {}); \
+                 g(r) is normalised by a fixed particle number: analyse a stretch of frames \
+                 that keeps one",
+                first_frame.n_atoms(), fi, frame.n_atoms()
+            )));
+        }
+        if count_types(frame) != first_counts {
+            let way_out = match by {
+                GroupBy::Label => "site labels that change between frames (Q^n labels) hold for \
+                                   one frame at a time; select by element for several",
+                GroupBy::Element => "analyse a stretch of frames that keeps one composition",
+            };
+            return Err(ChemError(format!(
+                "per-type atom counts change at frame {fi}; g(r) is normalised by a fixed \
+                 particle number per type: {way_out}"
+            )));
+        }
+    }
+    Ok(first_counts)
+}
+
+/// g(r), CN(r) and ⟨ρ_f·g_f⟩ of every ordered pair of types, from the summed histograms
+/// (`acc`), the per-type atom counts and the frame count.
+fn normalise(
+    acc: &Acc,
+    types: &[String],
+    counts: &[usize],
+    pair_lookup: &[Vec<usize>],
+    r_centers: &[f64],
+    dr: f64,
+    n_frames: usize,
+) -> [BTreeMap<String, Vec<f64>>; 3] {
+    let nf = n_frames as f64;
+    let n_total = counts.iter().sum::<usize>() as f64;
+    let n_bins = r_centers.len();
     let pi4 = 4.0 * std::f64::consts::PI;
     let mut gr_map: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut cn_map: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -362,10 +407,11 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
     //   CN(A→B) = Σ_bins pair_mult·⟨count_AB⟩ / N_A, pair_mult = 2 for one type, 1 for two
     //   (each A-A pair is counted once, but is a neighbour of both its atoms)
     // S(q) 用的 ⟨ρ_f·g_f⟩：ρ_f = N/V_f 与 g_f ∝ V_f 相乘后体积消去，只剩纯计数
+    let n_types = types.len();
     for ti in 0..n_types {
         for tj in 0..n_types {
-            let n_a = type_counts[ti];
-            let n_b = type_counts[tj]; // both at least 1: the types come from the first frame
+            let n_a = counts[ti] as f64;
+            let n_b = counts[tj] as f64; // both at least 1: the types come from the first frame
 
             let pidx = pair_lookup[ti][tj];
             let same_type = ti == tj;
@@ -399,23 +445,7 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
         }
     }
 
-    Ok(GrResult {
-        r: r_centers,
-        gr: gr_map,
-        cn: cn_map,
-        rho_g: rho_g_map,
-        elements: types,
-        element_counts,
-        key_element,
-        group_by: by,
-        n_frames,
-        avg_volume,
-        volume_std,
-        rho,
-        r_max_used: r_max,
-        dr_used: dr,
-        params: params.clone(),
-    })
+    [gr_map, cn_map, rho_g_map]
 }
 
 // ─── 输出函数 ────────────────────────────────────────────────────────────────

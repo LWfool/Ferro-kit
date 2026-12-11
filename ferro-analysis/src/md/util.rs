@@ -8,12 +8,6 @@ use std::sync::Mutex;
 use nalgebra::{Matrix3, Vector3};
 use ndarray::Array3;
 
-/// A `range / step` quotient within this relative distance of a whole number counts as
-/// that number. One constant for every reader of "a whole number of steps" — `bins`,
-/// the S(q) sample count, `check::holds_a_bin` — so a later change cannot split them
-/// again (review R4-2 was such a split).
-pub(crate) const WHOLE_STEPS_TOL: f64 = 1e-9;
-
 /// The binning rule of every histogram analysis (CLAUDE.md's coding conventions require
 /// it; this comment is the spec): the bin count is `ceil((hi - lo) / step)` and the width actually used is `(hi - lo) / count`,
 /// so the last bin ends exactly at `hi` and no bin is wider than requested. A ratio
@@ -34,10 +28,10 @@ pub(crate) fn bins(lo: f64, hi: f64, step: f64) -> (usize, f64) {
     if ratio.is_nan() || ratio <= 0.0 {
         return (0, step);
     }
-    let n = (ratio - ratio * WHOLE_STEPS_TOL).ceil().max(1.0) as usize;
+    let n = (ratio - ratio * crate::check::WHOLE_STEPS_TOL).ceil().max(1.0) as usize;
     // A whole number of steps keeps the request as given: (hi - lo) / n would be one ulp
     // off (0.0020000000000000005)
-    if (ratio - n as f64).abs() <= ratio * WHOLE_STEPS_TOL {
+    if (ratio - n as f64).abs() <= ratio * crate::check::WHOLE_STEPS_TOL {
         return (n, step);
     }
     (n, (hi - lo) / n as f64)
@@ -271,35 +265,6 @@ fn unwrapped_frac_sum(frames: &[&Frame], n: usize, pc: &PeriodicCell) -> Vec<Vec
     sum
 }
 
-/// 时间相关分析的前提：帧等间隔、不重复。轨迹带步号（LAMMPS dump、CP2K、OUTCAR）时
-/// 逐帧核对；没有步号的格式无从查起，只能信调用方给的 `dt`。
-///
-/// 重启拼接的 dump 常把重启点写两次（同一个 TIMESTEP），或中途改过 dump 间隔；
-/// 全原点平均把每一对帧都当成 `lag × dt` 相隔，这两种情形都会静默算错。
-pub(crate) fn check_frame_spacing(traj: &Trajectory) -> Result<()> {
-    let steps: Option<Vec<i64>> = traj.frames.iter().map(|f| f.step).collect();
-    let Some(steps) = steps else { return Ok(()) };
-    let Some(first_gap) = steps.get(1).map(|s1| s1 - steps[0]) else { return Ok(()) };
-    for (k, &[prev, next]) in steps.array_windows().enumerate() {
-        let gap = next - prev;
-        if gap <= 0 {
-            return Err(ChemError(format!(
-                "frames {k} and {} have steps {prev} and {next}: duplicated or out-of-order frames \
-                 (a restart written twice?); remove them before a time-correlation analysis",
-                k + 1
-            )));
-        }
-        if gap != first_gap {
-            return Err(ChemError(format!(
-                "frames are not evenly spaced: step gap {first_gap} at the start, {gap} between \
-                 frames {k} and {} (steps {prev} → {next}); dt assumes one constant spacing",
-                k + 1
-            )));
-        }
-    }
-    Ok(())
-}
-
 /// Simple-cubic `n`x`n`x`n` test crystal with lattice constant `a`; the element of site
 /// (i, j, k) is `elems[(i + j + k) % elems.len()]`.
 #[cfg(test)]
@@ -424,27 +389,6 @@ mod tests {
     }
 
 
-
-    fn frames_with_steps(steps: &[i64]) -> Trajectory {
-        let mut t = Trajectory::new();
-        for &s in steps {
-            let mut f = Frame::new();
-            f.step = Some(s);
-            t.add_frame(f);
-        }
-        t
-    }
-
-    #[test]
-    fn test_frame_spacing() {
-        assert!(check_frame_spacing(&frames_with_steps(&[0, 100, 200, 300])).is_ok());
-        assert!(check_frame_spacing(&frames_with_steps(&[0])).is_ok(), "单帧无间隔可查");
-        assert!(check_frame_spacing(&Trajectory::from_frame(Frame::new())).is_ok(), "无步号的格式只能信调用方给的 dt");
-        let dup = format!("{:#}", check_frame_spacing(&frames_with_steps(&[0, 100, 100, 200])).unwrap_err());
-        assert!(dup.contains("frames 1 and 2") && dup.contains("duplicated"), "重启点写两次应点名帧，实际 {dup}");
-        let uneven = format!("{:#}", check_frame_spacing(&frames_with_steps(&[0, 100, 200, 400])).unwrap_err());
-        assert!(uneven.contains("not evenly spaced") && uneven.contains("frames 2 and 3"), "改过 dump 间隔应点名帧，实际 {uneven}");
-    }
 
     #[test]
     fn bins_round_up_and_end_on_the_upper_bound() {

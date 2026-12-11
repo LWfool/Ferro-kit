@@ -145,11 +145,7 @@ pub fn calc_cube_density(
     params.validate()?;
     let (nx, ny, nz) = (params.nx, params.ny, params.nz);
 
-    // An empty trajectory is named as such: it used to be reported as "no frame has a
-    // periodic cell" (review 2026-10-30 A2-M2)
-    if traj.frames.is_empty() {
-        return Err(ChemError("trajectory is empty".into()));
-    }
+    // An empty trajectory is refused here too (check.rs)
     let pcs = check::all_periodic_cells(traj, None)?;
     let ref_frame = &traj.frames[0];
     let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");

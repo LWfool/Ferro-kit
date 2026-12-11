@@ -13,6 +13,43 @@ fn fail(msg: String) -> Check {
     Err(ChemError(msg))
 }
 
+/// A `range / step` quotient within this relative distance of a whole number counts as
+/// that number. One constant for every reader of "a whole number of steps" — `bins`,
+/// the S(q) sample count, `check::holds_a_bin` — so a later change cannot split them
+/// again (review R4-2 was such a split).
+pub(crate) const WHOLE_STEPS_TOL: f64 = 1e-9;
+
+/// The precondition of a time-correlation analysis: frames evenly spaced, none repeated.
+/// Checked frame by frame when the trajectory carries step numbers (LAMMPS dump, CP2K,
+/// OUTCAR); a format without them cannot be checked, and the caller's `dt` is trusted.
+///
+/// A dump spliced at a restart often holds the restart frame twice (one TIMESTEP), or the
+/// dump interval changed midway; the all-origins average takes every pair of frames as
+/// `lag × dt` apart, and both cases compute wrong silently.
+pub(crate) fn frame_spacing(traj: &Trajectory) -> Check {
+    let steps: Option<Vec<i64>> = traj.frames.iter().map(|f| f.step).collect();
+    let Some(steps) = steps else { return Ok(()) };
+    let Some(first_gap) = steps.get(1).map(|s1| s1 - steps[0]) else { return Ok(()) };
+    for (k, &[prev, next]) in steps.array_windows().enumerate() {
+        let gap = next - prev;
+        if gap <= 0 {
+            return Err(ChemError(format!(
+                "frames {k} and {} have steps {prev} and {next}: duplicated or out-of-order frames \
+                 (a restart written twice?); remove them before a time-correlation analysis",
+                k + 1
+            )));
+        }
+        if gap != first_gap {
+            return Err(ChemError(format!(
+                "frames are not evenly spaced: step gap {first_gap} at the start, {gap} between \
+                 frames {k} and {} (steps {prev} → {next}); dt assumes one constant spacing",
+                k + 1
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// [`Trajectory::check_same_atoms`], saying why a time-correlation analysis needs it.
 pub(crate) fn same_atoms(traj: &Trajectory) -> Check {
     traj.check_same_atoms().map_err(|ChemError(m)| {
@@ -93,7 +130,7 @@ pub(crate) fn at_least_one_if_given(name: &str, n: Option<usize>) -> Check {
 /// Within a relative 1e-9, as `md::util::bins` reads a whole number of steps: `0.3 - 0.2`
 /// is one `0.1` bin, not just short of one.
 pub(crate) fn holds_a_bin(range: &str, lo: f64, hi: f64, step: &str, w: f64) -> Check {
-    if (hi - lo) / w >= 1.0 - crate::md::util::WHOLE_STEPS_TOL { return Ok(()); }
+    if (hi - lo) / w >= 1.0 - WHOLE_STEPS_TOL { return Ok(()); }
     fail(format!("{range} [{lo}, {hi}] is narrower than one {step} = {w} bin"))
 }
 
@@ -156,11 +193,16 @@ pub(crate) fn within_mic_bound<'a>(
     Ok(())
 }
 
-/// [`periodic_cells`] for an analysis that needs a cell in every frame.
+/// [`periodic_cells`] for an analysis that needs a cell in every frame, and at least one frame.
 pub(crate) fn all_periodic_cells(
     traj: &Trajectory,
     cutoff: Option<(&str, f64)>,
 ) -> ferro_core::Result<Vec<PeriodicCell>> {
+    // An empty trajectory is named as such, here for every caller (review 2026-12-10 F4-4); it
+    // used to be reported as "no frame has a periodic cell" (review 2026-10-30 A2-M2)
+    if traj.frames.is_empty() {
+        return Err(ChemError("trajectory is empty".into()));
+    }
     periodic_cells(traj, cutoff)?.into_iter().enumerate().map(|(i, c)| c.ok_or_else(|| {
         ChemError(format!("all frames must have a periodic cell (frame {i} has none)"))
     })).collect()
@@ -169,6 +211,29 @@ pub(crate) fn all_periodic_cells(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferro_core::Frame;
+
+    fn frames_with_steps(steps: &[i64]) -> Trajectory {
+        let mut t = Trajectory::new();
+        for &s in steps {
+            let mut f = Frame::new();
+            f.step = Some(s);
+            t.add_frame(f);
+        }
+        t
+    }
+
+    #[test]
+    fn test_frame_spacing() {
+        assert!(frame_spacing(&frames_with_steps(&[0, 100, 200, 300])).is_ok());
+        assert!(frame_spacing(&frames_with_steps(&[0])).is_ok(), "one frame has no spacing to check");
+        assert!(frame_spacing(&Trajectory::from_frame(Frame::new())).is_ok(), "without steps the caller's dt is trusted");
+        let dup = format!("{:#}", frame_spacing(&frames_with_steps(&[0, 100, 100, 200])).unwrap_err());
+        assert!(dup.contains("frames 1 and 2") && dup.contains("duplicated"), "a restart written twice names its frames: {dup}");
+        let uneven = format!("{:#}", frame_spacing(&frames_with_steps(&[0, 100, 200, 400])).unwrap_err());
+        assert!(uneven.contains("not evenly spaced") && uneven.contains("frames 2 and 3"), "a changed dump interval names its frames: {uneven}");
+    }
+
 
     #[test]
     fn test_nan_is_rejected_everywhere() {

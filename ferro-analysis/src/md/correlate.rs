@@ -110,6 +110,15 @@ pub(crate) fn lag_meta_line(key: &str, lag: Option<usize>) -> String {
     }
 }
 
+/// The file-header line of the element selection `key` (padded as for [`lag_meta_line`]):
+/// the elements tracked, or `all`. One wording for msd, vacf and vanhove (review 2026-12-10 F4-5).
+pub(crate) fn elements_meta_line(key: &str, elements: Option<&[String]>) -> String {
+    match elements {
+        Some(els) => format!("{key}= {}", els.join(" ")),
+        None => format!("{key}= all"),
+    }
+}
+
 /// The entry checks every time-correlation analysis makes, in one order so that a bad
 /// input gets the same first error from each: frame steps in order, the same atoms in
 /// every frame, then the lag (`lag_name` is the option the error names; at least 2
@@ -120,7 +129,7 @@ pub(crate) fn time_series_entry(
     lag_name: &str,
     lag: Option<usize>,
 ) -> ferro_core::Result<(usize, usize)> {
-    super::util::check_frame_spacing(traj)?;
+    crate::check::frame_spacing(traj)?;
     crate::check::same_atoms(traj)?;
     let n_frames = traj.n_frames();
     Ok((n_frames, resolve_max_lag(lag_name, n_frames, lag)?))

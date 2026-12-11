@@ -109,14 +109,16 @@ pub struct VanHoveResult {
 /// 3. Normalise: `p_r[i] = count[i] / (n_origins × n_atoms × dr)`; displacements outside
 ///    `[r_min, r_max)` stay in the denominator and are reported as `outside_fraction`.
 ///
-/// Returns `Err`, each with its own message, if:
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
 /// - a parameter is out of range ([`VanHoveParams::validate`])
-/// - the trajectory has fewer than 2 frames, or its frames hold different atoms
-/// - no atoms match the element filter
-/// - some frames have a cell and others do not
-///
-/// - `τ` is not within `1 ..= n_frames − 1` (as `--max-lag` is checked by the other
-///   time-correlation analyses; it used to be clamped to `n_frames − 1` without a word)
+/// - frames are repeated or unevenly spaced by their step numbers
+/// - the frames hold different atoms
+/// - `τ` is not within `1 ..= n_frames − 1`, which refuses fewer than 2 frames (as
+///   `--max-lag` is checked by the other time-correlation analyses; it used to be clamped
+///   to `n_frames − 1` without a word)
+/// - some frames have a cell and others do not, or a cell is singular or not periodic on
+///   all three axes
+/// - no atom matches the element filter
 pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Result<VanHoveResult> {
     params.validate()?;
     // The same rule as max-lag: None takes half the trajectory (n_frames - 1 would leave a
@@ -222,10 +224,7 @@ impl VanHoveResult {
             format!("r_min   = {} Ang", p.r_min),
             format!("r_max   = {} Ang", p.r_max),
             "unwrap  = TOR for periodic inputs: minimum image in the later frame's cell (Bullerjahn 2023)".to_string(),
-            match &p.elements {
-                Some(els) => format!("elements = {}", els.join(" ")),
-                None => "elements = all".to_string(),
-            },
+            super::correlate::elements_meta_line("elements ", p.elements.as_deref()),
         ]
     }
 }

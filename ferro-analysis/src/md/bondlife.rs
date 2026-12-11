@@ -212,9 +212,15 @@ pub fn lifetimes(c: &[f64], dt: f64) -> (f64, usize, f64) {
 
 /// Runs the bond-lifetime analysis.
 ///
-/// Returns `Err` if the trajectory has fewer than 2 frames, `max_lag` is outside
-/// `1 ..= n_frames − 1`, the thresholds are not `0 < r_bond ≤ r_break`, an element
-/// is absent, or no pair comes within `r_bond` in any frame.
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
+/// - a parameter is out of range ([`BondLifeParams::validate`]: `0 < r_bond ≤ r_break` among them)
+/// - frames are repeated or unevenly spaced by their step numbers
+/// - the frames hold different atoms
+/// - `max_lag` is not within `1 ..= n_frames − 1`, which refuses fewer than 2 frames
+/// - some frames have a cell and others do not, a cell is singular or not periodic on all
+///   three axes, or `r_break` (`r_bond` without one) exceeds a frame's minimum-image bound
+/// - no atom is of the center element, or none of the neighbor element
+/// - no pair comes within `r_bond` in any frame
 pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::Result<BondLifeResult> {
     params.validate()?;
     let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;

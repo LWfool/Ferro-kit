@@ -86,9 +86,13 @@ pub struct VacfResult {
 
 /// Computes the VACF, averaging each lag over all time origins.
 ///
-/// Returns `Err` if the trajectory has fewer than 2 frames, `max_lag` is outside
-/// `1 ..= n_frames − 1`, any frame lacks velocities, or no atom matches the
-/// element filter.
+/// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
+/// - a parameter is out of range ([`VacfParams::validate`])
+/// - frames are repeated or unevenly spaced by their step numbers
+/// - the frames hold different atoms
+/// - `max_lag` is not within `1 ..= n_frames − 1`, which refuses fewer than 2 frames
+/// - a frame has no velocities
+/// - no atom matches the element filter
 pub fn calc_vacf(traj: &Trajectory, params: &VacfParams) -> ferro_core::Result<VacfResult> {
     params.validate()?;
     let (n_frames, max_lag) = time_series_entry(traj, "max-lag", params.max_lag)?;
@@ -178,10 +182,7 @@ impl VacfResult {
             super::correlate::lag_meta_line("max lag   ", p.max_lag),
             "origins   = all: lag m averages frames - m origins (FFT)".to_string(),
             format!("dt        = {} fs", p.dt),
-            match &p.elements {
-                Some(els) => format!("elements  = {}", els.join(" ")),
-                None => "elements  = all".to_string(),
-            },
+            super::correlate::elements_meta_line("elements  ", p.elements.as_deref()),
             "units     = velocities Ang/fs; vacf Ang^2/fs^2; diffusion Ang^2/fs (x0.1 -> cm^2/s)".to_string(),
             "vacf_norm = vacf / vacf(0)".to_string(),
             "diffusion = (1/3) * running trapezoidal integral of vacf (Green-Kubo)".to_string(),
