@@ -1,9 +1,8 @@
 //! 分析绑定（g(r) / MSD）。返回 `dict[str, list[float]]`。
 
-use std::collections::HashMap;
-
-use ferro_analysis::{calc_gr, calc_msd, GrParams, GroupBy, MsdParams};
+use ferro_analysis::{calc_gr, calc_msd, sorted_keys, GrParams, GroupBy, MsdParams};
 use pyo3::prelude::*;
+use pyo3::types::{IntoPyDict, PyDict};
 
 use crate::pyerr;
 use crate::types::PyTrajectory;
@@ -26,7 +25,7 @@ fn gr_pair(
     r_max: f64,
     dr: f64,
     r_min: f64,
-) -> PyResult<HashMap<String, Vec<f64>>> {
+) -> PyResult<Py<PyDict>> {
     let mut res = run_gr(traj, by, r_max, dr, r_min)?;
     let key = format!("{a}-{b}");
     let g = res.gr.remove(&key).ok_or_else(|| {
@@ -36,11 +35,10 @@ fn gr_pair(
     })?;
     let cn = res.cn.remove(&key).expect("gr and cn have the same pairs");
 
-    let mut out: HashMap<String, Vec<f64>> = HashMap::new();
-    out.insert("r".to_string(), res.r);
-    out.insert(format!("{key}_gr"), g);
-    out.insert(format!("{key}_cn"), cn);
-    Ok(out)
+    // Built in this order, not from a HashMap, whose order changed from call to call and
+    // the columns of pd.DataFrame(...) with it (review 2026-12-10 F7-1)
+    let out = [("r".to_string(), res.r), (format!("{key}_gr"), g), (format!("{key}_cn"), cn)];
+    Python::attach(|py| Ok(out.into_py_dict(py)?.unbind()))
 }
 
 /// 全部有序配对的 g(r) 与 CN(r)（一次遍历算出所有对）。
@@ -55,18 +53,18 @@ fn gr_all(
     r_max: f64,
     dr: f64,
     r_min: f64,
-) -> PyResult<HashMap<String, Vec<f64>>> {
-    let res = run_gr(traj, by, r_max, dr, r_min)?;
+) -> PyResult<Py<PyDict>> {
+    let mut res = run_gr(traj, by, r_max, dr, r_min)?;
 
-    let mut out: HashMap<String, Vec<f64>> = HashMap::new();
-    out.insert("r".to_string(), res.r);
-    for (k, v) in res.gr {
-        out.insert(format!("{k}_gr"), v);
+    // "r", then each pair's gr and cn, pairs in the order of `ferro traj gr`'s columns: by Z,
+    // then symbol, of the centre and then the neighbour (gr and cn hold the same keys)
+    let mut out = vec![("r".to_string(), std::mem::take(&mut res.r))];
+    for k in sorted_keys(&res.gr) {
+        let (g, cn) = (res.gr.remove(&k), res.cn.remove(&k));
+        out.push((format!("{k}_gr"), g.expect("a key of gr")));
+        out.push((format!("{k}_cn"), cn.expect("gr and cn have the same pairs")));
     }
-    for (k, v) in res.cn {
-        out.insert(format!("{k}_cn"), v);
-    }
-    Ok(out)
+    Python::attach(|py| Ok(out.into_py_dict(py)?.unbind()))
 }
 
 /// `gr_pair` / `gr_all` 共用的计算入口。
@@ -100,23 +98,18 @@ fn run_gr(
 /// 默认值猜错时整条时间轴静默缩放。带步号的轨迹先查帧等间隔、不重复。
 #[pyfunction]
 #[pyo3(signature = (traj, dt, max_lag=None, elements=None))]
-fn msd(
-    py: Python<'_>,
+fn msd<'py>(
+    py: Python<'py>,
     traj: &PyTrajectory,
     dt: f64,
     max_lag: Option<usize>,
     elements: Option<Vec<String>>,
-) -> PyResult<HashMap<String, Vec<f64>>> {
+) -> PyResult<Bound<'py, PyDict>> {
     let params = MsdParams { max_lag, dt, elements, fit_range: None };
     let res = py.detach(|| calc_msd(&traj.inner, &params)).map_err(pyerr)?;
 
-    let mut out: HashMap<String, Vec<f64>> = HashMap::new();
-    out.insert("time".to_string(), res.time);
-    out.insert("msd".to_string(), res.msd);
-    out.insert("msd_x".to_string(), res.msd_x);
-    out.insert("msd_y".to_string(), res.msd_y);
-    out.insert("msd_z".to_string(), res.msd_z);
-    Ok(out)
+    [("time", res.time), ("msd", res.msd), ("msd_x", res.msd_x), ("msd_y", res.msd_y), ("msd_z", res.msd_z)]
+        .into_py_dict(py)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

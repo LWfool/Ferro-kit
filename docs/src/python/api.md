@@ -172,8 +172,11 @@ These return text for a calculation input; atoms are written in the order they a
 
 ## Analysis
 
-Analysis functions return `dict[str, list[float]]` (PyO3 converts the Rust
-`HashMap<String, Vec<f64>>` automatically — no NumPy dependency).
+Analysis functions return `dict[str, list[float]]` (no NumPy dependency) with a fixed
+key order, so `pd.DataFrame(d)` gets the same columns every run: the abscissa first
+(`"r"` or `"time"`), then the curves in the order listed below; `gr_all` gives each pair's
+`_gr` and `_cn` together, pairs in the column order of `ferro traj gr` (by atomic number, then
+symbol, of the centre and then the neighbour: `O-O`, `O-Ca`, `Ca-O`, `Ca-Ca`).
 
 ### `gr_pair(traj, a, b, by="element", r_max=10.005, dr=0.002, r_min=0.001)`
 ### `gr_all(traj, by="element", r_max=10.005, dr=0.002, r_min=0.001)`

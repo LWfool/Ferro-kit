@@ -34,6 +34,23 @@ def test_msd_keys_and_components():
         assert math.isclose(tot, x + y + z, rel_tol=1e-12, abs_tol=1e-12)
 
 
+def test_analysis_dicts_keep_one_key_order(tmp_path):
+    # The dicts were built from a Rust HashMap, whose order changes from call to call, and
+    # pd.DataFrame(d) with it (review 2026-12-10 F7-1)
+    t = ferro.read(str(NVT)).subset([0, 1, 2])
+    # gr_all's pairs come in the order of `ferro traj gr`'s columns, by Z: O before Ca, which
+    # plain string order puts the other way round (review of the F7-1 fix)
+    path = tmp_path / "cao.extxyz"
+    path.write_text('2\nLattice="10 0 0 0 10 0 0 0 10" Properties=species:S:1:pos:R:3 pbc="T T T"\n'
+                    "Ca 0 0 0\nO 2 0 0\n")
+    cao = ferro.read(path)
+    pairs = ["O-O", "O-Ca", "Ca-O", "Ca-Ca"]
+    for _ in range(5):
+        assert list(ferro.msd(t, dt=1.0)) == ["time", "msd", "msd_x", "msd_y", "msd_z"]
+        assert list(ferro.gr_pair(t, "P", "O", r_max=3.001)) == ["r", "P-O_gr", "P-O_cn"]
+        assert list(ferro.gr_all(cao, r_max=4.001)) == ["r"] + [f"{p}_{q}" for p in pairs for q in ("gr", "cn")]
+
+
 def test_interplanar_spacings_on_a_tilted_cell():
     # a along x, b at 60 degrees in the plane: the spacing between the planes normal to the
     # reciprocal vector of a is a·sin(60°), shorter than the edge
