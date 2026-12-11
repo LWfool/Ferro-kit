@@ -1,7 +1,7 @@
 //! File read / write bindings, through the format table of `ferro_io::format`
 //! (the same one `ferro convert` uses).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ferro_io::{AtomStyle, Format, LammpsUnits, ReadOptions, read_aimd, TableFormat};
 use ferro_core::Table;
@@ -67,7 +67,7 @@ fn check_read_options(
     parse_atom_style(atom_style)?;
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     for path in &paths {
-        check_fits(path, given, type_map.is_some(), atom_style, if cli { Wording::Cli } else { Wording::Python })?;
+        check_fits(Path::new(path), given, type_map.is_some(), atom_style, if cli { Wording::Cli } else { Wording::Python })?;
     }
     Ok(())
 }
@@ -82,18 +82,18 @@ enum Wording {
 
 /// The options that do not fit `path`, the format `given` or else the one its name declares;
 /// the Rust CLI's `io_dispatch::check_read_args`, in the words `wording` names.
-fn check_fits(path: &str, given: Option<Format>, type_map: bool, atom_style: Option<&str>, wording: Wording) -> PyResult<()> {
-    let by_name = given.or_else(|| Format::from_name(Path::new(path)));
+fn check_fits(path: &Path, given: Option<Format>, type_map: bool, atom_style: Option<&str>, wording: Wording) -> PyResult<()> {
+    let by_name = given.or_else(|| Format::from_name(path));
     if type_map && by_name != Some(Format::LammpsDump) {
         let name = match wording { Wording::Cli => "--type-map", Wording::Python => "type_map" };
-        return Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {path}")));
+        return Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {}", path.display())));
     }
     if atom_style.is_none() && by_name == Some(Format::LammpsData) {
         let how = match wording {
             Wording::Cli => "give its atom style with --atom-style atomic|charge|full",
             Wording::Python => "pass atom_style='atomic', 'charge' or 'full'",
         };
-        return Err(pyerr(format!("{path} is a LAMMPS data file: {how}")));
+        return Err(pyerr(format!("{} is a LAMMPS data file: {how}", path.display())));
     }
     Ok(())
 }
@@ -132,16 +132,15 @@ fn check_selection(
 #[pyo3(signature = (path, units = None, atom_style = None, type_map = None, format = None))]
 fn read(
     py: Python<'_>,
-    path: &str,
+    path: PathBuf,
     units: Option<&str>,
     atom_style: Option<&str>,
     type_map: Option<std::collections::BTreeMap<u32, String>>,
     format: Option<&str>,
 ) -> PyResult<PyTrajectory> {
-    let p = Path::new(path);
     let given = format.map(Format::from_label).transpose().map_err(pyerr)?;
     // Checked before reading, in Python's own words: the parameters are what is wrong
-    check_fits(path, given, type_map.is_some(), atom_style, Wording::Python)?;
+    check_fits(&path, given, type_map.is_some(), atom_style, Wording::Python)?;
     let options = ReadOptions {
         units: parse_units(units)?,
         atom_style: parse_atom_style(atom_style)?,
@@ -149,10 +148,10 @@ fn read(
     };
     // Reading is the long part; other Python threads run meanwhile
     let (traj, report) = py.detach(|| match given {
-        Some(f) => ferro_io::read_as(p, f, &options),
-        None => ferro_io::read(p, &options),
+        Some(f) => ferro_io::read_as(&path, f, &options),
+        None => ferro_io::read(&path, &options),
     }).map_err(pyerr)?;
-    emit_warnings(py, path, &report.warnings)?;
+    emit_warnings(py, &path.to_string_lossy(), &report.warnings)?;
     Ok(PyTrajectory::new(traj))
 }
 
@@ -175,7 +174,7 @@ fn read(
 fn write(
     py: Python<'_>,
     traj: &PyTrajectory,
-    path: &str,
+    path: PathBuf,
     format: Option<&str>,
     units: Option<&str>,
     drop_partial: bool,
@@ -185,11 +184,11 @@ fn write(
         Some(f) => {
             let fmt = Format::for_extension(f).map_err(pyerr)?;
             let numbers: Vec<usize> = (0..traj.inner.n_frames()).collect();
-            py.detach(|| ferro_io::write_numbered(&traj.inner, Path::new(path), fmt, &opts, &numbers))
+            py.detach(|| ferro_io::write_numbered(&traj.inner, &path, fmt, &opts, &numbers))
         }
-        None => py.detach(|| ferro_io::write(&traj.inner, Path::new(path), &opts)),
+        None => py.detach(|| ferro_io::write(&traj.inner, &path, &opts)),
     }.map_err(pyerr)?;
-    emit_warnings(py, path, &report.warnings)
+    emit_warnings(py, &path.to_string_lossy(), &report.warnings)
 }
 
 /// Reads a calculation output (VASP OUTCAR / vasprun.xml, CP2K single-point and MD
@@ -202,9 +201,9 @@ fn write(
 #[pyfunction]
 fn read_output(
     py: Python<'_>,
-    path: &str,
+    path: PathBuf,
 ) -> PyResult<(PyTrajectory, std::collections::BTreeMap<String, Py<PyAny>>)> {
-    let (traj, s) = py.detach(|| read_aimd(Path::new(path))).map_err(pyerr)?;
+    let (traj, s) = py.detach(|| read_aimd(&path)).map_err(pyerr)?;
     let mut stats = std::collections::BTreeMap::new();
     let mut put = |k: &str, v: Py<PyAny>| { stats.insert(k.to_string(), v); };
     put("format", s.format.name().into_py_any(py)?);
@@ -228,7 +227,7 @@ fn read_output(
 /// (Python's or numpy's) is refused.
 #[pyfunction]
 #[pyo3(signature = (path, columns, meta = Vec::new()))]
-fn write_table(path: &str, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Vec<String>) -> PyResult<()> {
+fn write_table(path: PathBuf, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Vec<String>) -> PyResult<()> {
     let mut table = Table::new();
     for line in meta {
         table.meta_line(line);
@@ -255,7 +254,7 @@ fn write_table(path: &str, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Vec<S
             return Err(pyerr(format!("column {name}: values must be all numbers or all strings")));
         }
     }
-    ferro_io::write_table(&table, Path::new(path), TableFormat::Csv).map_err(pyerr)
+    ferro_io::write_table(&table, &path, TableFormat::Csv).map_err(pyerr)
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

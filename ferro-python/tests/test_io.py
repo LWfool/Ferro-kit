@@ -9,6 +9,18 @@ import ferro
 from conftest import NVT
 
 
+def test_paths_are_taken_as_path_objects(tmp_path):
+    # They took str only: ferro.read(Path(...)) was a TypeError (review 2026-12-10 F7-2)
+    from conftest import FIXTURES
+    t = ferro.read(NVT).tail(1)
+    ferro.write(t, tmp_path / "one.extxyz")
+    assert len(ferro.read(tmp_path / "one.extxyz")) == 1
+    traj, _ = ferro.read_output(FIXTURES / "vasp651_sp" / "frame_0011" / "OUTCAR")
+    assert len(traj) == 1
+    ferro.write_table(tmp_path / "t.csv", [("x", [1.0, 2.0])])
+    assert (tmp_path / "t.csv").exists()
+
+
 @pytest.mark.parametrize("ext", ["data", "lmp", "lammps"])
 def test_lammps_extension_is_data_file(tmp_path, ext):
     t = ferro.read(str(NVT)).tail(1)
