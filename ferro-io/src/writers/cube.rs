@@ -17,7 +17,10 @@ pub fn write_cube(cube: &CubeData, path: &Path) -> Result<()> {
     let file = std::fs::File::create(path)
         .with_context(|| format!("cannot create {path_}"))?;
     let mut w = BufWriter::new(file);
-    write_cube_to(&mut w, cube).context("writing cube data")
+    write_cube_to(&mut w, cube).context("writing cube data")?;
+    // Dropping a BufWriter swallows the error of its last write: a full disk used to leave a
+    // truncated cube behind an Ok (review 2026-12-10 F3-G1)
+    w.flush().with_context(|| format!("writing {path_}"))
 }
 
 fn write_cube_to<W: Write>(w: &mut W, cube: &CubeData) -> Result<()> {
