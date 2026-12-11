@@ -25,6 +25,7 @@ use rayon::prelude::*;
 use crate::neighbor::NeighborList;
 use ferro_core::{Table, Trajectory};
 use ferro_core::ChemError;
+use std::collections::BTreeSet;
 
 use super::correlate::{cumulative_trapezoid, time_series_entry, AutocorrPlan};
 
@@ -243,10 +244,13 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
     // one element). A frame with a box searches a neighbour list, one without scans all
     let mut is_neighbor = vec![false; ref_frame.n_atoms()];
     for &j in &neighbors { is_neighbor[j] = true; }
-    let mut candidates: Vec<(usize, usize)> = (0..n_frames).into_par_iter().flat_map_iter(|k| {
-        let mut hit = Vec::new();
+    // Each rayon job folds its frames into one set, and the sets are merged: memory goes
+    // with the distinct pairs, not with frames x bonds as a Vec of every frame's hits did
+    // before one sort + dedup (review 2026-12-10 F4-G2). A BTreeSet iterates sorted, the
+    // order the series and the table below rely on
+    let candidates: Vec<(usize, usize)> = (0..n_frames).into_par_iter().fold(BTreeSet::new, |mut hit, k| {
         let mut take = |i: usize, j: usize| {
-            if i != j && !(same && j < i) && dist(k, i, j) <= r_bond { hit.push((i, j)); }
+            if i != j && !(same && j < i) && dist(k, i, j) <= r_bond { hit.insert((i, j)); }
         };
         match &cells[k] {
             Some(pc) => {
@@ -265,9 +269,7 @@ pub fn calc_bondlife(traj: &Trajectory, params: &BondLifeParams) -> ferro_core::
             },
         }
         hit
-    }).collect();
-    candidates.sort_unstable();
-    candidates.dedup();
+    }).reduce(BTreeSet::new, |mut a, mut b| { a.append(&mut b); a }).into_iter().collect();
     if candidates.is_empty() {
         return Err(ChemError(format!(
             "no {}-{} pair within r-bond = {r_bond} Å in any frame", params.center, params.neighbor)));
