@@ -11,3 +11,6 @@ ferro-core = { path = "../ferro-core" }
 nalgebra   = { workspace = true }
 rand       = { workspace = true }
 chacha20   = { workspace = true }
+
+[lints]
+workspace = true

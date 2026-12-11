@@ -115,9 +115,8 @@ fn process_frame(
     let mut voxels: HashMap<(usize, usize, usize), (f64, f64)> = HashMap::new();
 
     for (i, atom) in frame.atoms().enumerate() {
-        if let Some(elems) = &params.elements {
-            if !elems.iter().any(|e| e == atom.element) { continue; }
-        }
+        if let Some(elems) = &params.elements
+            && !elems.iter().any(|e| e == atom.element) { continue; }
         let frac = pc.to_fractional(atom.position);
         let (count, value_sum) = voxels.entry(voxel_idx(frac, nx, ny, nz)).or_insert((0.0, 0.0));
         match params.mode {

@@ -239,10 +239,9 @@ mod tests {
         let mut seen: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
         for line in text.lines() {
             let c: Vec<&str> = line.split_whitespace().collect();
-            if c.len() == 6 && c[0].parse::<usize>().is_ok() {
-                if let Some(prev) = seen.insert(c[2], c[1]) {
-                    assert_eq!(prev, c[1], "{} 的 type 编号在帧间变了", c[2]);
-                }
+            if c.len() == 6 && c[0].parse::<usize>().is_ok()
+                && let Some(prev) = seen.insert(c[2], c[1]) {
+                assert_eq!(prev, c[1], "{} 的 type 编号在帧间变了", c[2]);
             }
         }
         assert_eq!(seen.len(), 3, "三种名字各自一个稳定编号: {seen:?}");

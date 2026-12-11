@@ -9,12 +9,12 @@ members = [
     # ferro-python is deliberately not a member: it is its own workspace, built with
     # maturin (see docs/src/installation.md), so a plain `cargo build` needs no Python
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.4.0"
-edition = "2021"
-rust-version = "1.89"
+edition = "2024"
+rust-version = "1.100"
 authors = ["Wei LIU <whisper256136@gmail.com>"]
 license = "MIT"
 
@@ -38,6 +38,10 @@ rand = "0.10"
 chacha20 = { version = "0.10.1", default-features = false, features = ["rng"] }
 # 文件名模式展开（批处理输入索引）
 glob = "0.3"
+
+# Replaces grepping for dependencies no crate uses (Cargo 1.100)
+[workspace.lints.cargo]
+unused_dependencies = "warn"
 
 [profile.release]
 opt-level = 3        # 默认就是 3，最高优化

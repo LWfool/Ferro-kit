@@ -10,3 +10,6 @@ license.workspace = true
 # 版本只写 0.2 —— 它是 C 声明,不决定 glibc 下限。Windows 用不到它(宽度退回 COLUMNS / 80)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[lints]
+workspace = true

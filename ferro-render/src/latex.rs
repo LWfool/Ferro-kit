@@ -234,10 +234,9 @@ fn script(kind: char, arg: &str, word: bool) -> String {
     const SUP: &str = "0⁰1¹2²3³4⁴5⁵6⁶7⁷8⁸9⁹+⁺-⁻=⁼(⁽)⁾nⁿiⁱ°°";
     let table: Vec<char> = (if kind == '_' { SUB } else { SUP }).chars().collect();
     let map = |c: char| table.chunks(2).find(|p| p[0] == c).map(|p| p[1]);
-    if let Some(mapped) = arg.chars().map(map).collect::<Option<String>>() {
-        if !mapped.is_empty() && !word {
-            return mapped;
-        }
+    if let Some(mapped) = arg.chars().map(map).collect::<Option<String>>()
+        && !mapped.is_empty() && !word {
+        return mapped;
     }
     if arg.chars().count() == 1 {
         format!("{kind}{arg}")

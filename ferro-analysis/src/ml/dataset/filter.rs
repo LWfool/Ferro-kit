@@ -247,29 +247,24 @@ pub fn filter_frames(traj: &Trajectory, params: &FilterParams) -> ferro_core::Re
             let max_stress = f.stress.map(|s| peak(&mut s.iter().map(|x| x.abs())));
             let mut flags = 0;
             // NaN 与阈值比较恒假，单写 `m > 阈值` 会放它过去，须显式判坏
-            if params.f_max > 0.0 {
-                if let Some(m) = max_force {
-                    if m.is_nan() || m > params.f_max {
-                        flags |= Criterion::Force.bit();
-                    }
-                }
+            if params.f_max > 0.0
+                && let Some(m) = max_force
+                && (m.is_nan() || m > params.f_max) {
+                flags |= Criterion::Force.bit();
             }
-            if params.s_max > 0.0 {
-                if let Some(m) = max_stress {
-                    if m.is_nan() || m > params.s_max {
-                        flags |= Criterion::Stress.bit();
-                    }
-                }
+            if params.s_max > 0.0
+                && let Some(m) = max_stress
+                && (m.is_nan() || m > params.s_max) {
+                flags |= Criterion::Stress.bit();
             }
             let mut min_oo = None;
             let mut n_al6 = None;
             if let Some(cell) = cells.get(i) {
                 if params.oo_min > 0.0 {
                     let d = min_pair_distance(f, cell, "O", "O");
-                    if let Some(d) = d {
-                        if d.is_nan() || d < params.oo_min {
-                            flags |= Criterion::OoMin.bit();
-                        }
+                    if let Some(d) = d
+                        && (d.is_nan() || d < params.oo_min) {
+                        flags |= Criterion::OoMin.bit();
                     }
                     min_oo = d;
                 }

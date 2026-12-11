@@ -173,7 +173,7 @@ impl BaderResult {
         for (i, charge) in self.ionchg.iter().enumerate() {
             let vol = self.ionvol.get(i).copied().unwrap_or(0.0);
             let min_dist = self.nnion.iter().enumerate()
-                .filter(|(_, &nn)| nn == i)
+                .filter(|&(_, &nn)| nn == i)
                 .map(|(v, _)| self.iondist.get(v).copied().unwrap_or(f64::MAX))
                 .fold(f64::MAX, f64::min);
             let min_dist = if min_dist == f64::MAX { 0.0 } else { min_dist };
@@ -223,7 +223,7 @@ impl BaderResult {
         let nions = self.ionchg.len();
         for i in 0..nions {
             let vols: Vec<usize> = self.nnion.iter().enumerate()
-                .filter(|(_, &nn)| nn == i)
+                .filter(|&(_, &nn)| nn == i)
                 .map(|(v, _)| v + 1)
                 .collect();
             let line = vols.iter().map(|v| v.to_string()).collect::<Vec<_>>().join(" ");

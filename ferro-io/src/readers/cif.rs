@@ -535,9 +535,8 @@ fn parse_cif(input: &str) -> Result<Trajectory> {
     }
 
     let mut traj = Trajectory::new();
-    if let Some(name) = structs.first().map(|b| b.name.clone()) {
-        if !name.is_empty() { traj.metadata.title = Some(name); }
-    }
+    if let Some(name) = structs.first().map(|b| b.name.clone())
+        && !name.is_empty() { traj.metadata.title = Some(name); }
 
     for block in structs {
         let frame = block_to_frame(block)

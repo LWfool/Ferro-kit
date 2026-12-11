@@ -177,12 +177,10 @@ pub fn canonical_order<S: AsRef<str>>(elements: &[S]) -> Vec<usize> {
 pub fn symbol_to_z(symbol: &str) -> u8 {
     if let Some(e) = by_symbol(symbol) { return e.atomic_number; }
     let b = symbol.as_bytes();
-    if b.len() >= 2 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase() {
-        if let Some(e) = by_symbol(&symbol[..2]) { return e.atomic_number; }
-    }
-    if !b.is_empty() && b[0].is_ascii_uppercase() {
-        if let Some(e) = by_symbol(&symbol[..1]) { return e.atomic_number; }
-    }
+    if b.len() >= 2 && b[0].is_ascii_uppercase() && b[1].is_ascii_lowercase()
+        && let Some(e) = by_symbol(&symbol[..2]) { return e.atomic_number; }
+    if !b.is_empty() && b[0].is_ascii_uppercase()
+        && let Some(e) = by_symbol(&symbol[..1]) { return e.atomic_number; }
     255
 }
 

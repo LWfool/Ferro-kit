@@ -147,12 +147,11 @@ pub(crate) fn within_mic_bound<'a>(
 ) -> Check {
     let tightest = cells.map(|(i, c)| (i, c.mic_bound()))
         .reduce(|a, b| if b.1 < a.1 { b } else { a });
-    if let Some((i, bound)) = tightest {
-        if r > bound {
-            fail(format!(
-                "{name} {r:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell (frame {i})"
-            ))?;
-        }
+    if let Some((i, bound)) = tightest
+        && r > bound {
+        fail(format!(
+            "{name} {r:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell (frame {i})"
+        ))?;
     }
     Ok(())
 }

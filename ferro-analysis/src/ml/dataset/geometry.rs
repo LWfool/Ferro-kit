@@ -84,10 +84,9 @@ pub fn coordination_histogram(
 ) -> ferro_core::Result<Vec<(u32, usize)>> {
     let mut hist: std::collections::BTreeMap<u32, usize> = Default::default();
     for t in classify_with_cell(frame, cell, params)?.types {
-        if let AtomType::Former { elem: e, cn, .. } = t {
-            if e == elem {
-                *hist.entry(cn).or_default() += 1;
-            }
+        if let AtomType::Former { elem: e, cn, .. } = t
+            && e == elem {
+            *hist.entry(cn).or_default() += 1;
         }
     }
     Ok(hist.into_iter().collect())

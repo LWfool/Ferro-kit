@@ -103,10 +103,9 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
                     // (input_cp2k_subsys.F); `ELEMENT fe` used to be stored as `fe`
                     // (review 2026-11-13 C1-7)
                     let key = kv.first().map(|s| s.to_lowercase());
-                    if matches!(key.as_deref(), Some("element" | "element_symbol")) {
-                        if let Some(elem) = kv.get(1) {
-                            kind_map.insert(label.clone(), capitalize_symbol(elem));
-                        }
+                    if matches!(key.as_deref(), Some("element" | "element_symbol"))
+                        && let Some(elem) = kv.get(1) {
+                        kind_map.insert(label.clone(), capitalize_symbol(elem));
                     }
                 }
             }

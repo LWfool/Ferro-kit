@@ -1062,7 +1062,7 @@ mod tests {
     #[test]
     fn a_non_utf8_byte_in_a_log_names_its_line() {
         let mut bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/cp2k_sp_v61.out")).unwrap();
-        let at = bytes.iter().enumerate().filter(|(_, &c)| c == b'\n').nth(199).unwrap().0 + 1;
+        let at = bytes.iter().enumerate().filter(|&(_, &c)| c == b'\n').nth(199).unwrap().0 + 1;
         bytes.insert(at, 0xff);
         let path = tmp_dir("utf8").join("bad.out");
         std::fs::write(&path, &bytes).unwrap();

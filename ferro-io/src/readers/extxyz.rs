@@ -202,10 +202,9 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
         if all_forces.len() == n { frame.set_forces(Some(all_forces))?; }
         if all_vels.len() == n { frame.set_velocities(Some(all_vels))?; }
 
-        if traj.n_frames() == 0 {
-            if let Some(src) = kv.get("config_type").or_else(|| kv.get("comment")) {
-                traj.metadata.title = Some(src.clone());
-            }
+        if traj.n_frames() == 0
+            && let Some(src) = kv.get("config_type").or_else(|| kv.get("comment")) {
+            traj.metadata.title = Some(src.clone());
         }
         traj.add_frame(frame);
     }
@@ -529,10 +528,9 @@ fn parse_properties(spec: &str) -> Result<Vec<(String, usize)>> {
         let name = t[0].to_lowercase();
         let count: usize = t[2].parse().ok().filter(|&c| c > 0)
             .with_context(|| format!("column {name}: count {:?} is not a positive integer", t[2]))?;
-        if let Some(&(_, width)) = COLUMN_WIDTHS.iter().find(|(n, _)| *n == name) {
-            if count != width {
-                bail!("column {name}: count {count}, but {name} takes {width}");
-            }
+        if let Some(&(_, width)) = COLUMN_WIDTHS.iter().find(|(n, _)| *n == name)
+            && count != width {
+            bail!("column {name}: count {count}, but {name} takes {width}");
         }
         Ok((name, count))
     }).collect()

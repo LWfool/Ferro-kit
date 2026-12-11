@@ -274,11 +274,10 @@ fn number<T: std::str::FromStr>(text: &str, what: &str, at: u64) -> Result<T> {
 /// Turns the finished `<calculation>` into a frame, or counts why it cannot.
 fn finish(st: &mut State, traj: &mut Trajectory, stats: &mut AimdStats) {
     // 收敛靠推断:SCF 步数打满 NELM 就是没达到 EDIFF
-    if let Some(nelm) = st.nelm {
-        if st.n_scstep >= nelm {
-            stats.n_scf_failed += 1;
-            return;
-        }
+    if let Some(nelm) = st.nelm
+        && st.n_scstep >= nelm {
+        stats.n_scf_failed += 1;
+        return;
     }
     let n = st.elements.len();
     let (Some(cell), Some(energy)) = (st.cell, st.energy) else {

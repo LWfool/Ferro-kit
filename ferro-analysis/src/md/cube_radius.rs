@@ -120,9 +120,8 @@ fn process_frame(
     let radius2 = params.radius * params.radius;
 
     for atom in frame.atoms() {
-        if let Some(elems) = &params.elements {
-            if !elems.iter().any(|e| e == atom.element) { continue; }
-        }
+        if let Some(elems) = &params.elements
+            && !elems.iter().any(|e| e == atom.element) { continue; }
 
         // The atom's fractional coordinates, wrapped into [0, 1)
         let frac = cell.to_fractional(atom.position);

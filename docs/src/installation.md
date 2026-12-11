@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Rust 1.89+ (`rustup` recommended; nalgebra 0.35 needs it)
+- Rust 1.100+ (`rustup` recommended; the code is edition 2024)
 - Cargo (bundled with Rust)
 
 ## Build from Source

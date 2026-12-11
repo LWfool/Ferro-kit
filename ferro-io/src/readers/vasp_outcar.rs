@@ -136,37 +136,35 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
 
         // ── 帧锚点 ───────────────────────────────────────────────────────
         if line.contains("Iteration") {
-            if let Some((ionic, scf)) = iteration_numbers(&line) {
-                if scf == 1 {
-                    // An overflowed step number is the one after the last
-                    let ionic = ionic.unwrap_or_else(|| stats.steps.map_or(1, |(_, last)| last + 1));
-                    // 第一帧开始前把头部定下来
-                    if elements.is_empty() {
-                        elements = resolve_elements(&symbols, &counts)?;
-                    }
-                    finish(&mut pending, &mut traj, &mut stats, &elements);
-                    // 离子步倒退 = 又一段运行接在后面。VASP 重启通常另写一个
-                    // OUTCAR,但被 cat 到一起的文件在实际数据里很常见,而拼接处
-                    // 那一步往往是被中断的半帧
-                    if let Some((_, last)) = stats.steps {
-                        if ionic < last {
-                            stats.n_restarts += 1;
-                        }
-                    }
-                    stats.n_steps += 1;
-                    stats.steps = Some(match stats.steps {
-                        None => (ionic, ionic),
-                        Some((lo, _)) => (lo, ionic),
-                    });
-                    pending = Some(Pending { step: ionic, ..Default::default() });
-                    // A block the last step left half read ends here: its remaining rows would
-                    // be taken from this step (review 2026-12-10 F2-G2)
-                    want_cell = 0;
-                    cell_rows.clear();
-                    in_cell_block = false;
-                    want_atoms = 0;
-                    skip_before_atoms = 0;
+            if let Some((ionic, scf)) = iteration_numbers(&line)
+                && scf == 1 {
+                // An overflowed step number is the one after the last
+                let ionic = ionic.unwrap_or_else(|| stats.steps.map_or(1, |(_, last)| last + 1));
+                // 第一帧开始前把头部定下来
+                if elements.is_empty() {
+                    elements = resolve_elements(&symbols, &counts)?;
                 }
+                finish(&mut pending, &mut traj, &mut stats, &elements);
+                // 离子步倒退 = 又一段运行接在后面。VASP 重启通常另写一个
+                // OUTCAR,但被 cat 到一起的文件在实际数据里很常见,而拼接处
+                // 那一步往往是被中断的半帧
+                if let Some((_, last)) = stats.steps
+                    && ionic < last {
+                    stats.n_restarts += 1;
+                }
+                stats.n_steps += 1;
+                stats.steps = Some(match stats.steps {
+                    None => (ionic, ionic),
+                    Some((lo, _)) => (lo, ionic),
+                });
+                pending = Some(Pending { step: ionic, ..Default::default() });
+                // A block the last step left half read ends here: its remaining rows would
+                // be taken from this step (review 2026-12-10 F2-G2)
+                want_cell = 0;
+                cell_rows.clear();
+                in_cell_block = false;
+                want_atoms = 0;
+                skip_before_atoms = 0;
             }
             continue;
         }

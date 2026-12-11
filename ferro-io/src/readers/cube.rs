@@ -57,10 +57,9 @@ fn parse_header(content: &str) -> Result<ParsedCube> {
     let has_mo_list = f3[0] < 0.0;
     let n_atoms = f3[0].abs() as usize;
     // 第 5 个数（可省，默认 1）是每个格点的值数；多值 cube 交错存放，单张网格装不下
-    if let Some(&nval) = f3.get(4) {
-        if nval != 1.0 {
-            bail!("{nval} values per grid point (5th field of line 3); only single-valued cubes are supported");
-        }
+    if let Some(&nval) = f3.get(4)
+        && nval != 1.0 {
+        bail!("{nval} values per grid point (5th field of line 3); only single-valued cubes are supported");
     }
     // 原点（Bohr）
     let origin_bohr = Vector3::new(f3[1], f3[2], f3[3]);

@@ -272,10 +272,9 @@ fn group_by_directory(inputs: &[PathBuf]) -> Vec<Group> {
     // A group sitting at the ancestor itself would get an empty name and land in
     // `<-o>.db`, beside the `<-o>/` holding its siblings. One level up, every
     // group keeps a name and all of them nest under `-o`.
-    if order.len() > 1 && order.contains(&ancestor) {
-        if let Some(up) = ancestor.parent() {
-            ancestor = up.to_path_buf();
-        }
+    if order.len() > 1 && order.contains(&ancestor)
+        && let Some(up) = ancestor.parent() {
+        ancestor = up.to_path_buf();
     }
     by_dir
         .into_iter()
@@ -377,15 +376,14 @@ fn collect_group(
     // same frames. collect's rule is "files of one directory = segments of one run",
     // and following it would double the frame count silently: same composition, both
     // files readable, no other symptom
-    if let Some((first, fmt0)) = sniffed.first() {
-        if let Some((path, other)) = sniffed.iter().find(|(_, f)| f != fmt0) {
-            bail!(
-                "{} is {} but {} is {}. A run directory holds both, and they record \
-                 the same frames — concatenating them would double the dataset. \
-                 Narrow -i to one of the two",
-                first.display(), fmt0.name(), path.display(), other.name(),
-            );
-        }
+    if let Some((first, fmt0)) = sniffed.first()
+        && let Some((path, other)) = sniffed.iter().find(|(_, f)| f != fmt0) {
+        bail!(
+            "{} is {} but {} is {}. A run directory holds both, and they record \
+             the same frames — concatenating them would double the dataset. \
+             Narrow -i to one of the two",
+            first.display(), fmt0.name(), path.display(), other.name(),
+        );
     }
 
     // Sort by first step and check one composition (ferro-analysis); the report reads the

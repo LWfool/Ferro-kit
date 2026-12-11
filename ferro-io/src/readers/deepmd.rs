@@ -125,13 +125,12 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             ("force", &force, natoms * 3),
             ("virial", &virial, 9),
         ] {
-            if let Some(v) = arr {
-                if v.len() != nf * per_frame {
-                    bail!(
-                        "{}: {key}.npy holds {} values, expected {} for {nf} frame(s)",
-                        set.display(), v.len(), nf * per_frame
-                    );
-                }
+            if let Some(v) = arr
+                && v.len() != nf * per_frame {
+                bail!(
+                    "{}: {key}.npy holds {} values, expected {} for {nf} frame(s)",
+                    set.display(), v.len(), nf * per_frame
+                );
             }
         }
         if virial.is_some() && boxes.is_none() {
@@ -144,11 +143,10 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
         let zero_box = match &boxes {
             Some(b) => {
                 let zero: Vec<bool> = b.chunks(9).map(|r| r.iter().all(|&x| x == 0.0)).collect();
-                if let Some(k) = zero.iter().position(|&z| z) {
-                    if !nopbc {
-                        bail!("{}: frame {k}: box.npy is all zeros, but there is no nopbc marker; \
-                               a periodic cell cannot be zero", set.display());
-                    }
+                if let Some(k) = zero.iter().position(|&z| z)
+                    && !nopbc {
+                    bail!("{}: frame {k}: box.npy is all zeros, but there is no nopbc marker; \
+                           a periodic cell cannot be zero", set.display());
                 }
                 let this = zero.first().copied().unwrap_or(false);
                 if zero.iter().any(|&z| z != this) || system_zero_box.is_some_and(|z| z != this) {
@@ -159,17 +157,16 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             }
             None => false,
         };
-        if zero_box {
-            if let Some(v) = &virial {
-                if v.iter().any(|&x| x != 0.0) {
-                    bail!("{}: virial.npy with an all-zero box.npy, no volume to divide by", set.display());
-                }
-                let set_name = set.file_name().expect("set_dirs lists set.* by name").to_string_lossy();
-                warnings.push(Notice::warning(None, format!(
-                    "{set_name}/virial.npy is all zeros next to an all-zero box.npy (no cell) and was dropped"
-                )));
-                virial = None;
+        if zero_box
+            && let Some(v) = &virial {
+            if v.iter().any(|&x| x != 0.0) {
+                bail!("{}: virial.npy with an all-zero box.npy, no volume to divide by", set.display());
             }
+            let set_name = set.file_name().expect("set_dirs lists set.* by name").to_string_lossy();
+            warnings.push(Notice::warning(None, format!(
+                "{set_name}/virial.npy is all zeros next to an all-zero box.npy (no cell) and was dropped"
+            )));
+            virial = None;
         }
 
         for name in extra_keys(set)? {

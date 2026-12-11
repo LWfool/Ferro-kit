@@ -304,17 +304,15 @@ fn run_supercell(c: &SupercellCmd) -> Result<()> {
     if c.dims.is_none() && c.min_atoms.is_none() && c.min_length.is_none() {
         bail!("give the replicas (--dims NX NY NZ) or a size to reach (--min-atoms N, --min-length LEN)");
     }
-    if let Some(l) = c.min_length {
-        if !(l >= 0.0 && l.is_finite()) {
-            bail!("--min-length must be a finite number >= 0, got {l}");
-        }
+    if let Some(l) = c.min_length
+        && !(l >= 0.0 && l.is_finite()) {
+        bail!("--min-length must be a finite number >= 0, got {l}");
     }
 
     // find_supercell_dims refuses it too, but only after the input is read
-    if let Some(n) = c.min_atoms {
-        if n > MAX_SUPERCELL_ATOMS {
-            bail!("--min-atoms must be at most {MAX_SUPERCELL_ATOMS}, got {n}");
-        }
+    if let Some(n) = c.min_atoms
+        && n > MAX_SUPERCELL_ATOMS {
+        bail!("--min-atoms must be at most {MAX_SUPERCELL_ATOMS}, got {n}");
     }
 
     one_input("supercell", &c.input, &c.read, &c.out, c.dry_run, |first| {

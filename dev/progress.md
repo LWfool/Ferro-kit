@@ -15,7 +15,7 @@
 | ferro-cli（lib 145 + bin 8 + 集成 49） | 202 |
 
 版本号 **0.4.0**（workspace 统一；ferro-python 已同步；**2026-10-17 发版，tag `v0.4.0`**）。
-`rust-version = 1.89` 自 0.3.6 起声明（依赖树最高要求，nalgebra 0.35）。
+`rust-version = 1.100`、edition 2024（2026-12-11 审查 2026-12-10 D1 升级；此前 1.89 自 0.3.6 起声明，为依赖树最高要求 nalgebra 0.35）。
 各版本批次、破坏性改动、锚点 tag 见 `overview.md`。
 
 ## tests/ 的 fixture
