@@ -131,37 +131,19 @@ pub fn write_deepmd_npy_bounds(
         bail!("set boundaries cover {covered} frame(s) but the trajectory holds {nf}");
     }
 
-    // 逐项先在整条轨迹上摊平，再按 set 边界切片写出
-    let mut arrays: Vec<(&str, Vec<f64>, usize)> = Vec::new();
-
-    let coord = frames.iter().flat_map(|f| f.positions().iter().flat_map(|p| [p.x, p.y, p.z])).collect();
-    arrays.push(("coord", coord, natoms * 3));
-
-    if has_cell {
-        let mut boxes = Vec::with_capacity(nf * 9);
-        for f in frames {
-            boxes.extend_from_slice(&matrix3_row_major(&f.cell.as_ref().expect("has_cell: every frame has one").matrix));
-        }
-        arrays.push(("box", boxes, 9));
-    }
-
+    // Checked over the whole trajectory before anything is written; kept are only what a
+    // frame holds a few numbers of (energy, virial) or a borrow of (its forces). The arrays
+    // themselves are flattened set by set below (review 2026-12-10 F3-7)
     // 逐项要么全帧都有要么全帧都无：半有半无地补零会把「没算」写成「算出来是 0」
-    if let Some(energies) = all_or_none(frames.iter().map(|f| f.energy), "energy")? {
-        arrays.push(("energy", energies, 1));
-    }
-    if let Some(force_frames) = all_or_none(frames.iter().map(|f| f.forces()), "forces")? {
-        // check_same_atoms above, and set_forces keeps one force per atom
-        let force = force_frames.iter().flat_map(|fs_| fs_.iter().flat_map(|v| [v.x, v.y, v.z])).collect();
-        arrays.push(("force", force, natoms * 3));
-    }
+    let energies = all_or_none(frames.iter().map(|f| f.energy), "energy")?;
+    // check_same_atoms above, and set_forces keeps one force per atom
+    let forces = all_or_none(frames.iter().map(|f| f.forces()), "forces")?;
     // Frame::virial refuses a stress without a cell, or with a zero-volume one (review
     // 2026-11-06 A3-9: this writer used to refuse the first on its own)
     let virials = frames.iter().enumerate()
         .map(|(i, f)| f.virial().with_context(|| format!("frame {i}")))
         .collect::<Result<Vec<_>>>()?;
-    if let Some(virials) = all_or_none(virials.into_iter(), "stress")? {
-        arrays.push(("virial", virials.iter().flat_map(matrix3_row_major).collect(), 9));
-    }
+    let virials = all_or_none(virials.into_iter(), "stress")?;
 
     // Every refusal above comes before the directory is touched: clearing the old set.* first used
     // to leave a rejected rewrite with nothing but type.raw
@@ -203,13 +185,24 @@ pub fn write_deepmd_npy_bounds(
         let set_dir = dir.join(format!("set.{i:03}"));
         fs::create_dir_all(&set_dir)
             .with_context(|| format!("cannot create {}", set_dir.display()))?;
-        for (name, data, per_frame) in &arrays {
-            save2d(
-                &set_dir.join(format!("{name}.npy")),
-                &data[lo * per_frame..hi * per_frame],
-                hi - lo,
-                *per_frame,
-            )?;
+        // One array of one set at a time, each dropped once saved: the coordinates and forces
+        // of the whole trajectory used to be copied out in full before the first set
+        let set = &frames[lo..hi];
+        let npy = |name: &str| set_dir.join(format!("{name}.npy"));
+        let rows = hi - lo;
+        save2d(&npy("coord"), rows, natoms * 3, set.iter().flat_map(|f| f.positions().iter().flat_map(|p| [p.x, p.y, p.z])))?;
+        if has_cell {
+            save2d(&npy("box"), rows, 9, set.iter()
+                .flat_map(|f| matrix3_row_major(&f.cell.as_ref().expect("has_cell: every frame has one").matrix)))?;
+        }
+        if let Some(energies) = &energies {
+            save2d(&npy("energy"), rows, 1, energies[lo..hi].iter().copied())?;
+        }
+        if let Some(forces) = &forces {
+            save2d(&npy("force"), rows, natoms * 3, forces[lo..hi].iter().flat_map(|fs_| fs_.iter().flat_map(|v| [v.x, v.y, v.z])))?;
+        }
+        if let Some(virials) = &virials {
+            save2d(&npy("virial"), rows, 9, virials[lo..hi].iter().flat_map(matrix3_row_major))?;
         }
     }
 
@@ -259,9 +252,13 @@ fn all_or_none<T>(it: impl Iterator<Item = Option<T>>, what: &str) -> Result<Opt
     }
 }
 
-// Vec -> 二维视图（零拷贝，from_shape 恒为 C 行序）-> .npy
-fn save2d(path: &Path, data: &[f64], rows: usize, cols: usize) -> Result<()> {
-    let view = ArrayView2::from_shape((rows, cols), data)
+// values -> Vec -> 二维视图（零拷贝，from_shape 恒为 C 行序）-> .npy
+// The Vec is sized up front: a flat_map has no size hint, and collecting it doubled the
+// buffer as it grew, the old and the new one held at once (review 2026-12-10 F3-7)
+fn save2d(path: &Path, rows: usize, cols: usize, values: impl IntoIterator<Item = f64>) -> Result<()> {
+    let mut data = Vec::with_capacity(rows * cols);
+    data.extend(values);
+    let view = ArrayView2::from_shape((rows, cols), data.as_slice())
         .with_context(|| format!("{} : {rows}x{cols} does not match {} values", path.display(), data.len()))?;
     write_npy(path, &view).with_context(|| format!("cannot write {}", path.display()))?;
     Ok(())
