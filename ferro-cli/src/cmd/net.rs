@@ -292,10 +292,9 @@ fn export_labelled(
 ) -> Result<()> {
     let path = out.join(&batch::product_name(&["network", "types", label], out.suffix.as_deref(), fmt.ext()));
     // As convert: the --units the input was read with; without one, frames with velocities or
-    // forces are refused by the writer. Both formats are multi-frame: one file, numbers unused
-    let numbers: Vec<usize> = (0..out_traj.n_frames()).collect();
+    // forces are refused by the writer. Both formats are multi-frame: one file, no numbers
     crate::outpath::claim(&path);
-    let report = write_numbered(out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, &numbers)?;
+    let report = write_numbered(out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, None)?;
     // The dump writer names the labels it drops (review of 634b50e: net counted them a second time)
     crate::report::notices(&path, &report.warnings);
     outln!("        traj -> {}", path.display());

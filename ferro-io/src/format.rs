@@ -396,12 +396,12 @@ pub struct WriteReport {
 /// written. A format that holds one structure gets one file per frame,
 /// `conf.cif` -> `conf_0000.cif`, `conf_0001.cif`, ...
 pub fn write(traj: &Trajectory, path: &Path, opts: &WriteOptions) -> Result<WriteReport> {
-    let numbers: Vec<usize> = (0..traj.n_frames()).collect();
-    write_numbered(traj, path, Format::for_output(path)?, opts, &numbers)
+    write_numbered(traj, path, Format::for_output(path)?, opts, None)
 }
 
-/// [`write()`] in a given `format`, naming the per-frame files by `numbers` instead of
-/// by position — `ferro convert` numbers them by the frame they came from in the input.
+/// [`write()`] in a given `format`. `numbers`, one per frame, name the per-frame files
+/// instead of their position (`None`): `ferro convert` numbers them by the frame they came
+/// from in the input. A format holding every frame in one file uses neither.
 ///
 /// The format is given, not read off `path`: the caller already has it (`--format-out`,
 /// Python `write(format=)`); [`write()`] is the call that takes it from the name.
@@ -410,7 +410,7 @@ pub fn write_numbered(
     path: &Path,
     format: Format,
     opts: &WriteOptions,
-    numbers: &[usize],
+    numbers: Option<&[usize]>,
 ) -> Result<WriteReport> {
     // Checked once here for every format (review 2026-11-06 A3-13)
     if traj.n_frames() == 0 {
@@ -421,7 +421,19 @@ pub fn write_numbered(
         write_one(traj, path, format, opts)?;
         return Ok(WriteReport { files: vec![path.to_path_buf()], warnings });
     }
-    assert_eq!(numbers.len(), traj.n_frames(), "one number per frame");
+    // By position unless given: callers writing one file no longer make up numbers for it
+    // (review 2026-12-10 F3-2)
+    let by_position: Vec<usize>;
+    let numbers = match numbers {
+        Some(given) => {
+            assert_eq!(given.len(), traj.n_frames(), "one number per frame");
+            given
+        }
+        None => {
+            by_position = (0..traj.n_frames()).collect();
+            &by_position
+        }
+    };
     // Each frame goes to `<file>.part` first, and the files take their names only once every
     // frame is written. A refusal leaves nothing behind, as a single-file write does (review
     // R2-3), and no longer takes an earlier run's products with it: deleting the frames
@@ -748,7 +760,7 @@ mod tests {
         let dir = tmp_dir("split");
         let made = write(&traj, &dir.join("conf.cif"), &WriteOptions::default()).unwrap().files;
         assert_eq!(made, ["conf_0000.cif", "conf_0001.cif", "conf_0002.cif"].map(|n| dir.join(n)));
-        let made = write_numbered(&traj, &dir.join("POSCAR"), Format::Poscar, &WriteOptions::default(), &[0, 50, 12345]).unwrap().files;
+        let made = write_numbered(&traj, &dir.join("POSCAR"), Format::Poscar, &WriteOptions::default(), Some(&[0, 50, 12345])).unwrap().files;
         assert_eq!(made, ["POSCAR_00000", "POSCAR_00050", "POSCAR_12345"].map(|n| dir.join(n)));
         assert!(made.iter().all(|p| p.is_file()));
         let one = write(&traj, &dir.join("all.extxyz"), &WriteOptions::default()).unwrap().files;

@@ -183,8 +183,7 @@ fn write(
     let report = match format {
         Some(f) => {
             let fmt = Format::for_extension(f).map_err(pyerr)?;
-            let numbers: Vec<usize> = (0..traj.inner.n_frames()).collect();
-            py.detach(|| ferro_io::write_numbered(&traj.inner, &path, fmt, &opts, &numbers))
+            py.detach(|| ferro_io::write_numbered(&traj.inner, &path, fmt, &opts, None))
         }
         None => py.detach(|| ferro_io::write(&traj.inner, &path, &opts)),
     }.map_err(pyerr)?;

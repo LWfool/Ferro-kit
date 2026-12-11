@@ -47,8 +47,8 @@ pub fn write_all(
     // taken from the name: a run directory named `poscar_300K` would make the name a POSCAR one
     let write = |t: &Trajectory, path: &Path, format, units| -> Result<()> {
         let opts = WriteOptions { units, drop_partial: false };
-        let mut made = write_numbered(t, path, format, &opts, &[])?;
-        // A note ends with its advice, `; write extxyz ...` (format.rs, write_numbered); the dump
+        let mut made = write_numbered(t, path, format, &opts, None)?;
+        // A note ends with its advice, `; write extxyz ...` (format.rs, write_notes); the dump
         // and data are fixed here, so only the fact is kept
         for n in &mut made.warnings {
             if let Some(i) = n.message.find("; write extxyz") {

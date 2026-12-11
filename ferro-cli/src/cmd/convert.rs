@@ -158,7 +158,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
     // 20 frames to POSCAR can only be 20 files, so there is no switch to remember.
     // The per-frame files are numbered by the frame they came from in the input
     let opts = ferro_io::WriteOptions { units: args.read.units, drop_partial: args.drop_partial };
-    let report = ferro_io::write_numbered(&picked, output, format, &opts, &indices)?;
+    let report = ferro_io::write_numbered(&picked, output, format, &opts, Some(&indices))?;
     crate::report::notices(output, &report.warnings);
     let written = report.files;
     // The per-frame file names are known only once written, so the listing taken before.

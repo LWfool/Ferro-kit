@@ -6,8 +6,40 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use anyhow::{bail, Context, Result};
 use crate::readers::util::symbol_case;
-use crate::lammps_box::{frame_box, lammps_cell, reduce_tilts};
+use crate::lammps_box::{frame_box, lammps_cell, reduce_tilts, BoxParams};
 
+
+/// Writes a frame's `ITEM: BOX BOUNDS` section: origin `lo` and box `params` from
+/// `frame_box`, on the reduced basis (the positions go through the unreduced cell).
+fn write_box(w: &mut impl Write, pbc: [bool; 3], lo: [f64; 3], params: BoxParams) -> std::io::Result<()> {
+    let (lx, ly, lz, xy, xz, yz) = params;
+    // The boundary flags follow pbc (the reader takes them), so a slab does not come back
+    // periodic in z; a frame without a cell has pbc all false, hence ff
+    let flags = pbc.map(|p| if p { "pp" } else { "ff" }).join(" ");
+
+    let (bxy, bxz, byz) = reduce_tilts(lx, ly, xy, xz, yz);
+    let is_triclinic = bxy != 0.0 || bxz != 0.0 || byz != 0.0;
+    if is_triclinic {
+        // A triclinic dump's six numbers are *_bound (the box enclosing the tilted cell), not
+        // xlo/xhi: the tilt vectors push the box out of [0, l), and the bound takes that in.
+        // Written as xlo/xhi, the reader's hi - lo gives too short an edge, and a round trip
+        // stays green while both sides are wrong alike (the extxyz stress-sign trap)
+        let tilts = [0.0, bxy, bxz, bxy + bxz];
+        let (xlo_b, xhi_b) = (lo[0] + tilts.iter().copied().fold(f64::INFINITY, f64::min),
+                              lo[0] + lx + tilts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
+        let (ylo_b, yhi_b) = (lo[1] + byz.min(0.0), lo[1] + ly + byz.max(0.0));
+        writeln!(w, "ITEM: BOX BOUNDS xy xz yz {flags}")?;
+        writeln!(w, "{xlo_b:.10} {xhi_b:.10} {bxy:.10}")?;
+        writeln!(w, "{ylo_b:.10} {yhi_b:.10} {bxz:.10}")?;
+        writeln!(w, "{:.10} {:.10} {byz:.10}", lo[2], lo[2] + lz)?;
+    } else {
+        writeln!(w, "ITEM: BOX BOUNDS {flags}")?;
+        writeln!(w, "{:.10} {:.10}", lo[0], lo[0] + lx)?;
+        writeln!(w, "{:.10} {:.10}", lo[1], lo[1] + ly)?;
+        writeln!(w, "{:.10} {:.10}", lo[2], lo[2] + lz)?;
+    }
+    Ok(())
+}
 
 /// The name an atom gets in a dump's single `element` column.
 ///
@@ -110,33 +142,8 @@ pub fn write_lammps_dump(
         writeln!(w, "ITEM: NUMBER OF ATOMS")?;
         writeln!(w, "{n}")?;
 
-        // BOX BOUNDS
         let (lo, (lx, ly, lz, xy, xz, yz)) = frame_box(frame);
-        // 边界标志按 pbc 写（reader 认它），slab 往返才不变成 TTT；无胞帧 pbc 恒为 ff
-        let flags = frame.pbc.map(|p| if p { "pp" } else { "ff" }).join(" ");
-
-        // The box on a reduced basis; the positions below go through the unreduced cell
-        let (bxy, bxz, byz) = reduce_tilts(lx, ly, xy, xz, yz);
-        let is_triclinic = bxy != 0.0 || bxz != 0.0 || byz != 0.0;
-        if is_triclinic {
-            // A triclinic dump's six numbers are *_bound (the box enclosing the tilted cell), not
-            // xlo/xhi: the tilt vectors push the box out of [0, l), and the bound takes that in.
-            // Written as xlo/xhi, the reader's hi - lo gives too short an edge, and a round trip
-            // stays green while both sides are wrong alike (the extxyz stress-sign trap)
-            let tilts = [0.0, bxy, bxz, bxy + bxz];
-            let (xlo_b, xhi_b) = (lo[0] + tilts.iter().copied().fold(f64::INFINITY, f64::min),
-                                  lo[0] + lx + tilts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
-            let (ylo_b, yhi_b) = (lo[1] + byz.min(0.0), lo[1] + ly + byz.max(0.0));
-            writeln!(w, "ITEM: BOX BOUNDS xy xz yz {flags}")?;
-            writeln!(w, "{xlo_b:.10} {xhi_b:.10} {bxy:.10}")?;
-            writeln!(w, "{ylo_b:.10} {yhi_b:.10} {bxz:.10}")?;
-            writeln!(w, "{:.10} {:.10} {byz:.10}", lo[2], lo[2] + lz)?;
-        } else {
-            writeln!(w, "ITEM: BOX BOUNDS {flags}")?;
-            writeln!(w, "{:.10} {:.10}", lo[0], lo[0] + lx)?;
-            writeln!(w, "{:.10} {:.10}", lo[1], lo[1] + ly)?;
-            writeln!(w, "{:.10} {:.10}", lo[2], lo[2] + lz)?;
-        }
+        write_box(&mut w, frame.pbc, lo, (lx, ly, lz, xy, xz, yz))?;
 
         // ATOMS header
         // A frame's velocity / force arrays have one entry per atom (`set_velocities` checks)

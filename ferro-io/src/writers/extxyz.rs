@@ -1,5 +1,5 @@
 use std::path::Path;
-use ferro_core::{matrix3_row_major, Trajectory};
+use ferro_core::{matrix3_row_major, Frame, Trajectory};
 use ferro_core::units::ASE_FS;
 use nalgebra::Matrix3;
 use std::fs::File;
@@ -23,6 +23,59 @@ pub enum StressKey {
     Virial,
 }
 
+/// The columns and keys one frame writes beyond species and positions (review 2026-12-10
+/// F3-3: they were a tuple of three bare bools, taken apart by position).
+#[derive(Clone, Copy)]
+struct Columns {
+    masses: bool,
+    charges: bool,
+    magmoms: bool,
+    /// The stress key and the tensor written under it
+    stress: Option<(&'static str, Matrix3<f64>)>,
+}
+
+/// [`Columns`] for frame `fi`, or why the frame cannot be written.
+fn frame_columns(frame: &Frame, fi: usize, stress_key: StressKey, drop_partial: bool) -> Result<Columns> {
+    // Only ever one key: two keys are two facts that may contradict each other (the reader
+    // cross-checks them for that reason), so there is no call to produce such a file.
+    //   stress= is ASE's convention (positive = tension), hence negated
+    //   virial= is eV with positive = compression, hence times the volume, sign kept
+    let stress = match (&frame.stress, stress_key) {
+        (None, _) => None,
+        (Some(s), StressKey::Stress) => Some(("stress", -s)),
+        (Some(_), StressKey::Virial) => {
+            // Frame::virial refuses a stress without a cell (review 2026-11-06 A3-9)
+            let v = frame.virial()
+                .with_context(|| format!("frame {fi}: cannot write virial= (eV); write stress= instead"))?
+                .expect("the frame has a stress");
+            Some(("virial", v))
+        }
+    };
+    // The per-atom columns are split on blanks, by ASE and by this crate's reader:
+    // a label holding one would shift every column after it (review R2-8)
+    if let Some(l) = frame.atoms().filter_map(|a| a.label).find(|l| l.contains(char::is_whitespace)) {
+        bail!("frame {fi}: label '{l}' holds a blank, which the extxyz columns cannot carry");
+    }
+    // The masses used go along; ASE's get_velocities and this repository's reader divide by them,
+    // so the round trip is lossless.
+    // Masses are written too without velocities when an atom carries an explicit one (an isotope,
+    // a dump mass column), or converting would drop it;
+    // atoms without one get the element's mass, so the column is always full. An element with
+    // neither is an error (review A-3; it used to be written as 1 amu)
+    let has_mass = frame.velocities().is_some() || frame.atoms().any(|a| a.mass.is_some());
+    if has_mass {
+        for a in frame.atoms() {
+            a.effective_mass().with_context(|| format!("frame {fi}: cannot write the masses column"))?;
+        }
+    }
+    Ok(Columns {
+        masses: has_mass,
+        charges: super::partial_column("charge", frame, |a| a.charge.is_some(), fi, drop_partial)?,
+        magmoms: super::partial_column("magnetic moment", frame, |a| a.magmom.is_some(), fi, drop_partial)?,
+        stress,
+    })
+}
+
 /// Writes extxyz, a multi-frame trajectory as consecutive blocks. `stress_key` picks the
 /// stress key (see [`StressKey`]); with `drop_partial` a charge / magnetic-moment column
 /// only some atoms carry is left out rather than refused (see `partial_column`).
@@ -33,55 +86,19 @@ pub fn write_extxyz_with(
     drop_partial: bool,
 ) -> Result<()> {
     let path_ = path.display();
-    // Whether to write the mass / charge / moment columns, and the stress tensor to write, are decided
-    // for every frame before the file is created, so a refusal leaves no half-written file
-    type Columns = (bool, bool, bool, Option<(&'static str, Matrix3<f64>)>);
-    let columns: Vec<Columns> = trajectory.frames.iter().enumerate().map(|(fi, frame)| {
-        // Only ever one key: two keys are two facts that may contradict each other (the reader
-        // cross-checks them for that reason), so there is no call to produce such a file.
-        //   stress= is ASE's convention (positive = tension), hence negated
-        //   virial= is eV with positive = compression, hence times the volume, sign kept
-        let stress = match (&frame.stress, stress_key) {
-            (None, _) => None,
-            (Some(s), StressKey::Stress) => Some(("stress", -s)),
-            (Some(_), StressKey::Virial) => {
-                // Frame::virial refuses a stress without a cell (review 2026-11-06 A3-9)
-                let v = frame.virial()
-                    .with_context(|| format!("frame {fi}: cannot write virial= (eV); write stress= instead"))?
-                    .expect("the frame has a stress");
-                Some(("virial", v))
-            }
-        };
-        // The per-atom columns are split on blanks, by ASE and by this crate's reader:
-        // a label holding one would shift every column after it (review R2-8)
-        if let Some(l) = frame.atoms().filter_map(|a| a.label).find(|l| l.contains(char::is_whitespace)) {
-            bail!("frame {fi}: label '{l}' holds a blank, which the extxyz columns cannot carry");
-        }
-        // The masses used go along; ASE's get_velocities and this repository's reader divide by them,
-        // so the round trip is lossless.
-        // Masses are written too without velocities when an atom carries an explicit one (an isotope,
-        // a dump mass column), or converting would drop it;
-        // atoms without one get the element's mass, so the column is always full. An element with
-        // neither is an error (review A-3; it used to be written as 1 amu)
-        let has_mass = frame.velocities().is_some() || frame.atoms().any(|a| a.mass.is_some());
-        if has_mass {
-            for a in frame.atoms() {
-                a.effective_mass().with_context(|| format!("frame {fi}: cannot write the masses column"))?;
-            }
-        }
-        Ok((
-            has_mass,
-            super::partial_column("charge", frame, |a| a.charge.is_some(), fi, drop_partial)?,
-            super::partial_column("magnetic moment", frame, |a| a.magmom.is_some(), fi, drop_partial)?,
-            stress,
-        ))
-    }).collect::<Result<_>>()?;
+    // What each frame writes is decided for every frame before the file is created, so a
+    // refusal leaves no half-written file
+    let columns: Vec<Columns> = trajectory.frames.iter().enumerate()
+        .map(|(fi, frame)| frame_columns(frame, fi, stress_key, drop_partial))
+        .collect::<Result<_>>()?;
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
     let mut w = BufWriter::new(file);
 
     // Nine numbers in row-major order, the one place the layout is decided (array_order.rs)
     let nine = |m: &Matrix3<f64>| matrix3_row_major(m).map(|v| Num(v).to_string()).join(" ");
-    for (frame, &(has_mass, has_charge, has_magmom, stress)) in trajectory.frames.iter().zip(&columns) {
+    for (frame, &Columns { masses: has_mass, charges: has_charge, magmoms: has_magmom, stress })
+        in trajectory.frames.iter().zip(&columns)
+    {
         // Line 1: atom count
         writeln!(w, "{}", frame.n_atoms())?;
 
