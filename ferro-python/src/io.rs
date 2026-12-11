@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use ferro_io::{AtomStyle, Format, LammpsUnits, ReadOptions, read_aimd, TableFormat};
 use ferro_core::Table;
 use pyo3::prelude::*;
-use pyo3::IntoPyObjectExt;
 
 use crate::pyerr;
 use crate::types::PyTrajectory;
@@ -198,26 +197,43 @@ fn write(
 /// program version deserves a second look (None when it does not), and `step_range` is the
 /// `(first, last)` step number the file claims.
 #[pyfunction]
-fn read_output(
-    py: Python<'_>,
-    path: PathBuf,
-) -> PyResult<(PyTrajectory, std::collections::BTreeMap<String, Py<PyAny>>)> {
+fn read_output(py: Python<'_>, path: PathBuf) -> PyResult<(PyTrajectory, OutputStats)> {
     let (traj, s) = py.detach(|| read_aimd(&path)).map_err(pyerr)?;
-    let mut stats = std::collections::BTreeMap::new();
-    let mut put = |k: &str, v: Py<PyAny>| { stats.insert(k.to_string(), v); };
-    put("format", s.format.name().into_py_any(py)?);
-    for (k, v) in [("steps", s.n_steps), ("kept", s.n_kept), ("scf_failed", s.n_scf_failed),
-                   ("incomplete", s.n_incomplete), ("bad_composition", s.n_bad_composition),
-                   ("no_cell", s.n_no_cell), ("not_finite", s.n_not_finite),
-                   ("layout_drift", s.n_layout_drift),
-                   ("restarts", s.n_restarts)] {
-        put(k, v.into_py_any(py)?);
-    }
-    put("version", s.version.into_py_any(py)?);
-    put("version_note", s.version_note.into_py_any(py)?);
-    put("step_range", s.steps.into_py_any(py)?);
-
+    let stats = OutputStats {
+        format: s.format.name(),
+        version: s.version,
+        version_note: s.version_note,
+        step_range: s.steps,
+        steps: s.n_steps,
+        kept: s.n_kept,
+        scf_failed: s.n_scf_failed,
+        incomplete: s.n_incomplete,
+        bad_composition: s.n_bad_composition,
+        no_cell: s.n_no_cell,
+        not_finite: s.n_not_finite,
+        layout_drift: s.n_layout_drift,
+        restarts: s.n_restarts,
+    };
     Ok((PyTrajectory::new(traj), stats))
+}
+
+/// `read_output`'s stats, a dict in Python whose keys follow the fields: what the file is,
+/// the step counts, then the steps dropped and why.
+#[derive(IntoPyObject)]
+struct OutputStats {
+    format: &'static str,
+    version: Option<String>,
+    version_note: Option<String>,
+    step_range: Option<(i64, i64)>,
+    steps: usize,
+    kept: usize,
+    scf_failed: usize,
+    incomplete: usize,
+    bad_composition: usize,
+    no_cell: usize,
+    not_finite: usize,
+    layout_drift: usize,
+    restarts: usize,
 }
 
 /// Write a table in the format of ferro's other analysis products (`# ` metadata lines, a

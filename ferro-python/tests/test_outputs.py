@@ -63,3 +63,12 @@ def test_read_output_carries_every_stat():
         assert key in stats, key
     # `steps` stays the count of steps the file claims; the span has its own key
     assert isinstance(stats["steps"], int) and stats["steps"] >= stats["kept"]
+
+
+def test_read_output_stats_keep_their_order():
+    # The stats are a struct of the binding, its keys in the order of its fields: what the file
+    # is, then the step counts, then the drops (review 2026-12-10 F7-6)
+    _, stats = ferro.read_output(FIXTURES / "cp2k_md_3frames.out")
+    assert list(stats) == ["format", "version", "version_note", "step_range", "steps", "kept",
+                           "scf_failed", "incomplete", "bad_composition", "no_cell", "not_finite",
+                           "layout_drift", "restarts"]

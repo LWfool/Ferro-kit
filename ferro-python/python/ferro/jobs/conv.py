@@ -8,6 +8,7 @@ import dataclasses
 import json
 import math
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 import ferro
 from ferro.jobs.base import JobError
@@ -68,21 +69,29 @@ def _cp2k_needs_gapw(apply):
     return check
 
 
-# 程序 → 参数 → (改模板的函数, 取值类型, 单位)。取值类型 float 为数值档，SWITCH 为关 / 开
+class Scan(NamedTuple):
+    """One parameter a convergence test scans: ``apply(text, value, options)`` writes a value into
+    the template text; ``kind`` is ``float`` for numeric steps, ``SWITCH`` for off / on."""
+    apply: Callable
+    kind: object
+    unit: str
+
+
+# Program -> parameter -> Scan
 SCANS = {
     "vasp": {
-        "encut": (_vasp_set("ENCUT"), float, "eV"),
-        "fine-grid": (_vasp_fine_grid, float, "x NG"),
+        "encut": Scan(_vasp_set("ENCUT"), float, "eV"),
+        "fine-grid": Scan(_vasp_fine_grid, float, "x NG"),
     },
     "cp2k": {
-        "cutoff": (_cp2k_set("FORCE_EVAL/DFT/MGRID", "CUTOFF"), float, "Ry"),
-        "rel-cutoff": (_cp2k_set("FORCE_EVAL/DFT/MGRID", "REL_CUTOFF"), float, "Ry"),
-        "finer-grid": (_cp2k_set("FORCE_EVAL/DFT/XC/XC_GRID", "USE_FINER_GRID", switch=True), SWITCH, ""),
-        "accurate-xcint": (_cp2k_needs_gapw(_cp2k_set("FORCE_EVAL/DFT/QS", "GAPW_ACCURATE_XCINT", switch=True)),
-                           SWITCH, ""),
+        "cutoff": Scan(_cp2k_set("FORCE_EVAL/DFT/MGRID", "CUTOFF"), float, "Ry"),
+        "rel-cutoff": Scan(_cp2k_set("FORCE_EVAL/DFT/MGRID", "REL_CUTOFF"), float, "Ry"),
+        "finer-grid": Scan(_cp2k_set("FORCE_EVAL/DFT/XC/XC_GRID", "USE_FINER_GRID", switch=True), SWITCH, ""),
+        "accurate-xcint": Scan(_cp2k_needs_gapw(_cp2k_set("FORCE_EVAL/DFT/QS", "GAPW_ACCURATE_XCINT", switch=True)),
+                               SWITCH, ""),
     },
     "qe": {
-        "ecutwfc": (_qe_ecutwfc, float, "Ry"),
+        "ecutwfc": Scan(_qe_ecutwfc, float, "Ry"),
     },
 }
 
@@ -94,7 +103,7 @@ def parse_scan(software, text):
     name, sep, values = text.partition("=")
     if name not in SCANS[software]:
         raise JobError(f"{software} scans {', '.join(SCANS[software])}, not '{name}'")
-    kind = SCANS[software][name][1]
+    kind = SCANS[software][name].kind
     if kind is SWITCH:
         if sep:
             raise JobError(f"{name} is a switch: give --scan {name} (off and on), no values")
@@ -127,10 +136,10 @@ def label(value):
 def build(generator, software, parameter, values, structures, options, template=None):
     """结构 [(名, Trajectory, 帧号)] × 参数值 → [(子目录, InputSet)] 与清单。"""
     # options.task is "sp": run_conv, the one caller, builds it so
-    apply = SCANS[software][parameter][0]
+    apply = SCANS[software][parameter].apply
     base, note = generator.template("sp", template)
     jobs, manifest = [], {"software": software, "parameter": parameter,
-                          "unit": SCANS[software][parameter][2], "values": values, "jobs": []}
+                          "unit": SCANS[software][parameter].unit, "values": values, "jobs": []}
     for value in values:
         text, opts = apply(base, value, dataclasses.replace(options))
         for name, traj, frame in structures:

@@ -256,8 +256,9 @@ class VaspGenerator(Generator):
 
     def build(self, one, options, template_text):
         incar = Incar.from_str(template_text)
-        # 变胞下基组固定会带来 Pulay 应力，截断能须由收敛测试定，不替用户猜一个倍数
-        # （用户定：曾经的 1.3 × ENMAX 不够）
+        # A fixed basis under a varying cell gives Pulay stress: ENCUT must come from a
+        # convergence test, no multiple is guessed for the user (user decision: the former
+        # 1.3 x ENMAX was not enough)
         if options.vary_cell and "ENCUT" not in incar:
             raise JobError("--vary-cell needs ENCUT in the template (Pulay stress): find it with "
                            "`ferro-py conv -s vasp --scan encut=...` and write it there")
@@ -266,8 +267,7 @@ class VaspGenerator(Generator):
         prec = incar.get("PREC", "Normal").strip()
         if prec.upper() not in (p.upper() for p in PREC_VALUES):
             raise JobError(f"PREC = {prec}: write PREC in full as {' or '.join(PREC_VALUES)}")
-        elements = one.elements()   # sort_atoms 之后即 POSCAR 的元素顺序
-        symbols = one.symbols(0)
+        elements = one.elements()   # after sort_atoms: the POSCAR's element order
         notes = []
 
         potcars = [self.potcar(e) for e in elements]
@@ -275,8 +275,22 @@ class VaspGenerator(Generator):
         enmax = max(_potcar_field(text, "ENMAX") for text, _ in potcars)
         notes.append("POTCAR: " + " ".join(str(p.parent.name) for _, p in potcars))
 
-        # meta-GGA（r2SCAN 等）用 ALGO = All + ISEARCH = 1：Normal（Davidson）对 meta-GGA
-        # 收敛差，用户在 r2SCAN 标注里实测过这一组
+        self._metagga(incar, one, options, prec, enmax, notes)
+        self._spin(incar, one, options, dict(zip(elements, zval)), notes)
+        self._species_arrays(incar, elements, notes)
+        self._kpoints(incar, one, options, prec, notes)
+        self._motion(incar, options)
+
+        if not any(k in incar for k in PARALLEL_KEYS):
+            notes.append("no NCORE / NPAR / KPAR in the INCAR: add your machine's parallel settings")
+        poscar = ferro.poscar_string(one, 0, " ".join(elements))
+        return InputSet({"INCAR": incar.to_str(), "POSCAR": poscar,
+                         "POTCAR": "".join(text for text, _ in potcars)},
+                        shared={"POTCAR"}, notes=notes)
+
+    def _metagga(self, incar, one, options, prec, enmax, notes):
+        # meta-GGA (r2SCAN and the like) takes ALGO = All + ISEARCH = 1: Normal (Davidson)
+        # converges poorly for meta-GGA; the user tested this pair in the r2SCAN labelling
         metagga = incar.get("METAGGA", "").strip().upper()
         is_metagga = metagga not in ("", "NONE", "--")
         if is_metagga:
@@ -284,8 +298,9 @@ class VaspGenerator(Generator):
                 incar["ALGO"] = "All"
                 incar["ISEARCH"] = 1
                 notes.append(f"METAGGA = {metagga}: ALGO = All, ISEARCH = 1")
-        # meta-GGA 的 egg-box 噪声对细网格敏感：显式写 NGXF/NGYF/NGZF（模板已写且未给
-        # --fine-grid 就沿用模板）。GGA 给了 --fine-grid 也照写，只提示多半用不着
+        # meta-GGA's egg-box noise is sensitive to the fine grid: NGXF/NGYF/NGZF are written
+        # (a template that sets them, with no --fine-grid, keeps its own). A GGA with --fine-grid
+        # gets them too, with a note that it rarely needs them
         if options.fine_grid is not None or (is_metagga and "NGXF" not in incar):
             factor = options.fine_grid if options.fine_grid is not None else 2
             encut = float(incar["ENCUT"]) if "ENCUT" in incar else enmax
@@ -293,11 +308,12 @@ class VaspGenerator(Generator):
             for key, n in zip(("NGXF", "NGYF", "NGZF"), fine):
                 incar[key] = n
             notes.append(f"fine grid {factor:g} x NG {coarse} (PREC {prec}) -> NGXF/NGYF/NGZF {fine}"
-                         + (" (Zn present: a factor of 3 may be needed)" if "Zn" in elements and factor < 3 else ""))
+                         + (" (Zn present: a factor of 3 may be needed)" if "Zn" in one.elements() and factor < 3 else ""))
             if not is_metagga:
                 notes.append("no METAGGA: a GGA rarely needs an explicit fine grid")
 
-        n_valence, mult, spin_note = spin(symbols, dict(zip(elements, zval)), options)
+    def _spin(self, incar, one, options, zval, notes):
+        n_valence, mult, spin_note = spin(one.symbols(0), zval, options)
         # A template's NELECT / NUPDOWN belong to the system it was tested on: left in,
         # they override the count and multiplicity reported below (review R8-1).
         # Commented out rather than deleted (user's choice), so the INCAR still shows them
@@ -317,10 +333,12 @@ class VaspGenerator(Generator):
             notes.append(f"template NUPDOWN = {old} commented out: multiplicity 1, the moment relaxes "
                          "in the SCF (give --multiplicity to fix it)")
         notes.append(spin_note)
+
+    def _species_arrays(self, incar, elements, notes):
         # Arrays over the POSCAR's species (LDAU*, RWIGS, LANGEVIN_GAMMA, POMASS, ROPT, VCA, QUAD_EFG,
         # NGYROMAG, VDW_C6, VDW_R0), a species number (CLNT) or arrays over the atoms (MAGMOM,
         # M_CONSTR) follow an order the INCAR does not record, and the
-        # atoms are sorted by element: commented out as NELECT above, as pymatgen drops them from an
+        # atoms are sorted by element: commented out as _spin does NELECT, as pymatgen drops them from an
         # old INCAR (review 2026-11-22 D7-1)
         arrays = [k for k in ("MAGMOM", "M_CONSTR", "LDAUU", "LDAUL", "LDAUJ", "RWIGS", "LANGEVIN_GAMMA",
                               "POMASS", "ROPT", "VCA", "QUAD_EFG", "NGYROMAG", "VDW_C6", "VDW_R0", "CLNT")
@@ -350,6 +368,7 @@ class VaspGenerator(Generator):
                          "(MAGMOM and M_CONSTR per atom, in that order)"
                          + (f"; no {', no '.join(lost)} until then" if lost else ""))
 
+    def _kpoints(self, incar, one, options, prec, notes):
         if options.kspacing is not None:
             incar["KSPACING"] = options.kspacing
         elif "KSPACING" not in incar:
@@ -362,6 +381,7 @@ class VaspGenerator(Generator):
         notes.append(f"PREC {prec}, KSPACING {spacing:g} -> mesh {' x '.join(map(str, mesh))}"
                      + (" (Gamma only: vasp_gam can run it)" if mesh == [1, 1, 1] else ""))
 
+    def _motion(self, incar, options):
         if options.vary_cell:
             incar["ISIF"] = 3
         if options.task == "aimd":
@@ -373,10 +393,3 @@ class VaspGenerator(Generator):
                 incar["NSW"] = options.steps
             if options.timestep is not None:
                 incar["POTIM"] = f"{options.timestep:g}"
-
-        if not any(k in incar for k in PARALLEL_KEYS):
-            notes.append("no NCORE / NPAR / KPAR in the INCAR: add your machine's parallel settings")
-        poscar = ferro.poscar_string(one, 0, " ".join(elements))
-        return InputSet({"INCAR": incar.to_str(), "POSCAR": poscar,
-                         "POTCAR": "".join(text for text, _ in potcars)},
-                        shared={"POTCAR"}, notes=notes)

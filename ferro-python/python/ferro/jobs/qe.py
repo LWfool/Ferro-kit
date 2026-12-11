@@ -6,6 +6,7 @@ namelist 的解析与写出调 Rust（``ferro.parse_qe_input_parts`` / ``ferro.w
 """
 
 import re
+from typing import NamedTuple
 
 import ferro
 from ferro import config as _config
@@ -139,9 +140,27 @@ def _fortran_float(text):
     return float(text.strip().lower().replace("d", "e")) if text.strip() else 0.0
 
 
+class UpfHeader(NamedTuple):
+    """What ferro-py reads of a UPF header: cutoffs in Ry, 0 when not given; kind ``NC`` /
+    ``US`` / ``PAW``, ``""`` when not given."""
+    element: str
+    z_valence: float
+    wfc_cutoff: float
+    rho_cutoff: float
+    kind: str
+
+
+class Pseudo(NamedTuple):
+    """The UPF chosen for an element: its file name and what its header says."""
+    file: str
+    z_valence: float
+    wfc_cutoff: float
+    rho_cutoff: float
+    kind: str
+
+
 def upf_header(path):
-    """UPF header -> (element, z_valence, suggested wfc cutoff, suggested rho cutoff, kind):
-    cutoffs in Ry, 0 when not given; kind ``NC`` / ``US`` / ``PAW``, ``""`` when not given.
+    """UPF header -> ``UpfHeader``.
 
     UPF v2 是 ``<PP_HEADER element="O" z_valence="6.0" wfc_cutoff=… rho_cutoff=…/>``；
     v1 是 ``<PP_HEADER>`` 块里按行的「值  说明」。只读文件开头，UPF 可达数 MB。
@@ -152,7 +171,7 @@ def upf_header(path):
     if m and "=" in m.group(1):
         attrs = {k: v.strip() for k, v in re.findall(r'(\w+)\s*=\s*"([^"]*)"', m.group(1))}
         numbers = [_fortran_float(attrs.get(k, "")) for k in ("z_valence", "wfc_cutoff", "rho_cutoff")]
-        return attrs.get("element", ""), *numbers, _upf_kind(attrs.get("pseudo_type", ""))
+        return UpfHeader(attrs.get("element", ""), *numbers, _upf_kind(attrs.get("pseudo_type", "")))
     block = head.split("<PP_HEADER>", 1)[1].split("</PP_HEADER>", 1)[0] if "<PP_HEADER>" in head else ""
     element, z, wfc, rho, kind = "", 0.0, 0.0, 0.0, ""
     for line in block.splitlines():
@@ -166,7 +185,7 @@ def upf_header(path):
             wfc, rho = (_fortran_float(w) for w in words[:2])
         elif text.rstrip().endswith("pseudopotential") and words:
             kind = _upf_kind(words[0])
-    return element, z, wfc, rho, kind
+    return UpfHeader(element, z, wfc, rho, kind)
 
 
 def _upf_kind(pseudo_type):
@@ -259,13 +278,13 @@ class QeGenerator(Generator):
     npt_note = " (vc-md has no thermostat)"
 
     def pseudos(self, elements):
-        """Element -> (file name, z_valence, wfc, rho, kind), indexing every UPF in pseudo_dir by the element its header names."""
+        """Element -> ``Pseudo``, indexing every UPF in pseudo_dir by the element its header names."""
         root = _config.require(self.config, "qe", "pseudo_dir")
         if not root.is_dir():
             raise JobError(f"[qe] pseudo_dir {root} is not a directory")
         index, unknown = {}, []
         for path in sorted(p for p in root.iterdir() if p.suffix.lower() == ".upf"):
-            element, z, wfc, rho, kind = upf_header(path)
+            element, *numbers = upf_header(path)
             if not element:
                 name = re.match(r"[A-Za-z][a-z]?", path.name)
                 if name is None:
@@ -274,13 +293,13 @@ class QeGenerator(Generator):
                     unknown.append(path.name)
                     continue
                 element = name.group(0).capitalize()
-            index.setdefault(element, []).append((path.name, z, wfc, rho, kind))
+            index.setdefault(element, []).append(Pseudo(path.name, *numbers))
         chosen = {}
         for e in elements:
             wanted = self.config["qe"]["pseudos"].get(e)
             found = index.get(e, [])
             if wanted is not None:
-                match = [x for x in found if x[0] == wanted]
+                match = [x for x in found if x.file == wanted]
                 if not match:
                     raise JobError(f"[qe.pseudos] {e} = {wanted}: no such UPF for {e} in {root}")
                 chosen[e] = match[0]
@@ -289,15 +308,15 @@ class QeGenerator(Generator):
             else:
                 raise JobError(
                     f"{len(found) or 'no'} UPF files for {e} in {root}"
-                    + (f" ({', '.join(x[0] for x in found)}): choose one in [qe.pseudos]" if found else "")
+                    + (f" ({', '.join(x.file for x in found)}): choose one in [qe.pseudos]" if found else "")
                     + (f"; skipped, element unknown: {', '.join(unknown)}" if unknown and not found else ""))
-            if chosen[e][1] <= 0:
-                raise JobError(f"{chosen[e][0]}: no z_valence in its PP_HEADER")
+            if chosen[e].z_valence <= 0:
+                raise JobError(f"{chosen[e].file}: no z_valence in its PP_HEADER")
         return root, chosen
 
     def build(self, one, options, template_text):
         qe = QeInput.from_str(template_text)
-        qe.head = []   # 模板头注释是写给改模板的人看的，不带进生成的 pw.in
+        qe.head = []   # the template's header comments are for whoever edits the template, not for pw.in
         # A fixed basis under a varying cell gives Pulay stress: the cutoff comes from a
         # convergence test, not from the UPF suggestion (user decision, as VASP's ENCUT)
         if options.vary_cell and qe.get("system", "ecutwfc") is None:
@@ -305,23 +324,33 @@ class QeGenerator(Generator):
                            "`ferro-py conv -s qe --scan ecutwfc=...` and write it there")
         notes = []
         elements = one.elements()
-        symbols = one.symbols(0)
         species_notes, dropped = _renumber_species(qe, elements)
         notes += species_notes
         root, chosen = self.pseudos(elements)
-        notes.append("UPF: " + ", ".join(f"{e} {p[0]}" for e, p in chosen.items()))
+        notes.append("UPF: " + ", ".join(f"{e} {p.file}" for e, p in chosen.items()))
 
         qe.set("control", "pseudo_dir", str(root) + "/")
-        qe.set("system", "nat", len(symbols))
+        qe.set("system", "nat", one.n_atoms())
         qe.set("system", "ntyp", len(elements))
-        # 胞总由 CELL_PARAMETERS 给：ibrav ≠ 0 时 pw.x 不用这张卡片，模板的 ibrav / celldm
-        # 会静默定出另一个胞；结构属于程序改写的量
+        # The cell always comes from CELL_PARAMETERS: with ibrav != 0 pw.x ignores that card, and
+        # the template's ibrav / celldm would set another cell without a word; the structure is
+        # among the quantities ferro-py writes
         qe.set("system", "ibrav", 0)
         for key in list(qe.namelists.get("system", {})):
             if re.fullmatch(r"celldm(\(.*\))?|a|b|c|cosab|cosac|cosbc", key):
                 qe.delete("system", key)
+        self._cutoffs(qe, options, chosen, notes)
+        self._spin(qe, one, options, chosen, dropped, notes)
+        for name, card in ferro.qe_structure_cards(one, {e: p.file for e, p in chosen.items()}):
+            qe.set_card(name, card)
+        self._kpoints(qe, one, options, notes)
+        self._motion(qe, options, notes)
+        notes.append("parallel settings are not in pw.in: add your machine's to the run command (-nk, -nd)")
+        return InputSet({"pw.in": qe.to_str()}, notes=notes)
+
+    def _cutoffs(self, qe, options, chosen, notes):
         if qe.get("system", "ecutwfc") is None:
-            suggested = max(p[2] for p in chosen.values())
+            suggested = max(p.wfc_cutoff for p in chosen.values())
             if suggested <= 0:
                 raise JobError("the UPF headers suggest no ecutwfc: write ecutwfc in the template")
             qe.set("system", "ecutwfc", suggested)
@@ -343,11 +372,11 @@ class QeGenerator(Generator):
             # norm-conserving, 8 once any US / PAW (or unlabelled) potential is in. The single-point
             # rule below floors ecutrho at the UPF suggestion, which held the low steps of a scan
             # fixed and moved only the high ones (review 2026-11-10 B7-2)
-            dual = 4 if all(p[4] == "NC" for p in chosen.values()) else 8
+            dual = 4 if all(p.kind == "NC" for p in chosen.values()) else 8
             qe.set("system", "ecutrho", dual * wfc)
             notes.append(f"ecutrho = {dual * wfc:g} Ry ({dual} x ecutwfc, fixed for the scan)")
         else:
-            suggested = max(p[3] for p in chosen.values())
+            suggested = max(p.rho_cutoff for p in chosen.values())
             if suggested > 0 and suggested >= 4 * wfc:
                 qe.set("system", "ecutrho", suggested)
                 notes.append(f"ecutrho = {suggested:g} Ry (largest UPF suggestion)")
@@ -357,13 +386,15 @@ class QeGenerator(Generator):
                     else f"the largest UPF suggestion is {suggested:g}"
                 notes.append(f"ecutrho = {4 * wfc:g} Ry (4 x ecutwfc; {why})")
 
-        _, mult, spin_note = spin(symbols, {e: chosen[e][1] for e in elements}, options)
+    def _spin(self, qe, one, options, chosen, dropped, notes):
+        _, mult, spin_note = spin(one.symbols(0), {e: p.z_valence for e, p in chosen.items()}, options)
         qe.set("system", "tot_charge", options.charge)
         if mult > 1:
             qe.set("system", "nspin", 2)
             qe.set("system", "tot_magnetization", mult - 1)
         elif options.multiplicity is not None and qe.get("system", "nspin") == "2":
-            # 模板要自旋极化、命令行要单重态：固定总磁矩为 0，两个意图都保住
+            # The template asks for spin polarisation, the command line for a singlet: the total
+            # moment is fixed at 0, keeping both
             qe.set("system", "tot_magnetization", 0)
             notes.append("nspin = 2 kept from the template, tot_magnetization = 0 for --multiplicity 1")
         elif qe.get("system", "tot_magnetization") is not None:
@@ -387,8 +418,7 @@ class QeGenerator(Generator):
                                      for k in dropped if k.startswith("starting_magnetization")))
         notes.append(spin_note)
 
-        for name, card in ferro.qe_structure_cards(one, {e: p[0] for e, p in chosen.items()}):
-            qe.set_card(name, card)
+    def _kpoints(self, qe, one, options, notes):
         if options.kspacing is not None or qe.card("K_POINTS") is None:
             spacing = options.kspacing if options.kspacing is not None else DEFAULT_KSPACING
             mesh = kmesh(one.cell(0), spacing)
@@ -399,6 +429,7 @@ class QeGenerator(Generator):
         if options.fine_grid is not None:
             notes.append("--fine-grid ignored: pw.x has no separate fine grid (the dense grid follows ecutrho)")
 
+    def _motion(self, qe, options, notes):
         if options.vary_cell:
             qe.set("control", "calculation", "vc-relax")
             if "cell" not in qe.namelists:
@@ -411,7 +442,7 @@ class QeGenerator(Generator):
                 qe.set("control", "nstep", options.steps)
             if options.timestep is not None:
                 qe.set("control", "dt", round(options.timestep / RY_TIME_FS, 4))
-                # SVR 的时间常数 nraise 以步计，改 dt 热浴跟着变快或变慢
+                # SVR's time constant nraise counts steps: a new dt makes the thermostat faster or slower
                 if unquote(qe.get("ions", "ion_temperature", "")).lower() == "svr":
                     raw = qe.get("ions", "nraise", "1")
                     try:
@@ -420,5 +451,3 @@ class QeGenerator(Generator):
                         raise JobError(f"&IONS nraise = {raw} in the template is not a whole number of steps") from None
                     notes.append(f"SVR time constant nraise = {nraise} steps = {nraise * options.timestep:g} fs "
                                  "at this timestep (nraise counts steps, not time)")
-        notes.append("parallel settings are not in pw.in: add your machine's to the run command (-nk, -nd)")
-        return InputSet({"pw.in": qe.to_str()}, notes=notes)

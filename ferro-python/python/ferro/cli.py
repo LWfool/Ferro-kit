@@ -600,7 +600,7 @@ def run_conv_analyze(argv):
         raise UsageError(f"{path} does not exist: DIR must be a directory written by `ferro-py conv`")
     manifest = json.loads(path.read_text(encoding="utf-8"))
     ref = args.ref
-    if ref is not None and conv.SCANS[manifest["software"]][manifest["parameter"]][1] is float:
+    if ref is not None and conv.SCANS[manifest["software"]][manifest["parameter"]].kind is float:
         try:
             ref = float(ref)
         except ValueError:

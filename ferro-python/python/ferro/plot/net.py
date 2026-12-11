@@ -432,19 +432,12 @@ def tick(elem, v, qn_set):
     return f"Q{v}" if elem in qn_set else f"{elem}{v}"
 
 
-def run_linkmap(frames, ctx, elements):
-    qn_set = qn_formers(frames)
-    frames = [(p, link_states(df, qn_set)) for p, df in frames]
-    formers = {e for _, df in frames for col in ("elem_a", "elem_b") for e in df[col]}
-    if len(formers) <= 1:
-        common.note(PROGRAM, f"a single former in all inputs ({', '.join(sorted(formers))}): "
-                    "no linkmap drawn")
-        return None
-
-    # Columns = former pairs, by (ligand, elem_a, elem_b); axis values = union over compositions
+def linkmap_axes(frames):
+    """Columns and axes of the linkmap: the former pairs (ligand, elem_a, elem_b), sorted, and
+    ``axis[(pair, end)]``, the sorted values end ``"a"`` / ``"b"`` of that map takes in any
+    composition."""
     pairs = sorted({(l, a, b) for _, df in frames
                     for l, a, b in zip(df["ligand"], df["elem_a"], df["elem_b"])})
-    # axis[(pair, end)]: the values that end of that map takes in any composition
     axis = {}
     for _, df in frames:
         for pair, sel in df.groupby(["ligand", "elem_a", "elem_b"]):
@@ -457,12 +450,11 @@ def run_linkmap(frames, ctx, elements):
         if pair[1] == pair[2]:
             both = sorted(set(axis[(pair, "a")]) | set(axis[(pair, "b")]))
             axis[(pair, "a")] = axis[(pair, "b")] = both
+    return pairs, axis
 
-    # Rows = (group, composition); with several groups the row name carries the group
-    rows = [(p, suffix_of(p), f) for p, df in frames for f in ctx.shown(df)]
-    multi = len(frames) > 1
 
-    # The count matrix per (row, column)
+def linkmap_counts(frames, ctx, pairs, axis):
+    """The count matrix of each (group, composition, pair), rows along ``axis[(pair, "a")]``."""
     mats = {}
     for p, df in frames:
         for f in ctx.shown(df):
@@ -475,6 +467,43 @@ def run_linkmap(frames, ctx, elements):
                 for va, vb, c in zip(sel["v_a"], sel["v_b"], sel["count"]):
                     m[ya.index(va), xb.index(vb)] += c
                 mats[(p, f, pair)] = m
+    return mats
+
+
+def linkmap_colors(pct, seen, same, cmap, norm):
+    """One map's cell colours, and the (y, x) of the cells that show a percentage. ``pct`` is
+    None for a composition without this pair; ``seen`` marks the cells some composition has."""
+    ny, nx = seen.shape
+    rgba = np.ones((ny, nx, 4))
+    cells = []
+    for y in range(ny):
+        for x in range(nx):
+            if same and y > x:
+                continue                      # lower triangle left blank
+            if pct is None:
+                rgba[y, x] = mpl.colors.to_rgba(CFG["map_absent"])
+            elif not seen[y, x]:
+                rgba[y, x] = mpl.colors.to_rgba(CFG["map_never"])
+            else:
+                rgba[y, x] = cmap(norm(pct[y, x]))
+                cells.append((y, x))
+    return rgba, cells
+
+
+def run_linkmap(frames, ctx, elements):
+    qn_set = qn_formers(frames)
+    frames = [(p, link_states(df, qn_set)) for p, df in frames]
+    formers = {e for _, df in frames for col in ("elem_a", "elem_b") for e in df[col]}
+    if len(formers) <= 1:
+        common.note(PROGRAM, f"a single former in all inputs ({', '.join(sorted(formers))}): "
+                    "no linkmap drawn")
+        return None
+
+    pairs, axis = linkmap_axes(frames)
+    # Rows = (group, composition); with several groups the row name carries the group
+    rows = [(p, suffix_of(p), f) for p, df in frames for f in ctx.shown(df)]
+    multi = len(frames) > 1
+    mats = linkmap_counts(frames, ctx, pairs, axis)
 
     nr, nc = len(rows), len(pairs)
     # Width ratios by cell count only: with aspect=equal that makes every map's cells equal
@@ -504,27 +533,18 @@ def run_linkmap(frames, ctx, elements):
             ax = axes[i][j]
             pct, cnt = pcts[(p, f)], mats[(p, f, pair)]
             ny, nx = cnt.shape
-            rgba = np.ones((ny, nx, 4))
-            for y in range(ny):
-                for x in range(nx):
-                    if same and y > x:
-                        continue                      # lower triangle left blank
-                    if pct is None:
-                        rgba[y, x] = mpl.colors.to_rgba(CFG["map_absent"])
-                    elif not seen[y, x]:
-                        rgba[y, x] = mpl.colors.to_rgba(CFG["map_never"])
-                    else:
-                        v = pct[y, x]
-                        rgba[y, x] = cmap(norm(v))
-                        # Non-zero but 0.0 to one decimal is written <0.1, apart from a real 0
-                        txt = "0" if v == 0 else (f"{v:.1f}" if v >= 0.05 else "<0.1")
-                        ax.text(x, y, txt, ha="center", va="center",
-                                fontsize=CFG["map_fontsize"],
-                                color="white" if v > CFG["map_text_dark"] * vmax else "black")
-                        ctx.record(panel=f"{a}-{lig}-{b}", group=g, file=f,
-                                   row=tick(a, axis[(pair, "a")][y], qn_set),
-                                   col=tick(b, axis[(pair, "b")][x], qn_set),
-                                   percent=round(float(v), 6), count=int(cnt[y, x]))
+            rgba, cells = linkmap_colors(pct, seen, same, cmap, norm)
+            for y, x in cells:
+                v = pct[y, x]
+                # Non-zero but 0.0 to one decimal is written <0.1, apart from a real 0
+                txt = "0" if v == 0 else (f"{v:.1f}" if v >= 0.05 else "<0.1")
+                ax.text(x, y, txt, ha="center", va="center",
+                        fontsize=CFG["map_fontsize"],
+                        color="white" if v > CFG["map_text_dark"] * vmax else "black")
+                ctx.record(panel=f"{a}-{lig}-{b}", group=g, file=f,
+                           row=tick(a, axis[(pair, "a")][y], qn_set),
+                           col=tick(b, axis[(pair, "b")][x], qn_set),
+                           percent=round(float(v), 6), count=int(cnt[y, x]))
             ax.imshow(rgba, aspect="equal")
             if pct is None:
                 ax.text((nx - 1) / 2, (ny - 1) / 2, "absent", ha="center", va="center",

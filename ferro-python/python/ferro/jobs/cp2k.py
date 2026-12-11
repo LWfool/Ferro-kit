@@ -8,6 +8,7 @@
 """
 
 import re
+from typing import NamedTuple
 
 import ferro
 from ferro import config as _config
@@ -187,6 +188,49 @@ def data_entries(path):
     return entries
 
 
+def _default_basis(e, entries, potentials, family, potential_family, all_electron, basis_files):
+    """The basis of ``family`` for element ``e`` when [cp2k.kinds] names none. ``entries`` are the
+    element's basis entries (``data_entries``), ``potentials`` its potentials by name."""
+    names = [n for names, _ in entries for n in names]
+    if all_electron:
+        # An all-electron entry has no -qN alias; pob-TZVP-rev2's entries after Rb have the same
+        # name with a -qN alias, and go with an ECP, not all-electron
+        found = [n for n, _ in entries if family in n]
+        if any(not any(re.search(r"-q\d+$", x) for x in n) for n in found):
+            return family
+        if found:
+            raise JobError(f"{family} for {e} is an ECP basis, not all-electron")
+    else:
+        candidates = list(dict.fromkeys(
+            n for n in names if re.fullmatch(rf"{re.escape(family)}-q\d+", n)))
+        if len(candidates) > 1:
+            # Several -qN of one family (Rh's q9 and q17): basis and potential must pair by q, so
+            # only those with a same-q potential of the family stay; more than one or none left is
+            # an error, the first in file order is not taken by default
+            paired = [n for n in candidates
+                      if f"{potential_family}-q{n.rsplit('-q', 1)[1]}" in potentials]
+            if len(paired) != 1:
+                raise JobError(f"{e}: {family} comes as {', '.join(candidates)}, of which "
+                               f"{len(paired)} pair with a {potential_family}-qN potential; "
+                               f"name basis and potential in [cp2k.kinds]")
+            candidates = paired
+        if not candidates and family in names:
+            # A Pople name such as 6-31G* has no -qN to pair a potential by
+            raise JobError(f"{e}: {family} has no -qN entry, which GPW pairs with a "
+                           f"potential by; name basis and potential in [cp2k.kinds]")
+        if candidates:
+            return candidates[0]
+    raise JobError(f"no {family} basis for {e} in {', '.join(basis_files)}; "
+                   f"available: {', '.join(sorted(set(names))) or 'none'}")
+
+
+class Kind(NamedTuple):
+    """An element's &KIND: basis set and potential names, and the potential's electron count."""
+    basis: str
+    potential: str
+    electrons: int
+
+
 class Cp2kGenerator(Generator):
     program = "cp2k"
     template_name = "cp2k.inp"
@@ -207,7 +251,8 @@ class Cp2kGenerator(Generator):
         return found, names
 
     def kinds(self, elements, dft, all_electron):
-        """元素 → (基组名, 势名, 电子数)。不猜：找不到、或有歧义就报错并列出候选。"""
+        """Element -> ``Kind``. Nothing is guessed: a name not found, or found more than once, is
+        an error that lists the candidates."""
         cfg = self.config["cp2k"]
         family = cfg.get("ae_basis_family" if all_electron else "basis_family",
                          DEFAULTS["ae_basis_family" if all_electron else "basis_family"])
@@ -221,35 +266,8 @@ class Cp2kGenerator(Generator):
             potentials = {n: numbers for names_, numbers in potential_db.get(e, []) for n in names_}
             basis = override.get("basis")
             if basis is None:
-                if all_electron:
-                    # 全电子的条目没有 -qN 别名；pob-TZVP-rev2 在 Rb 之后的条目本名相同、
-                    # 别名带 -qN，配的是 ECP，不是全电子
-                    entries = [n for n, _ in basis_db.get(e, []) if family in n]
-                    if any(not any(re.search(r"-q\d+$", x) for x in n) for n in entries):
-                        basis = family
-                    elif entries:
-                        raise JobError(f"{family} for {e} is an ECP basis, not all-electron")
-                else:
-                    candidates = list(dict.fromkeys(
-                        n for n in names if re.fullmatch(rf"{re.escape(family)}-q\d+", n)))
-                    if len(candidates) > 1:
-                        # 同族多个 -qN（如 Rh 的 q9 与 q17）：基组与势须同 q 配对，只留势族里
-                        # 有同 q 势的；仍不止一个或一个不剩就报错，不按文件顺序默取第一个
-                        paired = [n for n in candidates
-                                  if f"{potential_family}-q{n.rsplit('-q', 1)[1]}" in potentials]
-                        if len(paired) != 1:
-                            raise JobError(f"{e}: {family} comes as {', '.join(candidates)}, of which "
-                                           f"{len(paired)} pair with a {potential_family}-qN potential; "
-                                           f"name basis and potential in [cp2k.kinds]")
-                        candidates = paired
-                    if not candidates and family in names:
-                        # A Pople name such as 6-31G* has no -qN to pair a potential by
-                        raise JobError(f"{e}: {family} has no -qN entry, which GPW pairs with a "
-                                       f"potential by; name basis and potential in [cp2k.kinds]")
-                    basis = candidates[0] if candidates else None
-                if basis is None:
-                    raise JobError(f"no {family} basis for {e} in {', '.join(basis_files)}; "
-                                   f"available: {', '.join(sorted(set(names))) or 'none'}")
+                basis = _default_basis(e, basis_db.get(e, []), potentials, family, potential_family,
+                                       all_electron, basis_files)
             elif basis not in names:
                 raise JobError(f"[cp2k.kinds] {e}: basis {basis} is not in {', '.join(basis_files)}")
             potential = override.get("potential")
@@ -265,10 +283,11 @@ class Cp2kGenerator(Generator):
                 raise JobError(f"no potential {potential} for {e} in {', '.join(potential_files)}; "
                                f"available: {', '.join(sorted(potentials)) or 'none'}")
             if not potentials[potential]:
-                # POTENTIAL_UZH 的镧系占位条目下一行是 NA，没有电子数；求和得 0 会静默写错电荷
+                # POTENTIAL_UZH's lanthanide placeholders have NA on the next line, no electron counts;
+                # their sum of 0 would write a wrong charge without a word
                 raise JobError(f"potential {potential} of {e} in {', '.join(potential_files)} lists no "
                                "electron counts (a placeholder entry); name another in [cp2k.kinds]")
-            out[e] = (basis, potential, sum(potentials[potential]))
+            out[e] = Kind(basis, potential, sum(potentials[potential]))
         return out
 
     def build(self, one, options, template_text):
@@ -290,7 +309,7 @@ class Cp2kGenerator(Generator):
         elements = one.elements()
         symbols = one.symbols(0)
         kinds = self.kinds(elements, dft, all_electron)
-        _, mult, spin_note = spin(symbols, {e: kinds[e][2] for e in elements}, options)
+        _, mult, spin_note = spin(symbols, {e: kinds[e].electrons for e in elements}, options)
         dft.set("CHARGE", options.charge)
         dft.set("MULTIPLICITY", mult)
         if mult > 1:
