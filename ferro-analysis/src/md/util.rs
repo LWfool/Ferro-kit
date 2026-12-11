@@ -104,7 +104,7 @@ pub(crate) fn select_atoms(frame: &Frame, elements: Option<&[String]>) -> Result
         .collect();
     if picked.is_empty() {
         // one wording for every analysis that selects atoms (review R3-7)
-        let what = elements.map_or(String::new(), |els| format!(" of element {}", els.join(", ")));
+        let what = elements.map_or_default(|els| format!(" of element {}", els.join(", ")));
         return Err(ChemError(format!("no atom{what} in the first frame")));
     }
     Ok(picked)
@@ -280,20 +280,20 @@ pub(crate) fn check_frame_spacing(traj: &Trajectory) -> Result<()> {
     let steps: Option<Vec<i64>> = traj.frames.iter().map(|f| f.step).collect();
     let Some(steps) = steps else { return Ok(()) };
     let Some(first_gap) = steps.get(1).map(|s1| s1 - steps[0]) else { return Ok(()) };
-    for (k, w) in steps.windows(2).enumerate() {
-        let gap = w[1] - w[0];
+    for (k, &[prev, next]) in steps.array_windows().enumerate() {
+        let gap = next - prev;
         if gap <= 0 {
             return Err(ChemError(format!(
-                "frames {k} and {} have steps {} and {}: duplicated or out-of-order frames \
+                "frames {k} and {} have steps {prev} and {next}: duplicated or out-of-order frames \
                  (a restart written twice?); remove them before a time-correlation analysis",
-                k + 1, w[0], w[1]
+                k + 1
             )));
         }
         if gap != first_gap {
             return Err(ChemError(format!(
                 "frames are not evenly spaced: step gap {first_gap} at the start, {gap} between \
-                 frames {k} and {} (steps {} → {}); dt assumes one constant spacing",
-                k + 1, w[0], w[1]
+                 frames {k} and {} (steps {prev} → {next}); dt assumes one constant spacing",
+                k + 1
             )));
         }
     }

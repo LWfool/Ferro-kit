@@ -9,7 +9,10 @@ use pyo3::prelude::*;
 use crate::pyerr;
 
 /// A trajectory (a one-frame file is one too).
-#[pyclass(name = "Trajectory")]
+///
+/// `frozen`: Python gets no method that changes a trajectory in place, by design; every
+/// operation returns a new one.
+#[pyclass(name = "Trajectory", module = "ferro", frozen)]
 pub struct PyTrajectory {
     pub(crate) inner: Trajectory,
 }

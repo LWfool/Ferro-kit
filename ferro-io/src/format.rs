@@ -436,9 +436,7 @@ pub fn write_numbered(
     }
     let mut parts: Vec<PathBuf> = Vec::with_capacity(numbers.len());
     for ((&n, frame), file) in numbers.iter().zip(&traj.frames).zip(&files) {
-        let mut part = file.clone().into_os_string();
-        part.push(".part");
-        let part = PathBuf::from(part);
+        let part = file.with_added_extension("part");
         let one = Trajectory { frames: vec![frame.clone()], metadata: traj.metadata.clone() };
         let written = write_one(&one, &part, format, opts);
         parts.push(part);

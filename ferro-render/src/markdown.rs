@@ -170,7 +170,7 @@ fn split_blocks(md: &str) -> Vec<Block<'_>> {
             let mut body = Vec::new();
             while i < lines.len() && lines[i].trim_start().starts_with('>') {
                 let rest = &lines[i].trim_start()[1..];
-                body.push(rest.strip_prefix(' ').unwrap_or(rest));
+                body.push(rest.trim_prefix(' '));
                 i += 1;
             }
             blocks.push(Block::Quote(body));
@@ -660,8 +660,7 @@ fn render_code(indent: usize, lines: &[&str]) -> String {
 /// one-line form and stay as written, as does everything on an ASCII terminal.
 fn render_math(lines: &[&str], width: usize, style: Style) -> String {
     let joined = lines.iter().map(|l| l.trim()).collect::<Vec<_>>().join(" ");
-    let body = joined.strip_prefix("$$").unwrap_or(&joined);
-    let body = body.strip_suffix("$$").unwrap_or(body).trim();
+    let body = joined.trim_prefix("$$").trim_suffix("$$").trim();
     if !style.unicode || body.contains("\\begin") {
         return lines.join("\n");
     }
@@ -719,7 +718,7 @@ enum Align {
 /// Splits one table row at the `|` that are not escaped as `\|`.
 fn cells(row: &str) -> Vec<&str> {
     let row = row.trim();
-    let row = row.strip_prefix('|').unwrap_or(row);
+    let row = row.trim_prefix('|');
     let row = row.strip_suffix('|').filter(|r| !r.ends_with('\\')).unwrap_or(row);
     let mut out = Vec::new();
     let mut start = 0;
@@ -836,7 +835,7 @@ fn render_table(lines: &[&str], width: usize, style: Style) -> String {
 
     let wrapped: Vec<Vec<Vec<String>>> = rows
         .iter()
-        .map(|row| (0..ncols).map(|j| row.get(j).map_or(vec![], |c| wrap(c, widths[j], style))).collect())
+        .map(|row| (0..ncols).map(|j| row.get(j).map_or_default(|c| wrap(c, widths[j], style))).collect())
         .collect();
     // 有单元格折了行,行与行之间就要画线,否则分不清哪几行属于同一条记录
     let ruled = wrapped.iter().any(|row| row.iter().any(|c| c.len() > 1));
@@ -1135,7 +1134,7 @@ mod tests {
         // 粗体表头的转义码与 Å 的多字节都不该挤歪边框
         let out = render("| Å | b |\n|---|---|\n| xx | y |\n", 80, RICH);
         let widths: Vec<usize> = out.lines().map(screen_len).collect();
-        assert!(widths.windows(2).all(|w| w[0] == w[1]), "{out}");
+        assert!(widths.array_windows().all(|[a, b]| a == b), "{out}");
     }
 
     #[test]

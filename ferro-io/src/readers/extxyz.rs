@@ -524,10 +524,10 @@ fn parse_properties(spec: &str) -> Result<Vec<(String, usize)>> {
     if !parts.len().is_multiple_of(3) {
         bail!("{spec:?} is not a list of name:type:count triples");
     }
-    parts.chunks(3).map(|t| {
-        let name = t[0].to_lowercase();
-        let count: usize = t[2].parse().ok().filter(|&c| c > 0)
-            .with_context(|| format!("column {name}: count {:?} is not a positive integer", t[2]))?;
+    parts.as_chunks::<3>().0.iter().map(|[name, _, count]| {
+        let name = name.to_lowercase();
+        let count: usize = count.parse().ok().filter(|&c| c > 0)
+            .with_context(|| format!("column {name}: count {count:?} is not a positive integer"))?;
         if let Some(&(_, width)) = COLUMN_WIDTHS.iter().find(|(n, _)| *n == name)
             && count != width {
             bail!("column {name}: count {count}, but {name} takes {width}");

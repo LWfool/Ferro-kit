@@ -93,7 +93,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
             "-o is the output directory, and '{}' looks like a file name; products are named \
              after the input, e.g. `-o {} --format-out {ext}` (a directory of that name: end it with /)",
             dir.display(),
-            dir.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).display()
+            dir.parent().filter(|p| !p.is_empty()).unwrap_or(Path::new(".")).display()
         );
     }
 
@@ -123,7 +123,7 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
              but --start {start}{} selects none",
             input.display(),
             n_read.saturating_sub(1),
-            args.end.map(|e| format!(" --end {e}")).unwrap_or_default()
+            args.end.map_or_default(|e| format!(" --end {e}"))
         );
     }
 

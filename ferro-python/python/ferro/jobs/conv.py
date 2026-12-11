@@ -4,12 +4,13 @@
 ``ferro-conv.json`` 里，``analyze`` 只读它，不从目录名反解析。
 """
 
+import dataclasses
 import json
 import math
 from pathlib import Path
 
 import ferro
-from ferro.jobs.base import JobError, JobOptions
+from ferro.jobs.base import JobError
 from ferro.jobs.cp2k import Section
 from ferro.jobs.qe import QeInput
 from ferro.jobs.vasp import Incar
@@ -131,7 +132,7 @@ def build(generator, software, parameter, values, structures, options, template=
     jobs, manifest = [], {"software": software, "parameter": parameter,
                           "unit": SCANS[software][parameter][2], "values": values, "jobs": []}
     for value in values:
-        text, opts = apply(base, value, JobOptions(**vars(options)))
+        text, opts = apply(base, value, dataclasses.replace(options))
         for name, traj, frame in structures:
             directory = f"{parameter}_{label(value)}/{name}"
             one = generator.generate(traj, frame, opts, template_text=text)

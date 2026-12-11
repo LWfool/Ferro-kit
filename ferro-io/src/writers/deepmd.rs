@@ -171,11 +171,9 @@ pub fn write_deepmd_npy_bounds(
     let nopbc = dir.join("nopbc");
     if nopbc_frames == 0 {
         // Absent is the goal; any other failure leaves a stale nopbc behind, so it is an error
-        match fs::remove_file(&nopbc) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).with_context(|| format!("cannot remove {}", nopbc.display()));
-            }
-            _ => {}
+        if let Err(e) = fs::remove_file(&nopbc)
+            && e.kind() != std::io::ErrorKind::NotFound {
+            return Err(e).with_context(|| format!("cannot remove {}", nopbc.display()));
         }
     } else {
         write("nopbc", String::new())?;

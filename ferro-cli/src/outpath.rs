@@ -32,7 +32,7 @@ pub fn looks_like_a_file(dir: &Path) -> bool {
     }
     let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
     let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
-    let ext = dir.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let ext = dir.extension().map_or_default(|e| e.to_string_lossy().to_lowercase());
     poscar || ext == "csv" || ferro_io::Format::from_name(Path::new(&format!("x.{ext}"))).is_some()
 }
 
@@ -41,7 +41,7 @@ pub fn looks_like_a_file(dir: &Path) -> bool {
 /// only convert used to refuse it, the other commands made a directory `result.csv/` (review
 /// 2026-11-22 D6-5, user decision).
 pub fn ensure_dir(dir: &Path, mkdir: bool) -> Result<()> {
-    if dir.as_os_str().is_empty() {
+    if dir.is_empty() {
         return Ok(());
     }
     if dir.exists() {

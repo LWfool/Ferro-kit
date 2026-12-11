@@ -21,6 +21,14 @@ def test_paths_are_taken_as_path_objects(tmp_path):
     assert (tmp_path / "t.csv").exists()
 
 
+def test_trajectory_belongs_to_the_ferro_module():
+    # pyo3 files a class without `module` under builtins: repr and pickle named
+    # builtins.Trajectory (review 2026-12-10 F7-3)
+    t = ferro.read(NVT)
+    assert type(t).__module__ == "ferro"
+    assert type(t).__qualname__ == "Trajectory"
+
+
 @pytest.mark.parametrize("ext", ["data", "lmp", "lammps"])
 def test_lammps_extension_is_data_file(tmp_path, ext):
     t = ferro.read(str(NVT)).tail(1)

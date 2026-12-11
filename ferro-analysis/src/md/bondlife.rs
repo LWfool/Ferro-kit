@@ -202,8 +202,8 @@ pub fn lifetimes(c: &[f64], dt: f64) -> (f64, usize, f64) {
         .rfind(|(_, v)| !v.is_nan())
         .expect("C(0) is 1 whenever a pair bonds");
     let target = (-1.0f64).exp();
-    let cross = c.windows(2).enumerate().find(|(_, w)| w[0] >= target && w[1] < target)
-        .map(|(m, w)| (m as f64 + (w[0] - target) / (w[0] - w[1])) * dt)
+    let cross = c.array_windows().enumerate().find(|&(_, &[a, b])| a >= target && b < target)
+        .map(|(m, &[a, b])| (m as f64 + (a - target) / (a - b)) * dt)
         .unwrap_or(f64::NAN);
     (integral, m_end, cross)
 }

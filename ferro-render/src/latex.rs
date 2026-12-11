@@ -32,7 +32,7 @@ pub(crate) fn latex(src: &str) -> String {
 /// Whether a script argument is `\text{..}`-like: a word label, not variables.
 fn names_a_word(rest: &[char]) -> bool {
     // `_{\text{A end}}` names the same word as `_\text{A end}`
-    let rest = rest.strip_prefix(&['{'][..]).unwrap_or(rest);
+    let rest = rest.trim_prefix(&['{'][..]);
     let name: String = rest.iter().skip(1).take_while(|c| c.is_ascii_alphabetic()).collect();
     rest.first() == Some(&'\\') && matches!(name.as_str(), "text" | "mathrm" | "operatorname")
 }
@@ -230,10 +230,19 @@ fn greek(name: &str) -> Option<char> {
 /// not — reads worse than the TeX-ish form for both.
 fn script(kind: char, arg: &str, word: bool) -> String {
     // Unicode 的下标字母不全(没有 b c d f g q w y z),上标字母只有 n 与 i
-    const SUB: &str = "0₀1₁2₂3₃4₄5₅6₆7₇8₈9₉+₊-₋=₌(₍)₎aₐeₑoₒxₓhₕkₖlₗmₘnₙpₚsₛtₜiᵢjⱼrᵣuᵤvᵥ";
-    const SUP: &str = "0⁰1¹2²3³4⁴5⁵6⁶7⁷8⁸9⁹+⁺-⁻=⁼(⁽)⁾nⁿiⁱ°°";
-    let table: Vec<char> = (if kind == '_' { SUB } else { SUP }).chars().collect();
-    let map = |c: char| table.chunks(2).find(|p| p[0] == c).map(|p| p[1]);
+    const SUB: [(char, char); 32] = [
+        ('0', '₀'), ('1', '₁'), ('2', '₂'), ('3', '₃'), ('4', '₄'), ('5', '₅'), ('6', '₆'), ('7', '₇'),
+        ('8', '₈'), ('9', '₉'), ('+', '₊'), ('-', '₋'), ('=', '₌'), ('(', '₍'), (')', '₎'), ('a', 'ₐ'),
+        ('e', 'ₑ'), ('o', 'ₒ'), ('x', 'ₓ'), ('h', 'ₕ'), ('k', 'ₖ'), ('l', 'ₗ'), ('m', 'ₘ'), ('n', 'ₙ'),
+        ('p', 'ₚ'), ('s', 'ₛ'), ('t', 'ₜ'), ('i', 'ᵢ'), ('j', 'ⱼ'), ('r', 'ᵣ'), ('u', 'ᵤ'), ('v', 'ᵥ'),
+    ];
+    const SUP: [(char, char); 18] = [
+        ('0', '⁰'), ('1', '¹'), ('2', '²'), ('3', '³'), ('4', '⁴'), ('5', '⁵'), ('6', '⁶'), ('7', '⁷'),
+        ('8', '⁸'), ('9', '⁹'), ('+', '⁺'), ('-', '⁻'), ('=', '⁼'), ('(', '⁽'), (')', '⁾'), ('n', 'ⁿ'),
+        ('i', 'ⁱ'), ('°', '°'),
+    ];
+    let table: &[(char, char)] = if kind == '_' { &SUB } else { &SUP };
+    let map = |c: char| table.iter().find(|&&(from, _)| from == c).map(|&(_, to)| to);
     if let Some(mapped) = arg.chars().map(map).collect::<Option<String>>()
         && !mapped.is_empty() && !word {
         return mapped;

@@ -142,7 +142,7 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
         let mut virial = virial;
         let zero_box = match &boxes {
             Some(b) => {
-                let zero: Vec<bool> = b.chunks(9).map(|r| r.iter().all(|&x| x == 0.0)).collect();
+                let zero: Vec<bool> = b.as_chunks::<9>().0.iter().map(|r| r.iter().all(|&x| x == 0.0)).collect();
                 if let Some(k) = zero.iter().position(|&z| z)
                     && !nopbc {
                     bail!("{}: frame {k}: box.npy is all zeros, but there is no nopbc marker; \
@@ -177,19 +177,20 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             )));
         }
 
+        // Every length was checked against nf above: rows of 3 and of 9 leave no remainder
+        let coord = coord.as_chunks::<3>().0;
+        let force = force.as_deref().map(|f| f.as_chunks::<3>().0);
+        let boxes = boxes.as_deref().map(|b| b.as_chunks::<9>().0);
+        let virial = virial.as_deref().map(|v| v.as_chunks::<9>().0);
         for k in 0..nf {
-            let positions = (0..natoms).map(|i| {
-                let b = (k * natoms + i) * 3;
-                Vector3::new(coord[b], coord[b + 1], coord[b + 2])
-            }).collect();
+            let atoms = k * natoms..(k + 1) * natoms;
+            let positions = coord[atoms.clone()].iter().map(|&[x, y, z]| Vector3::new(x, y, z)).collect();
             let mut frame = frame_on_prev_sites(traj.frames.last(), elements.iter().map(|&e| (e, None)), positions);
 
-            if let Some(b) = boxes.as_ref().filter(|_| !zero_box) {
-                let nine: [f64; 9] = b[k * 9..k * 9 + 9].try_into().expect("9 values");
-                let cell = Cell::from_matrix(matrix3_from_row_major(&nine));
-                if let Some(v) = &virial {
-                    let nine: [f64; 9] = v[k * 9..k * 9 + 9].try_into().expect("9 values");
-                    let m = cell.stress_from_virial(&matrix3_from_row_major(&nine))
+            if let Some(b) = boxes.filter(|_| !zero_box) {
+                let cell = Cell::from_matrix(matrix3_from_row_major(&b[k]));
+                if let Some(v) = virial {
+                    let m = cell.stress_from_virial(&matrix3_from_row_major(&v[k]))
                         .with_context(|| format!("{}: frame {k}", set.display()))?;
                     frame.stress = Some(m);
                 }
@@ -199,14 +200,9 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             if let Some(e) = &energy {
                 frame.energy = Some(e[k]);
             }
-            if let Some(f) = &force {
+            if let Some(f) = force {
                 frame.set_forces(Some(
-                    (0..natoms)
-                        .map(|i| {
-                            let b = (k * natoms + i) * 3;
-                            Vector3::new(f[b], f[b + 1], f[b + 2])
-                        })
-                        .collect(),
+                    f[atoms].iter().map(|&[x, y, z]| Vector3::new(x, y, z)).collect(),
                 )).expect("one force per atom");
             }
             traj.add_frame(frame);

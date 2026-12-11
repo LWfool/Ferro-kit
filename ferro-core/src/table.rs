@@ -82,7 +82,7 @@ impl Table {
 
     /// Row count, taken from the first column (0 when the table has no columns).
     pub fn n_rows(&self) -> usize {
-        self.cols.first().map(|(_, c)| c.len()).unwrap_or(0)
+        self.cols.first().map_or_default(|(_, c)| c.len())
     }
 
     pub fn names(&self) -> Vec<&str> {
@@ -161,7 +161,7 @@ impl Table {
 
         // 表的自述属于「这类表」,不属于某个输入 —— 各部分的说明是同一段静态文本,
         // 取第一份即可;拼接会把同一段话重复 N 遍
-        let meta = parts.first_mut().map(|(_, t)| std::mem::take(&mut t.meta)).unwrap_or_default();
+        let meta = parts.first_mut().map_or_default(|(_, t)| std::mem::take(&mut t.meta));
         // The parts are consumed: each column moves into the union, not copied cell by cell
         // (review 2026-12-09 E1-7); validate() leaves one column per name to take
         for (tag, mut t) in parts {

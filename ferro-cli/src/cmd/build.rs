@@ -75,7 +75,7 @@ impl OutArgs {
             .or_else(|| Format::from_name(input));
         match format.and_then(|f| Some((f, f.extension()?))) {
             Some((f, _)) if f != Format::Poscar && Format::from_name(input) == Some(f) => {
-                Ok(input.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default())
+                Ok(input.extension().map_or_default(|e| e.to_string_lossy().to_lowercase()))
             }
             Some((_, ext)) => Ok(ext.to_string()),
             None => bail!(
