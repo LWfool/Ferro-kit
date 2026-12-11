@@ -810,14 +810,38 @@ fn render_table(lines: &[&str], width: usize, style: Style) -> String {
         }
     }
     let avail = width.saturating_sub(3 * ncols + 1);
-    let mut widths = natural;
-    while widths.iter().sum::<usize>() > avail {
-        // 最宽且还能让的那一列让出一格
-        let Some(j) = (0..ncols).filter(|&j| widths[j] > floor[j]).max_by_key(|&j| widths[j]) else {
-            break;
-        };
-        widths[j] -= 1;
-    }
+    // The floor splits code at its spaces, but a span that fits whole is glued to the
+    // punctuation after it (`` `a b`, ``): a wrapped line can come out wider than its column.
+    // Such a column's floor rises to that line and the shrinking starts over, so the other
+    // columns give up the room and the borders meet the rows (review 2026-12-10 F1-G3).
+    // Floors only rise, never past the natural width, so this ends
+    let (widths, wrapped) = loop {
+        let mut widths = natural.clone();
+        while widths.iter().sum::<usize>() > avail {
+            // 最宽且还能让的那一列让出一格
+            let Some(j) = (0..ncols).filter(|&j| widths[j] > floor[j]).max_by_key(|&j| widths[j]) else {
+                break;
+            };
+            widths[j] -= 1;
+        }
+        let wrapped: Vec<Vec<Vec<String>>> = rows
+            .iter()
+            .map(|row| (0..ncols).map(|j| row.get(j).map_or_default(|c| wrap(c, widths[j], style))).collect())
+            .collect();
+        let mut overflowed = false;
+        for row in &wrapped {
+            for (j, cell) in row.iter().enumerate() {
+                let widest = cell.iter().map(|l| screen_len(l)).max().unwrap_or(0);
+                if widest > widths[j] {
+                    floor[j] = widest;
+                    overflowed = true;
+                }
+            }
+        }
+        if !overflowed {
+            break (widths, wrapped);
+        }
+    };
 
     let (h, v, corners) = if style.unicode {
         ('─', '│', [['┌', '┬', '┐'], ['├', '┼', '┤'], ['└', '┴', '┘']])
@@ -832,11 +856,6 @@ fn render_table(lines: &[&str], width: usize, style: Style) -> String {
         }
         s
     };
-
-    let wrapped: Vec<Vec<Vec<String>>> = rows
-        .iter()
-        .map(|row| (0..ncols).map(|j| row.get(j).map_or_default(|c| wrap(c, widths[j], style))).collect())
-        .collect();
     // 有单元格折了行,行与行之间就要画线,否则分不清哪几行属于同一条记录
     let ruled = wrapped.iter().any(|row| row.iter().any(|c| c.len() > 1));
 
@@ -1121,6 +1140,24 @@ mod tests {
         }
         // 折了行就要有行间分隔线
         assert_eq!(out.lines().filter(|l| l.starts_with('+')).count(), 4, "{out}");
+    }
+
+    /// Review 2026-12-10 F1-G3: punctuation glued to a code span that fits whole is part
+    /// of one word; the column floor measured the span split at its spaces, so the row
+    /// came out wider than the border
+    #[test]
+    fn a_code_span_with_glued_punctuation_keeps_the_borders_aligned() {
+        let md = "| a | b |\n|---|---|\n| `a b c`, x | one two three four five six seven |\n";
+        for style in [PLAIN, RICH] {
+            for width in 20..40 {
+                let out = render(md, width, style);
+                let lens: Vec<usize> = out.lines().map(screen_len).collect();
+                assert!(lens.iter().all(|&n| n == lens[0]), "width {width}: {lens:?}\n{out}");
+                // The glued word is 9 wide (`a b c`, in PLAIN): from 21 columns up (9, "three"
+                // 5, 7 of borders) the table fits, the other column giving up the room
+                assert!(width < 21 || lens[0] <= width, "width {width}: {lens:?}\n{out}");
+            }
+        }
     }
 
     #[test]

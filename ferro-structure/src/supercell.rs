@@ -37,6 +37,7 @@ fn too_many(what: &str) -> ChemError {
 /// # Errors
 /// - If the cell is singular or not finite (`Cell::check`).
 /// - If `min_length` is negative, NaN or infinite.
+/// - If `min_atoms > 0` and the cell has no atoms.
 /// - If the result would hold more than 1e8 atoms.
 pub fn find_supercell_dims(
     cell: &Cell,
@@ -51,6 +52,11 @@ pub fn find_supercell_dims(
     }
     if min_atoms > MAX_SUPERCELL_ATOMS {
         return Err(too_many(&format!("min_atoms {min_atoms}")));
+    }
+    // No number of copies of an empty cell reaches min_atoms: the search would return a
+    // box of 0 atoms as if it met the constraint (review 2026-12-10 F1-G2)
+    if n_atoms == 0 && min_atoms > 0 {
+        return Err(ChemError(format!("min_atoms {min_atoms} cannot be met: the cell has no atoms")));
     }
     // Interplanar spacings, not vector lengths: a minimum-image cutoff needs the
     // perpendicular thickness, and in a triclinic cell d < |a|, so lengths would give
@@ -121,8 +127,10 @@ pub fn make_supercell(frame: &Frame, nx: usize, ny: usize, nz: usize) -> Result<
             format!("supercell dimensions must be ≥ 1, got ({nx}, {ny}, {nz})"),
         ));
     }
+    // An empty frame counts as one atom, as in find_supercell_dims: with 0 the product is 0
+    // and any multiple passes the cap, then loops over every replica (review 2026-12-10 F1-G2)
     let total = nx.checked_mul(ny).and_then(|v| v.checked_mul(nz))
-        .and_then(|v| v.checked_mul(frame.n_atoms()));
+        .and_then(|v| v.checked_mul(frame.n_atoms().max(1)));
     if total.is_none_or(|t| t > MAX_SUPERCELL_ATOMS) {
         return Err(too_many(&format!("a {nx}x{ny}x{nz} supercell")));
     }
@@ -231,6 +239,19 @@ mod tests {
         assert!(find_supercell_dims(&cell, 2, 0.0, usize::MAX).is_err());
         assert!(make_supercell(&frame, 1 << 22, 1 << 22, 1 << 22).is_err());
         assert!(make_supercell(&frame, 1000, 1000, 1000).is_err());
+    }
+
+    /// Review 2026-12-10 F1-G2: a frame with no atoms neither slips past the cap (its
+    /// product is 0) nor meets min_atoms by growing the box
+    #[test]
+    fn a_frame_without_atoms_is_held_to_the_cap_and_cannot_meet_min_atoms() {
+        let cell = bcc_frame(2.87).cell.unwrap();
+        let empty = Frame::with_cell(cell.clone(), [true; 3]);
+        assert!(make_supercell(&empty, 1000, 1000, 1000).is_err());
+        assert_eq!(make_supercell(&empty, 2, 2, 2).unwrap().n_atoms(), 0);
+        let err = find_supercell_dims(&cell, 0, 0.0, 10).unwrap_err().to_string();
+        assert!(err.contains("no atoms"), "{err}");
+        assert_eq!(find_supercell_dims(&cell, 0, 0.0, 0).unwrap(), [1, 1, 1]);
     }
 
     /// The error names the supercell that is too big, not min_length / min_atoms that
