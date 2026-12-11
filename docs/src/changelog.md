@@ -214,6 +214,8 @@ command line alike; regenerate it rather than migrating it.
   the column order of `ferro traj gr`), so `pd.DataFrame(...)` gets the same columns every run.
 - ferro-py `read`, `write`, `read_output` and `write_table` take a `pathlib.Path` (any
   `os.PathLike`); they took `str` only.
+- ferro-py `Trajectory` belongs to the `ferro` module (`type(t).__module__ == "ferro"`); it was
+  `builtins`.
 - Less memory, the same output: `ferro traj msd` / `vanhove` no longer hold an unwrapped copy of
   every selected atom's coordinates (peak about halved for all atoms); `ferro net --export-traj`
   labels each frame as it is classified (peak about halved); `ferro traj bondlife` keeps the
