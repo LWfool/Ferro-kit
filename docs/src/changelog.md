@@ -214,6 +214,15 @@ command line alike; regenerate it rather than migrating it.
   the column order of `ferro traj gr`), so `pd.DataFrame(...)` gets the same columns every run.
 - ferro-py `read`, `write`, `read_output` and `write_table` take a `pathlib.Path` (any
   `os.PathLike`); they took `str` only.
+- Less memory, the same output: `ferro traj msd` / `vanhove` no longer hold an unwrapped copy of
+  every selected atom's coordinates (peak about halved for all atoms); `ferro net --export-traj`
+  labels each frame as it is classified (peak about halved); `ferro traj bondlife` keeps the
+  distinct candidate pairs, not every frame's; the DeePMD writer (`ferro dataset`) builds one
+  array of one set at a time; multi-frame readers (LAMMPS dump, CP2K, QE, OUTCAR, vasprun,
+  DeePMD) share the previous frame's atom table instead of building one per frame.
+- Rust library: ferro-structure's `apply_type_labels` is `ferro_core::Frame::set_labels`, taking
+  the labels by value; `ferro_analysis::calc_network_typed` hands each frame and its types to a
+  callback and returns only the `NetworkResult`.
 
 ### Code review fixes (2026-11-22)
 
