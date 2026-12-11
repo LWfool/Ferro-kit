@@ -1,6 +1,6 @@
 //! Mixed-compound box construction: estimate size, random placement, soft-core relaxation.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use nalgebra::Vector3;
 use rand::{RngExt, SeedableRng};
@@ -65,7 +65,7 @@ fn overflow(what: &str) -> ChemError {
 /// Hydrate dot notation (`CuSO4·5H2O`) is *not* accepted — write it out as `CuSO9H10`
 /// only if that is genuinely what you mean, or list the water as a separate component,
 /// which is what the box builder wants anyway.
-pub(crate) fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
+pub(crate) fn parse_formula(formula: &str) -> Result<BTreeMap<String, usize>> {
     if formula.is_empty() {
         return Err(ChemError("empty formula".into()));
     }
@@ -74,7 +74,7 @@ pub(crate) fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
     let mut i = 0;
 
     // 每层一个计数表；栈底是整个式子，每遇到左括号压入一层
-    let mut stack: Vec<HashMap<String, usize>> = vec![HashMap::new()];
+    let mut stack: Vec<BTreeMap<String, usize>> = vec![BTreeMap::new()];
     // 与 stack 平行，记录每层是被哪个字符打开的，用来拒绝 `[..)` 这类错配
     let mut open: Vec<(u8, usize)> = Vec::new();
 
@@ -82,7 +82,7 @@ pub(crate) fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
         let b = bytes[i];
         if b == b'(' || b == b'[' {
             open.push((b, i));
-            stack.push(HashMap::new());
+            stack.push(BTreeMap::new());
             i += 1;
         } else if b == b')' || b == b']' {
             let Some((opener, open_pos)) = open.pop() else {
@@ -152,7 +152,7 @@ pub(crate) fn parse_formula(formula: &str) -> Result<HashMap<String, usize>> {
 /// `molecular_mass` values keep being used verbatim for known compounds. Anything not in
 /// the database is parsed as a chemical formula and its mass summed from atomic weights —
 /// that fallback is what lets callers ask for `Ca3(PO4)2` without the database knowing it.
-fn resolve_component(spec: &str) -> Result<(HashMap<String, usize>, f64)> {
+fn resolve_component(spec: &str) -> Result<(BTreeMap<String, usize>, f64)> {
     if let Some(cd) = compounds::find(spec) {
         return Ok((parse_formula(cd.formula)?, cd.molecular_mass));
     }
@@ -506,7 +506,7 @@ mod tests {
             ("Fe", &[("Fe", 1)]),
         ];
         for (formula, expect) in cases {
-            let expect: HashMap<String, usize> =
+            let expect: BTreeMap<String, usize> =
                 expect.iter().map(|&(e, n)| (e.to_string(), n)).collect();
             assert_eq!(parse_formula(formula).unwrap(), expect, "{formula}");
         }
@@ -606,6 +606,20 @@ mod tests {
         assert_eq!(counts["Ca"], 3);
         assert_eq!(counts["O"], 8);
         assert!((mass - 310.18).abs() < 0.5, "molar mass {mass} off expected 310.18");
+    }
+
+    /// The fallback mass is summed in element order, so it is the same in every process: a
+    /// last-bit difference changes the box edge and with it every position of a seeded box
+    /// (review 2026-12-10 F1-1: a HashMap gave Ca3(PO4)2 two different masses across runs).
+    #[test]
+    fn the_fallback_mass_is_summed_in_element_order() {
+        let (_, mass) = resolve_component("Ca3(PO4)2").unwrap();
+        let weight = |sym: &str| elements::by_symbol(sym).unwrap().atomic_mass;
+        let mut expect = 0.0_f64;
+        for (sym, n) in [("Ca", 3.0), ("O", 8.0), ("P", 2.0)] {
+            expect += weight(sym) * n;
+        }
+        assert_eq!(mass.to_bits(), expect.to_bits());
     }
 
     #[test]
