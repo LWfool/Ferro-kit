@@ -19,6 +19,7 @@ use clap::{Args, ValueEnum};
 use ferro_analysis::{first_shell_cutoffs, ShellCutoff};
 use ferro_analysis::{calc_network, calc_network_typed, AtomType, NetworkResult, TypeParams};
 use ferro_core::Trajectory;
+use std::ffi::OsString;
 use std::path::Path;
 use ferro_io::{write_numbered, Format, LammpsUnits, WriteOptions};
 use ferro_structure::apply_type_labels;
@@ -303,28 +304,33 @@ fn export_labelled(
 // ─── Pair 参数解析 ────────────────────────────────────────────────────────────
 
 /// Splits `--Former-Ligand=cutoff` arguments out of argv; the rest goes to clap.
-pub fn split_pair_args(all: &[String]) -> (Vec<String>, Vec<String>) {
+pub fn split_pair_args(all: &[OsString]) -> (Vec<String>, Vec<OsString>) {
     // Only net takes pairs; any other subcommand gets argv untouched, and clap reports a
     // stray pair as an unexpected argument
-    if all.get(1).map(String::as_str) != Some("net") {
+    if all.get(1).is_none_or(|a| a != "net") {
         return (Vec::new(), all.to_vec());
     }
     let mut pairs = Vec::new();
     let mut clap  = Vec::new();
     let mut args = all.iter().peekable();
     while let Some(arg) = args.next() {
+        // An argument that is not UTF-8 is no pair: clap takes it, as a file name or as an
+        // error, not a panic (review 2026-12-10 F6-1)
         // `--P-O=2.3`: an element symbol starts upper-case, no clap option does
-        let pair = arg.strip_prefix("--").is_some_and(|inner| inner.starts_with(|c: char| c.is_ascii_uppercase()));
-        if !pair {
+        let Some(text) = arg.to_str()
+            .filter(|a| a.strip_prefix("--").is_some_and(|inner| inner.starts_with(|c: char| c.is_ascii_uppercase())))
+        else {
             clap.push(arg.clone());
-        } else if arg.contains('=') {
-            pairs.push(arg.clone());
+            continue;
+        };
+        if text.contains('=') {
+            pairs.push(text.to_string());
         } else {
             // `--P-O 2.4` used to be clap's bare "unexpected argument '--P-O'": kept, with the
             // value it was meant to take, for parse_pairs to name the `=` (review 2026-11-13 C5-16)
             // Only a cutoff is taken: `--P-O b.dump` must not suggest `--P-O=b.dump`
-            let value = args.next_if(|v| v.as_str() == "auto" || v.parse::<f64>().is_ok());
-            pairs.push(value.map_or(arg.clone(), |v| format!("{arg} {v}")));
+            let value = args.next_if(|v| v.to_str().is_some_and(|v| v == "auto" || v.parse::<f64>().is_ok()));
+            pairs.push(value.map_or(text.to_string(), |v| format!("{text} {}", v.display())));
         }
     }
     (pairs, clap)
@@ -511,6 +517,10 @@ mod tests {
         v.iter().map(|s| s.to_string()).collect()
     }
 
+    fn argv(v: &[&str]) -> Vec<OsString> {
+        v.iter().map(OsString::from).collect()
+    }
+
     #[test]
     fn a_pair_given_twice_is_an_error() {
         let err = parse_pairs(&args(&["--P-O=2.3", "--P-O=2.5"])).unwrap_err().to_string();
@@ -520,12 +530,12 @@ mod tests {
 
     #[test]
     fn test_split_pair_args_keeps_the_rest_for_clap() {
-        let (pairs, rest) = split_pair_args(&args(&[
+        let (pairs, rest) = split_pair_args(&argv(&[
             "ferro", "net", "-i", "a.dump", "--P-O=2.4", "--modifier", "Zn", "--Zn-O=2.6", "--qn=P", "--Si-O",
         ]));
         // A pair missing its `=` is a pair too, for parse_pairs to name the `=`
         assert_eq!(pairs, args(&["--P-O=2.4", "--Zn-O=2.6", "--Si-O"]));
-        assert_eq!(rest, args(&["ferro", "net", "-i", "a.dump", "--modifier", "Zn", "--qn=P"]));
+        assert_eq!(rest, argv(&["ferro", "net", "-i", "a.dump", "--modifier", "Zn", "--qn=P"]));
     }
 
     /// `--P-O 2.4` was clap's bare "unexpected argument '--P-O'"; it now names the `=`, with
@@ -540,16 +550,16 @@ mod tests {
             // Only a cutoff is taken as the value: a file name stays with clap
             (&["--P-O", "b.dump"][..], "--P-O=<cutoff|auto>"),
         ] {
-            let mut argv = args(&["ferro", "net", "-i", "a.dump"]);
-            argv.extend(args(given));
-            let (pairs, rest) = split_pair_args(&argv);
+            let mut all = argv(&["ferro", "net", "-i", "a.dump"]);
+            all.extend(argv(given));
+            let (pairs, rest) = split_pair_args(&all);
             assert!(!rest.iter().any(|a| a == "--P-O" || a == "2.4"), "{given:?}: {rest:?}");
             assert_eq!(rest.iter().any(|a| a == "b.dump"), given.contains(&"b.dump"), "{given:?}: {rest:?}");
             let err = parse_pairs(&pairs).unwrap_err().to_string();
             assert!(err.contains(&format!("after '=': {want}")), "{given:?}: {err}");
         }
         // The pair's shape is checked before its `=`
-        let (pairs, _) = split_pair_args(&args(&["ferro", "net", "--PO", "2.4"]));
+        let (pairs, _) = split_pair_args(&argv(&["ferro", "net", "--PO", "2.4"]));
         let err = parse_pairs(&pairs).unwrap_err().to_string();
         assert!(err.contains("missing '-'"), "{err}");
     }
@@ -557,10 +567,10 @@ mod tests {
     #[test]
     fn test_pair_args_are_only_stripped_for_net() {
         // 审查 D-M16：对所有子命令都剥离时，`traj gr --P-O=2.3` 被静默吞掉
-        let argv = args(&["ferro", "traj", "gr", "-i", "a.dump", "--P-O=2.3"]);
-        let (pairs, rest) = split_pair_args(&argv);
+        let all = argv(&["ferro", "traj", "gr", "-i", "a.dump", "--P-O=2.3"]);
+        let (pairs, rest) = split_pair_args(&all);
         assert!(pairs.is_empty(), "非 net 子命令不应剥离元素对参数");
-        assert_eq!(rest, argv, "原样交给 clap，由它报 unexpected argument");
+        assert_eq!(rest, all, "原样交给 clap，由它报 unexpected argument");
     }
 
     #[test]

@@ -79,7 +79,7 @@ fn main() {
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
     let result = run();
     // A product replaced is said out loud, also when the run failed after writing it
-    ferro::outpath::report_overwritten(!std::env::args().nth(1).is_some_and(|c| c == "dataset"));
+    ferro::outpath::report_overwritten(!std::env::args_os().nth(1).is_some_and(|c| c == "dataset"));
     match result {
         Err(e) => {
             report::error(report::PROGRAM, format!("{e:#}"));
@@ -118,7 +118,8 @@ fn allow_negative_values(cmd: clap::Command) -> clap::Command {
 fn run() -> Result<usize> {
     // `--P-O=2.3` 这类 cutoff 的元素对写在**参数名**里，clap 无法建模，
     // 所以在解析前先从 argv 剥离，剩下的交给 clap（只有 `net` 用得到）
-    let argv: Vec<String> = std::env::args().collect();
+    // args_os: std::env::args panics on an argument that is not UTF-8 (review 2026-12-10 F6-1)
+    let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let (pair_args, clap_argv) = cmd::net::split_pair_args(&argv);
 
     let mut clap_cmd = allow_negative_values(Cli::command());
@@ -135,7 +136,8 @@ fn run() -> Result<usize> {
     // `argv` still holds the `--P-O=2.3` pairs, so `ferro net --P-O=2.3` counts too.
     let page_or_fail = |depth: usize| -> Result<()> {
         if argv.len() > 1 + depth {
-            let path = argv[1..=depth].join(" ");
+            // Subcommand names, which clap has matched, so UTF-8
+            let path = argv[1..=depth].iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
             bail!("`ferro {path}` was given options but no input; run `ferro {path}` alone for its help page");
         }
         Ok(())

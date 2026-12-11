@@ -213,6 +213,22 @@ fn fatal_error_is_one_line() {
     assert_eq!(text(&out.stderr), "ferro: FerroError: no file matches 'no_such_file.lammpstrj'\n");
 }
 
+/// An argument that is not UTF-8 (a Latin-1 file name on Linux) is an input like any other,
+/// not a panic with exit code 101 (review 2026-12-10 F6-1). `net` too: its pair arguments are
+/// split out of argv before clap sees it.
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_is_an_error_not_a_panic() {
+    use std::os::unix::ffi::OsStrExt;
+    let name = std::ffi::OsStr::from_bytes(b"a\xffb.xyz");
+    for cmd in [&["info"][..], &["net", "--P-O=2.3"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ferro")).args(cmd).arg("-i").arg(name).output().unwrap();
+        let err = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{cmd:?}: {err}");
+        assert!(err.starts_with("ferro: FerroError: ") && err.lines().count() == 1, "{cmd:?}: {err}");
+    }
+}
+
 /// A reader's notice names the file as typed and the line it is about.
 #[test]
 fn reader_notice_carries_source_and_line() {
