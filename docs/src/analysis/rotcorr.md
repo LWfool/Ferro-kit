@@ -76,7 +76,9 @@ $$\mathbf{u}_{cn}(t) = (\mathbf{r}_n(t) - \mathbf{r}_c(t))_\text{min-image in fr
   tetrahedron's reorientation, and because the four bonds point in different directions, a rotation about
   any axis shows up.
 - `units` in `[inputs]` is the number of bonds (1488 for 372 P with four O each); `atoms` is still the
-  number of centres.
+  number of centres.  With centre and neighbour of one element (O–O), each bond is one unit, not one
+  per end: reversing $\mathbf{u}$ leaves $\hat{\mathbf{u}}(0)\cdot\hat{\mathbf{u}}(t)$ unchanged, so
+  counting it twice would add nothing to the average.
 - **A bond that breaks is still followed** (the chosen GROMACS convention).  In a glass at room
   temperature bonds do not break on MD time scales, so this does not arise.  In a melt, after an exchange
   the vector points to the former partner; how often that happens is what a bond-breaking correlation

@@ -229,9 +229,12 @@ pub fn calc_rotcorr(traj: &Trajectory, params: &RotCorrParams) -> ferro_core::Re
                 .expect("rcut checked against every frame's bound at the entry"));
             let mut pairs: Vec<(usize, usize)> = Vec::new();
             let mut found = Vec::new();
+            // One element at both ends: each bond once, from its lower index, as bondlife does;
+            // it was taken from both ends (review 2026-12-10 F4-G1)
+            let same = params.center == params.neighbor;
             for &ci in &center_indices {
                 each_candidate(nl.as_ref(), ref_frame.n_atoms(), ci, &mut found, |ni| {
-                    if is_neighbor(ni, ci) && bond(0, ci, ni).norm_squared() < rcut2 {
+                    if is_neighbor(ni, ci) && !(same && ni < ci) && bond(0, ci, ni).norm_squared() < rcut2 {
                         pairs.push((ci, ni));
                     }
                 });
@@ -675,6 +678,37 @@ mod tests {
         assert!(r.rotcorr.iter().all(|c| c.is_finite()), "bond 模式每个 lag 都有值：{:?}", r.rotcorr);
         let sum = calc_rotcorr(&traj, &RotCorrParams { max_lag: Some(5), dt: 1.0, ..water() }).unwrap();
         assert!(sum.valid_fraction < 1.0);
+    }
+
+    /// Center and neighbor of one element: each bond is one unit, not one per end, as in
+    /// bondlife (review 2026-12-10 F4-G1). The curve is the same either way: the reversed
+    /// vector gives the same û(0)·û(t)
+    #[test]
+    fn a_bond_between_atoms_of_one_element_is_one_unit() {
+        let cell = Cell::from_lengths_angles(30.0, 30.0, 30.0, 90.0, 90.0, 90.0).unwrap();
+        let mut traj = Trajectory::new();
+        for t in 0..10 {
+            let mut f = Frame::with_cell(cell.clone(), [true; 3]);
+            let o = Vector3::new(10.0, 10.0, 10.0);
+            let d = Vector3::new(jitter(7 * t), jitter(11 * t + 1), jitter(13 * t + 2)).normalize();
+            f.add_atom(Atom::new("O", o));
+            f.add_atom(Atom::new("O", o + d * 1.2));
+            traj.add_frame(f);
+        }
+        let params = RotCorrParams {
+            center: "O".into(), neighbor: "O".into(), rcut: 1.5, vector: RotVector::Bond,
+            legendre: Legendre::P1, max_lag: Some(9), dt: 1.0
+        };
+        let r = calc_rotcorr(&traj, &params).unwrap();
+        assert_eq!(r.n_units, 1);
+        let unit = |t: usize| {
+            let p = traj.frames[t].positions();
+            (p[1] - p[0]).normalize()
+        };
+        for (m, &got) in r.rotcorr.iter().enumerate() {
+            let want = (0..10 - m).map(|t| unit(t).dot(&unit(t + m))).sum::<f64>() / (10 - m) as f64;
+            assert!((got - want).abs() < 1e-10, "lag {m}: {got} vs {want}");
+        }
     }
 
     #[test]
