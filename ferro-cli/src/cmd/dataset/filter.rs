@@ -135,31 +135,7 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
     params.validate()?;
 
     let roots = crate::batch::expand_dirs(&args.input)?;
-    // Paths are taken relative to the deepest directory holding every root (review R7-2):
-    // stripping each root on its own sent runs/a/md and runs/b/md both to `md`. Resolved,
-    // so `-i .` / `-i ..` name the directory they stand for instead of joining `..`
-    // onto -o (review R7-3)
-    let resolve = |p: &Path| p.canonicalize().with_context(|| format!("cannot open {}", p.display()));
-    let mut common = resolve(&roots[0])?;
-    for root in &roots[1..] {
-        let root = resolve(root)?;
-        while !root.starts_with(&common) && common.pop() {}
-    }
-    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new(); // (system, 相对路径)
-    for (root, sys) in find_systems(&roots)? {
-        let under = resolve(root)?;
-        let rel = under.strip_prefix(&common).unwrap_or(Path::new(""))
-            .join(sys.strip_prefix(root).unwrap_or(Path::new("")));
-        let rel = if rel.as_os_str().is_empty() {
-            PathBuf::from(common.file_name().context("a system at the file-system root has no name")?)
-        } else {
-            rel
-        };
-        jobs.push((sys, rel));
-    }
-    if jobs.is_empty() {
-        bail!("no DeePMD system (a directory holding type.raw) found under the given paths");
-    }
+    let jobs = relative_jobs(&roots)?;
     // merge 侧同一条守卫:只看路径,故在读第一条轨迹之前就判得出
     if !split.is_off() {
         refuse_held_out_inputs(&jobs.iter().map(|(sys, _)| sys.clone()).collect::<Vec<_>>())?;
@@ -167,20 +143,9 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
 
     if let Some(out) = &args.output {
         // Every destination is known from paths alone, so these fail before the first read, and
-        // before -o is asked for or created. `x`, `x.db` and `x.train` all write `x.train`: under
-        // --overwrite they used to replace each other with exit code 0, so --overwrite does not
-        // let this through (review 2026-11-13 C4-1)
-        let mut written_by: BTreeMap<PathBuf, &Path> = BTreeMap::new();
-        for (sys, rel) in &jobs {
-            for t in split_targets(&out.join(rel), &split) {
-                if let Some(other) = written_by.insert(t.clone(), sys) {
-                    bail!("{} and {} would both write {}; filter them into different -o directories",
-                          other.display(), sys.display(), t.display());
-                }
-            }
-        }
+        // before -o is asked for or created
+        let targets = refuse_colliding_targets(out, &jobs, &split)?;
         if args.out_type.stress_key().is_none() {
-            let targets: Vec<PathBuf> = written_by.into_keys().collect();
             refuse_writing_over_inputs(&targets, &jobs.iter().map(|(sys, _)| sys.clone()).collect::<Vec<_>>())?;
         }
         crate::outpath::ensure_dir(out, args.mkdir)?;
@@ -272,6 +237,56 @@ pub(super) fn run_filter(args: &FilterCmd) -> Result<usize> {
 
     // main prints the one summary line (review 2026-10-30 A5-M10)
     Ok(failures)
+}
+
+/// Every system under `roots` with the path that names it under -o: relative to the
+/// deepest directory holding every root (review 2026-12-10 F5-10: inline in run_filter).
+fn relative_jobs(roots: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>> {
+    // Paths are taken relative to the deepest directory holding every root (review R7-2):
+    // stripping each root on its own sent runs/a/md and runs/b/md both to `md`. Resolved,
+    // so `-i .` / `-i ..` name the directory they stand for instead of joining `..`
+    // onto -o (review R7-3)
+    let resolve = |p: &Path| p.canonicalize().with_context(|| format!("cannot open {}", p.display()));
+    // Not collect.rs's common_ancestor (R6): paths sharing no component (two Windows drives)
+    // make that an empty path, which strip_prefix takes as a prefix of everything and the
+    // join below would then drop -o for; this loop stops at the first root's drive root
+    let mut common = resolve(&roots[0])?;
+    for root in &roots[1..] {
+        let root = resolve(root)?;
+        while !root.starts_with(&common) && common.pop() {}
+    }
+    let mut jobs: Vec<(PathBuf, PathBuf)> = Vec::new(); // (system, path under -o)
+    for (root, sys) in find_systems(roots)? {
+        let under = resolve(root)?;
+        let rel = under.strip_prefix(&common).unwrap_or(Path::new(""))
+            .join(sys.strip_prefix(root).unwrap_or(Path::new("")));
+        let rel = if rel.as_os_str().is_empty() {
+            PathBuf::from(common.file_name().context("a system at the file-system root has no name")?)
+        } else {
+            rel
+        };
+        jobs.push((sys, rel));
+    }
+    if jobs.is_empty() {
+        bail!("no DeePMD system (a directory holding type.raw) found under the given paths");
+    }
+    Ok(jobs)
+}
+
+/// Every path the jobs write under `out`, or an error when two systems would write one.
+/// `x`, `x.db` and `x.train` all write `x.train`: under --overwrite they used to replace each
+/// other with exit code 0, so --overwrite does not let this through (review 2026-11-13 C4-1).
+fn refuse_colliding_targets(out: &Path, jobs: &[(PathBuf, PathBuf)], split: &Split) -> Result<Vec<PathBuf>> {
+    let mut written_by: BTreeMap<PathBuf, &Path> = BTreeMap::new();
+    for (sys, rel) in jobs {
+        for t in split_targets(&out.join(rel), split) {
+            if let Some(other) = written_by.insert(t.clone(), sys) {
+                bail!("{} and {} would both write {}; filter them into different -o directories",
+                      other.display(), sys.display(), t.display());
+            }
+        }
+    }
+    Ok(written_by.into_keys().collect())
 }
 
 /// The shared parameter block at the top of every report file.
@@ -377,6 +392,7 @@ fn filter_one(
             "  Al-O first shell: peak {:.2} Å (g={:.1}), cutoff {:.2} Å (g={:.3})",
             shell.peak_r, shell.peak_g, shell.min_r, shell.depth
         );
+        // Same threshold as the matching warning in net's auto cutoffs (cmd/net.rs, R6: two sites)
         if shell.depth > 0.5 {
             crate::report::warn(sys.display(), format!(
                 "the Al-O g(r) minimum at {:.2} Å is shallow (g={:.2}); Al-O may have no clear shell here",
@@ -433,15 +449,8 @@ fn filter_one(
     let written = if result.keep.is_empty() {
         Err(anyhow::anyhow!("every frame was dropped; nothing to write"))
     } else {
-        write_split(
-            traj.into_subset(&result.keep),
-            &out_root.join(rel),
-            rel,
-            split,
-            args.out_type,
-            args.set_size,
-            args.overwrite,
-        )
+        let spec = OutSpec { ty: args.out_type, set_size: args.set_size, overwrite: args.overwrite };
+        write_split(traj.into_subset(&result.keep), &out_root.join(rel), rel, split, spec)
     };
     if let Err(e) = written {
         crate::report::error(sys.display(), format!("{e:#}; not written"));

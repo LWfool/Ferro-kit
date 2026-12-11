@@ -666,8 +666,10 @@ struct FrameData {
     /// 且是 oxy 的分母来源。逐元素而非全体配体:「桥氧占全部氧的比例」是文献的
     /// BO fraction 口径,「桥氧占 O+F 的比例」不对应任何常用量
     ligand: LigandHist,
-    /// 元素 → (桥氧个数直方图, 该元素原子数)，只为池化 mean_n_bo
-    n_bo: HashMap<String, (HashMap<u32, usize>, usize)>,
+    /// Element → (bridging oxygens summed over its formers, formers), only for the pooled
+    /// mean_n_bo: a histogram per frame used to be built only to be summed (review
+    /// 2026-12-10 F5-6)
+    n_bo: HashMap<String, (usize, usize)>,
     /// 共享 ≥2 个配体的形成子对数（共边多面体）
     n_edge_sharing: usize,
     /// 桥联组合 → 计数
@@ -705,9 +707,8 @@ fn network(
     keep_types: bool,
     mut on_types: impl FnMut(&Frame, Vec<AtomType>),
 ) -> ferro_core::Result<NetworkResult> {
-    let invalid = |msg: &str| Err(ChemError(msg.into()));
-    if traj.frames.is_empty() { return invalid("trajectory is empty"); }
-    if params.cutoffs.is_empty() { return invalid("no former-ligand cutoff given"); }
+    if traj.frames.is_empty() { return Err(ChemError("trajectory is empty".into())); }
+    if params.cutoffs.is_empty() { return Err(ChemError("no former-ligand cutoff given".into())); }
     params.validate()?;
 
     // Fractions average over every frame, an absent element counting 0, and n_atoms comes
@@ -765,44 +766,32 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
     let mut cn: HashMap<String, (HashMap<u32, usize>, usize)> = HashMap::new();
     let mut oxy: HashMap<OxyKey, usize> = HashMap::new();
     let mut ligand: LigandHist = HashMap::new();
-    let mut n_bo_hist: HashMap<String, (HashMap<u32, usize>, usize)> = HashMap::new();
+    let mut n_bo: HashMap<String, (usize, usize)> = HashMap::new();
 
     for t in types {
         match t {
-            // `qn` 是 Some 才有 Qn 分布可言；非 Qn 形成子（Al）只进配位数表。
-            // 判据取自类型自身而不是重查 params，因为类型携带的正是它被分类时
-            // 所用的那套约定
-            AtomType::Former { elem, qn: q, cn: c, bridges_to, n_bo } => {
-                let nb = slot(&mut n_bo_hist, elem);
-                *nb.0.entry(*n_bo).or_insert(0) += 1;
+            // A Q^n distribution exists only when `qn` is Some; a former without one (Al) goes
+            // into the coordination table only. The rule is read off the type, not looked up
+            // in params again: the type carries the convention it was classified by
+            AtomType::Former { elem, qn: q, cn: c, bridges_to, n_bo: b } => {
+                let nb = slot(&mut n_bo, elem);
+                nb.0 += *b as usize;
                 nb.1 += 1;
                 if let Some(n) = q {
-                    let b = slot(&mut bridge, elem);
-                    *b.0.entry(*n).or_insert(0) += 1;
-                    b.1 += 1;
-                    let p = slot(&mut partner, elem);
-                    // 只留异核连接：同元素那一列恒等于 n 本身,是重复信息。
-                    // 文献 Q^n_mAl,xB 也没给自己留下标位
+                    tally(&mut bridge, elem, *n);
+                    // Only links to other elements: the same-element column always equals n,
+                    // repeated information, and the literature's Q^n_mAl,xB has no index for it
                     let mut hetero = bridges_to.clone();
                     hetero.remove(elem);
-                    *p.0.entry((*n, hetero)).or_insert(0) += 1;
-                    p.1 += 1;
+                    tally(&mut partner, elem, (*n, hetero));
                 }
-                let e = slot(&mut cn, elem);
-                *e.0.entry(*c).or_insert(0) += 1;
-                e.1 += 1;
+                tally(&mut cn, elem, *c);
             }
-            AtomType::Modifier { elem, cn: c } => {
-                let e = slot(&mut cn, elem);
-                *e.0.entry(*c).or_insert(0) += 1;
-                e.1 += 1;
-            }
+            AtomType::Modifier { elem, cn: c } => tally(&mut cn, elem, *c),
             AtomType::Ligand { elem, .. } => {
                 let label = t.label();
-                let l = slot(&mut ligand, elem);
-                *l.0.entry((t.class_rank(), label.clone())).or_insert(0) += 1;
+                tally(&mut ligand, elem, (t.class_rank(), label.clone()));
                 *oxy.entry(oxy_key(t, label)).or_insert(0) += 1;
-                l.1 += 1;
             }
             // A ligand element's atom taken by another role (an element both ligand and former)
             // is counted above; classify never leaves a ligand atom as Other (review 2026-11-06
@@ -810,14 +799,31 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
             AtomType::Other { .. } => {}
         }
     }
+    let (linkage, n_links, n_edge_sharing) = bridge_stats(ft, frame);
 
-    // 桥联：每个连 ≥2 个形成子的配体，把两端形成子的位点状态两两记下。
-    // 三配位配体贡献 C(3,2)=3 条记录，靠 n_formers 列区分,不静默丢掉
+    FrameData { qn: bridge, qn_partner: partner, cn, oxy, ligand, n_bo, n_edge_sharing, linkage, n_links }
+}
+
+/// Counts one atom of `elem` under `key`: into the element's histogram and its atom count
+/// (review 2026-12-10 F5-5: written out five times).
+fn tally<K: std::hash::Hash + Eq>(map: &mut HashMap<String, (HashMap<K, usize>, usize)>, elem: &str, key: K) {
+    let (hist, atoms) = slot(map, elem);
+    *hist.entry(key).or_insert(0) += 1;
+    *atoms += 1;
+}
+
+/// The frame's bridges: (linkage counts, bridge observations, edge-sharing former pairs).
+///
+/// Every ligand bonded to two or more formers records the site states of its formers pair
+/// by pair. A three-coordinated ligand gives C(3,2) = 3 records, told apart by the
+/// n_formers column rather than dropped.
+fn bridge_stats(ft: &FrameTypes, frame: &Frame) -> (HashMap<LinkKey, usize>, usize, usize) {
+    let types = &ft.types;
     let site = |i: usize| -> Option<SiteState> {
         match &types[i] {
             AtomType::Former { elem, cn, bridges_to, .. } => {
-                // 同元素连接数 = 文献的 n。对非 Qn 形成子(Al)同样有定义
-                // (Al-O-Al 数),故 linkage 两端都能给出这个量
+                // Same-element links are the literature's n. Defined for a former without
+                // Q^n (Al) too (its Al-O-Al count), so both ends of a linkage give it
                 let n = bridges_to.get(elem).copied().unwrap_or(0);
                 Some((elem.clone(), n, *cn))
             }
@@ -826,32 +832,31 @@ fn compute_frame(ft: &FrameTypes, frame: &Frame) -> FrameData {
     };
     let mut linkage: HashMap<LinkKey, usize> = HashMap::new();
     let mut n_links = 0usize;
-    // 每对形成子共享几个配体。共享 1 个 = 共角（磷酸盐的常态），≥2 = 共边。
-    // 传统 Qn 分析的前提之一是「全部共角」：共边一出现，一对邻居就贡献两个
-    // 桥氧，Qn 与「连了几个邻居」不再是同一个数
+    // How many ligands each pair of formers shares. One is corner sharing (the usual in
+    // phosphates), two or more edge sharing. Traditional Q^n analysis assumes corners only:
+    // with an edge shared, one pair of neighbours gives two bridging oxygens, and Q^n is no
+    // longer the number of neighbours linked
     let mut shared: HashMap<(usize, usize), usize> = HashMap::new();
     for (&lig_idx, formers) in &ft.ligand_formers {
         if formers.len() < 2 { continue; }
         let n_formers = formers.len();
-        // 桥中间那个原子的元素。多配体体系里 Al-O-P 与 Al-F-P 是两种桥,
-        // 合并计数会报出一个实验无法复现的数
+        // The element in the middle of the bridge. With several ligands, Al-O-P and Al-F-P
+        // are two bridges; counted together they give a number no experiment reproduces
         let ligand_elem = frame.element(lig_idx).to_string();
         for i in 0..n_formers {
             for j in (i + 1)..n_formers {
                 let (Some(a), Some(b)) = (site(formers[i]), site(formers[j])) else { continue };
-                // 规范半边：桥联无方向，A-O-B 与 B-O-A 是同一条观测
+                // The canonical half: a bridge has no direction, A-O-B and B-O-A are one observation
                 let (a, b) = if site_key(&a) <= site_key(&b) { (a, b) } else { (b, a) };
                 *linkage.entry((a, b, ligand_elem.clone(), n_formers)).or_insert(0) += 1;
                 n_links += 1;
-                // formers 已升序，故 (i,j) 天然是规范序
+                // `formers` is sorted, so (i, j) is already in canonical order
                 *shared.entry((formers[i], formers[j])).or_insert(0) += 1;
             }
         }
     }
     let n_edge_sharing = shared.values().filter(|&&c| c >= 2).count();
-
-    FrameData { qn: bridge, qn_partner: partner, cn, oxy, ligand,
-                n_bo: n_bo_hist, n_edge_sharing, linkage, n_links }
+    (linkage, n_links, n_edge_sharing)
 }
 
 /// `map[key]`, inserted as the default the first time: an atom of an element already
@@ -926,12 +931,11 @@ impl Accumulator {
             self.oxy.entry(key.clone()).or_default().push(c, c as f64 / total as f64);
         }
         self.n_edge_sharing += fd.n_edge_sharing;
-        for (elem, (hist, _)) in &fd.n_bo {
+        // Whole numbers, exact as f64: the same sums the histograms gave, in any order
+        for (elem, &(sum, formers)) in &fd.n_bo {
             let e = self.n_bo_sum.entry(elem.clone()).or_insert((0.0, 0));
-            for (&v, &c) in hist {
-                e.0 += v as f64 * c as f64;
-                e.1 += c;
-            }
+            e.0 += sum as f64;
+            e.1 += formers;
         }
         // No link leaves linkage empty: the division is never by 0
         for (key, &c) in &fd.linkage {

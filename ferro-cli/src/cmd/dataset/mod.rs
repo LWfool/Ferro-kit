@@ -221,21 +221,24 @@ fn refuse_stale_held_out(train: &Path, ty: OutType) -> Result<()> {
     Ok(())
 }
 
-/// Writes one trajectory in the requested form; returns the path written.
-///
-/// `set_size` only reaches the DeePMD path — an extxyz file has no sets.
-fn write_as(
-    traj: &Trajectory,
-    base: &Path,
+/// How every part of a run is written: the form, the DeePMD set size, and whether an existing
+/// destination may be replaced (review 2026-12-10 F5-12: the three were passed one by one
+/// through write_split to write_as).
+#[derive(Clone, Copy)]
+struct OutSpec {
     ty: OutType,
+    /// Frames per `set.NNN`; only the DeePMD form has sets
     set_size: usize,
     overwrite: bool,
-) -> Result<PathBuf> {
-    let path = dest_of(base, ty);
-    ensure_writable(&path, overwrite)?;
-    match ty.stress_key() {
+}
+
+/// Writes one trajectory in the requested form; returns the path written.
+fn write_as(traj: &Trajectory, base: &Path, spec: OutSpec) -> Result<PathBuf> {
+    let path = dest_of(base, spec.ty);
+    ensure_writable(&path, spec.overwrite)?;
+    match spec.ty.stress_key() {
         None => {
-            write_deepmd_npy_sets(traj, &path, set_size)?;
+            write_deepmd_npy_sets(traj, &path, spec.set_size)?;
             Ok(path)
         }
         Some(key) => {
@@ -293,19 +296,11 @@ fn without_suffix(base: &Path, suffix: &str) -> PathBuf {
 /// for training unless a split says otherwise, and an unlabelled directory downstream is
 /// one nobody can place. A name that already ends in a split suffix keeps it — appending
 /// would give `sysA.train.train`. `system` is `base` relative to `-o`; it seeds the split.
-fn write_split(
-    traj: Trajectory,
-    base: &Path,
-    system: &Path,
-    split: &Split,
-    ty: OutType,
-    set_size: usize,
-    overwrite: bool,
-) -> Result<()> {
-    check_split_dests(base, split, ty, overwrite)?;
+fn write_split(traj: Trajectory, base: &Path, system: &Path, split: &Split, spec: OutSpec) -> Result<()> {
+    check_split_dests(base, split, spec.ty, spec.overwrite)?;
     let targets = split_targets(base, split);
     if split.is_off() {
-        let dest = write_as(&traj, &targets[0], ty, set_size, overwrite)?;
+        let dest = write_as(&traj, &targets[0], spec)?;
         outln!("  -> {}", dest.display());
         return Ok(());
     }
@@ -324,7 +319,7 @@ fn write_split(
     // the new train is a split of two draws (review of b3d9156; check_split_dests has refused
     // it without --overwrite)
     for (idx, t) in targets.iter().enumerate() {
-        let dest = dest_of(t, ty);
+        let dest = dest_of(t, spec.ty);
         if parts[idx].is_empty() && dest.exists() {
             remove_dest(&dest)?;
         }
@@ -338,7 +333,7 @@ fn write_split(
         if parts[idx].is_empty() {
             continue;
         }
-        match write_as(&sub, &targets[idx], ty, set_size, overwrite) {
+        match write_as(&sub, &targets[idx], spec) {
             Ok(dest) => {
                 outln!("  {:<5} {:5} frames -> {}", label, parts[idx].len(), dest.display());
                 written.push(dest);
@@ -585,12 +580,12 @@ mod tests {
         f.set_forces(Some(vec![nalgebra::Vector3::new(0.1, 0.2, 0.3)])).unwrap();
         f.energy = Some(-1.0);
         let traj = Trajectory { frames: vec![f], metadata: Default::default() };
-        let made = write_as(&traj, &root.join("sys.train"), OutType::Extxyz, 0, true).unwrap();
+        let made = write_as(&traj, &root.join("sys.train"), OutSpec { ty: OutType::Extxyz, set_size: 0, overwrite: true }).unwrap();
         assert_eq!(made, root.join("sys.train.extxyz"));
         let (back, _) = ferro_io::read(&made, &Default::default()).unwrap();
         let f = &back.frames[0];
         assert!(f.cell.is_some() && f.forces().is_some() && f.energy.is_some(), "own extxyz must read back whole");
-        let made = write_as(&traj, &root.join("sys.train"), OutType::Nep, 0, true).unwrap();
+        let made = write_as(&traj, &root.join("sys.train"), OutSpec { ty: OutType::Nep, set_size: 0, overwrite: true }).unwrap();
         assert_eq!(made, root.join("sys.train.xyz"));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -605,7 +600,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ferro_split_seed_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let test_energies = |rel: &str, stem: &str| -> Vec<f64> {
-            write_split(traj.clone(), &root.join(rel), Path::new(rel), &split, OutType::Deepmd, 5000, true).unwrap();
+            write_split(traj.clone(), &root.join(rel), Path::new(rel), &split, OutSpec { ty: OutType::Deepmd, set_size: 5000, overwrite: true }).unwrap();
             read_deepmd_npy(&root.join(format!("{stem}.test"))).unwrap().0
                 .frames.iter().map(|f| f.energy.unwrap()).collect()
         };
@@ -630,7 +625,7 @@ mod tests {
             std::fs::write(root.join("md.valid/type.raw"), "0\n").unwrap();
         };
         let write = |split: &Split, overwrite: bool| {
-            write_split(traj.clone(), &md, Path::new("md"), split, OutType::Deepmd, 5000, overwrite)
+            write_split(traj.clone(), &md, Path::new("md"), split, OutSpec { ty: OutType::Deepmd, set_size: 5000, overwrite })
         };
         let ratio = |spec: &str| Split::parse(spec, DEFAULT_SEED).unwrap();
         let _ = std::fs::remove_dir_all(&root);

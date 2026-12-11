@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use ferro_core::units::{convert_pressure, PressureUnit};
 use ferro_core::ChemError;
 use crate::network::TypeParams;
-use ferro_core::{select_range, spread_range, Table, Trajectory};
+use ferro_core::{select_range, spread_range, Frame, PeriodicCell, Table, Trajectory};
 use rayon::prelude::*;
 
 use super::geometry::{count_with_coordination, min_pair_distance};
@@ -238,49 +238,7 @@ pub fn filter_frames(traj: &Trajectory, params: &FilterParams) -> ferro_core::Re
         .frames
         .par_iter()
         .enumerate()
-        .map(|(i, f)| {
-            // f64::max 会吞掉 NaN（返回另一个数），峰值必须让 NaN 传下去
-            let peak = |it: &mut dyn Iterator<Item = f64>| {
-                it.fold(0.0_f64, |a, x| if a.is_nan() || x.is_nan() { f64::NAN } else { a.max(x) })
-            };
-            let max_force = f.forces().map(|v| peak(&mut v.iter().map(|x| x.norm())));
-            let max_stress = f.stress.map(|s| peak(&mut s.iter().map(|x| x.abs())));
-            let mut flags = 0;
-            // NaN 与阈值比较恒假，单写 `m > 阈值` 会放它过去，须显式判坏
-            if params.f_max > 0.0
-                && let Some(m) = max_force
-                && (m.is_nan() || m > params.f_max) {
-                flags |= Criterion::Force.bit();
-            }
-            if params.s_max > 0.0
-                && let Some(m) = max_stress
-                && (m.is_nan() || m > params.s_max) {
-                flags |= Criterion::Stress.bit();
-            }
-            let mut min_oo = None;
-            let mut n_al6 = None;
-            if let Some(cell) = cells.get(i) {
-                if params.oo_min > 0.0 {
-                    let d = min_pair_distance(f, cell, "O", "O");
-                    if let Some(d) = d
-                        && (d.is_nan() || d < params.oo_min) {
-                        flags |= Criterion::OoMin.bit();
-                    }
-                    min_oo = d;
-                }
-                if let Some(tp) = &type_params {
-                    let n = count_with_coordination(f, cell, tp, "Al", 6)
-                        .expect("checked at the entry by check::all_periodic_cells");
-                    // 「保留含 Al6 的帧」与「删除不含 Al6 的帧」是同一件事，
-                    // 表达成后者，判据语义就和其余三条一致，交叉表也不必分裂
-                    if n == 0 {
-                        flags |= Criterion::Al6.bit();
-                    }
-                    n_al6 = Some(n);
-                }
-            }
-            FrameVerdict { index: i, max_force, max_stress, min_oo, n_al6, flags }
-        })
+        .map(|(i, f)| judge_frame(i, f, cells.get(i), params, type_params.as_ref()))
         .collect();
 
     let mut funnel = vec![("input".to_string(), n)];
@@ -307,6 +265,59 @@ pub fn filter_frames(traj: &Trajectory, params: &FilterParams) -> ferro_core::Re
     }
 
     Ok(FilterResult { n_input: n, keep, verdicts, funnel, params: params.clone() })
+}
+
+/// Frame `i`'s quantities and the criteria that flag it. `cell` is None when no geometric
+/// criterion is on; `type_params` is the Al6 classifier, when that criterion is.
+fn judge_frame(
+    i: usize,
+    f: &Frame,
+    cell: Option<&PeriodicCell>,
+    params: &FilterParams,
+    type_params: Option<&TypeParams>,
+) -> FrameVerdict {
+    // f64::max swallows a NaN (it returns the other number); the peak must pass one on
+    let peak = |it: &mut dyn Iterator<Item = f64>| {
+        it.fold(0.0_f64, |a, x| if a.is_nan() || x.is_nan() { f64::NAN } else { a.max(x) })
+    };
+    let max_force = f.forces().map(|v| peak(&mut v.iter().map(|x| x.norm())));
+    let max_stress = f.stress.map(|s| peak(&mut s.iter().map(|x| x.abs())));
+    let mut flags = 0;
+    // A NaN compares false with any threshold: `m > threshold` alone would let it pass, so
+    // it is flagged explicitly
+    if params.f_max > 0.0
+        && let Some(m) = max_force
+        && (m.is_nan() || m > params.f_max) {
+        flags |= Criterion::Force.bit();
+    }
+    if params.s_max > 0.0
+        && let Some(m) = max_stress
+        && (m.is_nan() || m > params.s_max) {
+        flags |= Criterion::Stress.bit();
+    }
+    let mut min_oo = None;
+    let mut n_al6 = None;
+    if let Some(cell) = cell {
+        if params.oo_min > 0.0 {
+            let d = min_pair_distance(f, cell, "O", "O");
+            if let Some(d) = d
+                && (d.is_nan() || d < params.oo_min) {
+                flags |= Criterion::OoMin.bit();
+            }
+            min_oo = d;
+        }
+        if let Some(tp) = type_params {
+            let n = count_with_coordination(f, cell, tp, "Al", 6)
+                .expect("checked at the entry by check::all_periodic_cells");
+            // "Keep the frames with Al6" is "drop the frames without": said the second way, the
+            // criterion reads like the other three and the cross table needs no split
+            if n == 0 {
+                flags |= Criterion::Al6.bit();
+            }
+            n_al6 = Some(n);
+        }
+    }
+    FrameVerdict { index: i, max_force, max_stress, min_oo, n_al6, flags }
 }
 
 impl FilterResult {

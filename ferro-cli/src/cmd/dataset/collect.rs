@@ -58,8 +58,6 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
         crate::outpath::ensure_dir(root, args.mkdir)?;
     }
 
-    let fmt = args.format_in;
-
     let groups = group_by_directory(&inputs);
     // A run directory already named *.db, without -o, is its own destination: with --overwrite
     // the system went in among the .out files (review 2026-11-22 D5-4). So is one under an -o
@@ -98,7 +96,7 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
             collect_dest(args.output.as_deref(), group)
         };
         let before = failed.len();
-        match collect_group(group, &dest, args.overwrite, inspect, fmt, &mut failed, &mut progress) {
+        match collect_group(group, &dest, args, &mut failed, &mut progress) {
             Ok(n) => n_reported += usize::from(n > 0),
             Err(e) => {
                 // "No usable file" after every file failed on its own says nothing new
@@ -290,6 +288,11 @@ fn group_by_directory(inputs: &[PathBuf]) -> Vec<Group> {
 ///
 /// A shared prefix carries no distinguishing information by definition, so what
 /// is left after stripping it is exactly what tells the systems apart.
+///
+/// filter.rs `relative_jobs` finds its common directory with its own loop, kept apart (R6):
+/// for paths sharing no component (Windows paths on two drives) this returns an empty path,
+/// which `strip_prefix` takes as a prefix of everything, while that loop stops at the first
+/// root's drive root (review of the 2026-12-10 F5-13 change, which merged them).
 fn common_ancestor(dirs: &[PathBuf]) -> PathBuf {
     let Some(first) = dirs.first() else {
         return PathBuf::new();
@@ -309,21 +312,23 @@ fn common_ancestor(dirs: &[PathBuf]) -> PathBuf {
 
 /// Reads every file of a group, concatenates them, and writes one system; returns the
 /// number of errors the written products report (inspect's missing masses).
+///
+/// Takes the command rather than its `--overwrite`, `--type` and `--format-in` one by one
+/// (review 2026-12-10 F5-9: seven parameters, two of them bare bools).
 fn collect_group(
     group: &Group,
     dest: &Path,
-    overwrite: bool,
-    inspect: bool,
-    format: Option<AimdFormat>,
+    args: &CollectCmd,
     skipped: &mut Vec<(PathBuf, String, usize)>,
     progress: &mut ferro_render::Progress,
 ) -> Result<usize> {
+    let inspect = args.out_type == CollectType::Inspect;
     // Checked before any file is read, for both kinds: `dest` is the system directory or,
     // for inspect, `ferro_inspect/`. ensure_writable rather than a hand-made copy (review
     // E2-11, D-2): the copy inspect had missed a plain file in the way, which surfaced as
     // the raw io error of listing it, and it only ran after every input had been read.
     // The group's files count as done then, or the bar would stop short of its total
-    ensure_writable(dest, overwrite).inspect_err(|_| progress.advance(group.files.len()))?;
+    ensure_writable(dest, args.overwrite).inspect_err(|_| progress.advance(group.files.len()))?;
 
     // 先全部读进来，坏文件跳过而不毒化整个 system —— 与 reader 对坏帧的态度一致。
     //
@@ -340,7 +345,7 @@ fn collect_group(
         if let Ok(f) = &banner {
             sniffed.push((path.clone(), *f));
         }
-        let fmt = match (format, &banner) {
+        let fmt = match (args.format_in, &banner) {
             // 用户说了算，但手滑写错与有意覆盖长得一样，所以说一声
             (Some(asked), Ok(seen)) if *seen != asked => {
                 crate::report::note(path.display(), format!(
@@ -496,6 +501,11 @@ mod tests {
         ferro_render::Progress::new("collect", 0, "files", false)
     }
 
+    /// The command `collect_group` takes: no --overwrite, no --format-in.
+    fn cmd(out_type: CollectType) -> CollectCmd {
+        CollectCmd { input: Vec::new(), output: None, mkdir: false, overwrite: false, out_type, format_in: None }
+    }
+
     fn rels(inputs: &[&str]) -> Vec<String> {
         let paths: Vec<PathBuf> = inputs.iter().map(PathBuf::from).collect();
         group_by_directory(&paths)
@@ -555,7 +565,7 @@ mod tests {
         let dest = dir.join("out.db");
         std::fs::write(&dest, "occupied").unwrap();
         let group = Group { dir: dir.clone(), rel: PathBuf::new(), files: vec![dir.join("a.out")] };
-        let err = collect_group(&group, &dest, false, false, None, &mut Vec::new(), &mut hidden()).unwrap_err();
+        let err = collect_group(&group, &dest, &cmd(CollectType::Deepmd), &mut Vec::new(), &mut hidden()).unwrap_err();
         assert!(format!("{err:#}").contains("--overwrite"), "{err:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -570,7 +580,7 @@ mod tests {
         let dest = dir.join(super::super::inspect::DIR_NAME);
         std::fs::write(&dest, "occupied").unwrap();
         let group = Group { dir: dir.clone(), rel: PathBuf::new(), files: vec![dir.join("missing.out")] };
-        let err = collect_group(&group, &dest, false, true, None, &mut Vec::new(), &mut hidden()).unwrap_err();
+        let err = collect_group(&group, &dest, &cmd(CollectType::Inspect), &mut Vec::new(), &mut hidden()).unwrap_err();
         assert!(format!("{err:#}").contains("exists and is not empty (pass --overwrite)"), "{err:#}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -595,7 +605,7 @@ mod tests {
         };
         let dest = dir.join("out.db");
         let mut skipped = Vec::new();
-        collect_group(&group, &dest, false, false, None, &mut skipped, &mut hidden()).unwrap();
+        collect_group(&group, &dest, &cmd(CollectType::Deepmd), &mut skipped, &mut hidden()).unwrap();
         assert!(skipped.is_empty());
 
         let (traj, _) = read_deepmd_npy(&dest).unwrap();
@@ -637,7 +647,7 @@ mod tests {
         };
         let dest = dir.join("out.db");
         let mut skipped = Vec::new();
-        let read = collect_group(&group, &dest, false, false, None, &mut skipped, &mut hidden())
+        let read = collect_group(&group, &dest, &cmd(CollectType::Deepmd), &mut skipped, &mut hidden())
             .and_then(|_| Ok(read_deepmd_npy(&dest)?.0));
         (dir, read)
     }

@@ -148,31 +148,7 @@ fn merge_group(
 
     refuse_mixed_labels(&sorted, args.out_type)?;
     let name = group_name(&sorted[0].1);
-    // The split was parsed once at the entry (review 2026-12-09 E5-8). When splitting,
-    // write_split names the three parts itself, so no suffix goes on here
-    let suffix = if split.is_off() {
-        match args.dir_suffix.clone() {
-            Some(forced) => forced,
-            None => match suffix_survey(&sorted.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
-                SuffixSurvey::Bare => TRAIN_SUFFIX.to_string(),
-                SuffixSurvey::Shared(s) => s,
-                SuffixSurvey::Mixed(seen) => {
-                    let lines: Vec<String> = seen
-                        .iter()
-                        .map(|(p, s)| format!("  {} -> {s}", p.display()))
-                        .collect();
-                    bail!(
-                        "this composition mixes split parts, so the merged set belongs to \
-                         no one of them:\n{}\nMerge one part at a time, or name the result \
-                         with --dir-suffix",
-                        lines.join("\n")
-                    );
-                }
-            },
-        }
-    } else {
-        String::new()
-    };
+    let suffix = output_suffix(args, split, &sorted)?;
     let dest = out_root.join(format!("{name}{suffix}"));
     // A forced --dir-suffix names the set as given, as the screen line and by-source do:
     // through split_targets `.foo` became `.foo.train` and `.db` was stripped (review 2026-11-22
@@ -212,19 +188,12 @@ fn merge_group(
             let order = shuffle_order(all.n_frames(), seed);
             let mixed = all.into_subset(&order);
             outln!("  shuffled with seed {seed}");
+            let spec = OutSpec { ty: args.out_type, set_size: args.set_size, overwrite: args.overwrite };
             if as_given {
-                let written = write_as(&mixed, &dest, args.out_type, args.set_size, args.overwrite)?;
+                let written = write_as(&mixed, &dest, spec)?;
                 outln!("  -> {}", written.display());
             } else {
-                write_split(
-                    mixed,
-                    &dest,
-                    Path::new(&format!("{name}{suffix}")),
-                    split,
-                    args.out_type,
-                    args.set_size,
-                    args.overwrite,
-                )?;
+                write_split(mixed, &dest, Path::new(&format!("{name}{suffix}")), split, spec)?;
             }
         }
         MergeMode::BySource => {
@@ -261,6 +230,35 @@ fn merge_group(
         }
     }
     Ok(())
+}
+
+/// The suffix of the merged set's name: none when splitting (write_split names the three
+/// parts itself; the split was parsed once at the entry, review 2026-12-09 E5-8), else
+/// --dir-suffix as given, else the one suffix the members share (`.train` when bare), and
+/// an error when they mix split parts (review 2026-12-10 F5-11: inline in merge_group).
+fn output_suffix(args: &MergeCmd, split: &Split, members: &[(PathBuf, ferro_core::Trajectory)]) -> Result<String> {
+    if !split.is_off() {
+        return Ok(String::new());
+    }
+    if let Some(forced) = &args.dir_suffix {
+        return Ok(forced.clone());
+    }
+    match suffix_survey(&members.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>()) {
+        SuffixSurvey::Bare => Ok(TRAIN_SUFFIX.to_string()),
+        SuffixSurvey::Shared(s) => Ok(s),
+        SuffixSurvey::Mixed(seen) => {
+            let lines: Vec<String> = seen
+                .iter()
+                .map(|(p, s)| format!("  {} -> {s}", p.display()))
+                .collect();
+            bail!(
+                "this composition mixes split parts, so the merged set belongs to \
+                 no one of them:\n{}\nMerge one part at a time, or name the result \
+                 with --dir-suffix",
+                lines.join("\n")
+            );
+        }
+    }
 }
 
 /// The output holds a label for every frame or for none: DeePMD all four, NEP (GPUMD) energy
