@@ -161,6 +161,25 @@ impl Frame {
         Arc::make_mut(&mut self.sites).as_mut_slice()
     }
 
+    /// Sets every atom's label, one per atom, or an error rather than a silent partial
+    /// labelling. `Site::element` is left alone: a frame whose element field is not an
+    /// element cannot be used for anything else (its mass, its scattering factor, `-a`/`-b`
+    /// selection all break). Formats that have nowhere to put a second per-atom string fold
+    /// the label into their element column at **write** time; see `ferro_io::dump_name`.
+    ///
+    /// `ferro net --export-traj` writes the network types this way. Moved here from
+    /// ferro-structure's `apply_type_labels`, which was no structure operation and copied
+    /// each label it borrowed (review 2026-12-10 F8-8, F1-7).
+    pub fn set_labels(&mut self, labels: Vec<String>) -> Result<()> {
+        if labels.len() != self.n_atoms() {
+            return Err(ChemError(format!("{} labels for {} atoms", labels.len(), self.n_atoms())));
+        }
+        for (site, label) in self.sites_mut().iter_mut().zip(labels) {
+            site.label = Some(label);
+        }
+        Ok(())
+    }
+
     /// Makes this frame use `other`'s site table whatever the two hold; the caller
     /// knows they describe the same atoms.
     pub(crate) fn adopt_sites_of(&mut self, other: &Frame) {
@@ -391,6 +410,28 @@ mod tests {
             f.add_atom(a);
         }
         f
+    }
+
+    /// Moved with `set_labels` from ferro-structure's typing tests.
+    #[test]
+    fn set_labels_writes_the_label_and_leaves_the_element_alone() {
+        let mut f = three_atoms();
+        let shared = f.clone();
+        f.set_labels(vec!["O_b".into(), "H_1".into(), "Fe_6".into()]).unwrap();
+        assert_eq!((f.element(0), f.atom(0).label), ("O", Some("O_b")));
+        assert_eq!((f.element(2), f.atom(2).label), ("Fe", Some("Fe_6")));
+        assert_eq!(shared.atom(0).label, Some("O_x"), "a frame sharing the site table keeps its labels");
+    }
+
+    /// Review R6-5: `zip` used to stop at the shorter side, labelling only some atoms.
+    #[test]
+    fn set_labels_takes_one_label_per_atom() {
+        for n in [0, 2, 4] {
+            let mut f = three_atoms();
+            let e = f.set_labels(vec!["X".to_string(); n]).unwrap_err().to_string();
+            assert!(e.contains(&format!("{n} labels for 3 atoms")), "{e}");
+            assert_eq!(f.atom(0).label, Some("O_x"), "a refused labelling changes nothing");
+        }
     }
 
     /// Per-atom arrays cannot drift from the atom count (review B5).

@@ -216,7 +216,8 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
   - 拒绝空式、空组、零计数、括号错配、未知元素
 - CLI 入口 `ferro build supercell | vacuum | merge | box`（`ferro-cli/src/cmd/build.rs`，2026-10-23）；
   Python 四者都有（`supercell` / `add_vacuum_layer` / `merge` / `build_box`）
-- `typing.rs`：`apply_type_labels`（`ferro net --export-traj` 用）。`classify_trajectory` 与
+- `typing.rs` 已删（2026-12-11，审查 F8-8 / F1-7）：`apply_type_labels` 不是结构操作，改为 core 的
+  `Frame::set_labels(Vec<String>)`，`ferro net --export-traj` 逐帧调用。`classify_trajectory` 与
   `cluster.rs::find_clusters` 已于 2026-10-18 删除（零调用；changelog 记为库 API 移除）
 
 ### ferro-analysis / md

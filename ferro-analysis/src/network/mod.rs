@@ -683,24 +683,28 @@ struct FrameData {
 /// An error for an empty trajectory, no former-ligand cutoff, a frame without a
 /// cell, or a cutoff past the minimum-image bound.
 pub fn calc_network(traj: &Trajectory, params: &TypeParams) -> ferro_core::Result<NetworkResult> {
-    Ok(network(traj, params, false)?.0)
+    network(traj, params, false, |_, _| {})
 }
 
-/// [`calc_network`], also returning every frame's atom types in frame order — what
-/// `ferro net --export-traj` writes, taken from the same classification as the
-/// statistics rather than a second pass (review A-6).
+/// [`calc_network`], also handing every frame with its atom types to `on_types`, in
+/// frame order — what `ferro net --export-traj` writes, taken from the same
+/// classification as the statistics rather than a second pass (review A-6). Each frame's
+/// types go to the caller as soon as they are classified, not kept for the whole
+/// trajectory (review 2026-12-10 F5-1).
 pub fn calc_network_typed(
     traj: &Trajectory,
     params: &TypeParams,
-) -> ferro_core::Result<(NetworkResult, Vec<Vec<AtomType>>)> {
-    network(traj, params, true)
+    on_types: impl FnMut(&Frame, Vec<AtomType>),
+) -> ferro_core::Result<NetworkResult> {
+    network(traj, params, true, on_types)
 }
 
 fn network(
     traj: &Trajectory,
     params: &TypeParams,
     keep_types: bool,
-) -> ferro_core::Result<(NetworkResult, Vec<Vec<AtomType>>)> {
+    mut on_types: impl FnMut(&Frame, Vec<AtomType>),
+) -> ferro_core::Result<NetworkResult> {
     let invalid = |msg: &str| Err(ChemError(msg.into()));
     if traj.frames.is_empty() { return invalid("trajectory is empty"); }
     if params.cutoffs.is_empty() { return invalid("no former-ligand cutoff given"); }
@@ -735,19 +739,20 @@ fn network(
     // are bit-identical whatever the thread count; a rayon fold/reduce merged them in an
     // order set by the schedule (review 2026-10-30 A2-M1, as R3-1 did for md)
     let mut acc = Accumulator::default();
-    let mut kept = Vec::new();
     let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&cells).collect();
     crate::md::util::par_map_in_order(&pairs, |&(frame, cell)| {
         let ft = classify::classify_with_cell(frame, cell, params)
             .expect("checked at the entry by validate and check::all_periodic_cells");
         let fd = compute_frame(&ft, frame);
-        (fd, keep_types.then_some(ft.types))
-    }, |(fd, types)| {
+        (fd, frame, keep_types.then_some(ft.types))
+    }, |(fd, frame, types)| {
         acc.push(&fd);
-        kept.extend(types);
+        if let Some(types) = types {
+            on_types(frame, types);
+        }
     });
 
-    Ok((acc.finalize(n_frames, n_atoms, params.clone()), kept))
+    Ok(acc.finalize(n_frames, n_atoms, params.clone()))
 }
 
 // ─── 单帧计算 ─────────────────────────────────────────────────────────────────
@@ -1099,17 +1104,20 @@ mod tests {
         assert_eq!(oxy["O_n"], 2);
     }
 
-    /// The types `calc_network_typed` returns are the ones classifying each frame on
-    /// its own gives, in frame order (review A-6), and the statistics are unchanged.
+    /// The types `calc_network_typed` hands over are the ones classifying each frame on
+    /// its own gives, with that frame, in frame order (review A-6), and the statistics
+    /// are unchanged.
     #[test]
     fn typed_returns_each_frames_own_types_in_order() {
         let a = cube(vec![atom("P", 0.0, 0.0, 0.0), atom("O", 1.6, 0.0, 0.0), atom("P", 3.2, 0.0, 0.0)]);
         let b = cube(vec![atom("P", 0.0, 0.0, 0.0), atom("O", 1.6, 0.0, 0.0), atom("P", 9.0, 0.0, 0.0)]);
         let traj = traj_of(vec![a.clone(), b.clone(), a.clone(), b.clone(), a]);
         let p = make_params(2.3);
-        let (res, types) = calc_network_typed(&traj, &p).unwrap();
+        let mut types = Vec::new();
+        let res = calc_network_typed(&traj, &p, |f, t| types.push((f as *const Frame, t))).unwrap();
         assert_eq!(types.len(), 5);
-        for (k, (f, t)) in traj.frames.iter().zip(&types).enumerate() {
+        for (k, (f, (got_frame, t))) in traj.frames.iter().zip(&types).enumerate() {
+            assert!(std::ptr::eq(f, *got_frame), "frame {k} handed over with another frame");
             let own = classify_with_cell(f, &PeriodicCell::of(f).unwrap(), &p).unwrap().types;
             assert_eq!(t, &own, "frame {k}");
         }

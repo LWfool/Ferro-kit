@@ -18,11 +18,10 @@ use anyhow::{anyhow, bail, Result};
 use clap::{Args, ValueEnum};
 use ferro_analysis::{first_shell_cutoffs, ShellCutoff};
 use ferro_analysis::{calc_network, calc_network_typed, AtomType, NetworkResult, TypeParams};
-use ferro_core::Trajectory;
+use ferro_core::{Frame, Trajectory};
 use std::ffi::OsString;
 use std::path::Path;
 use ferro_io::{write_numbered, Format, LammpsUnits, WriteOptions};
-use ferro_structure::apply_type_labels;
 use std::collections::BTreeMap;
 
 use crate::args::common::CommonArgs;
@@ -117,10 +116,13 @@ pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {
         }
         let (params, shells) = resolve_auto(&params, &auto, traj, &present, &inp.path)?;
         let result = match cmd.export_traj {
-            // One classification feeds both the statistics and the labelled trajectory
+            // One classification feeds both the statistics and the labelled trajectory; each
+            // frame is labelled as its types arrive (review 2026-12-10 F5-1)
             Some(fmt) => {
-                let (result, per_frame) = calc_network_typed(traj, &params)?;
-                export_labelled(traj, &per_frame, &inp.label, out, fmt, cmd.common.read.units)?;
+                let mut frames = Vec::with_capacity(traj.n_frames());
+                let result = calc_network_typed(traj, &params, |frame, types| frames.push(labelled(frame, types)))?;
+                let labelled_traj = Trajectory { frames, metadata: traj.metadata.clone() };
+                export_labelled(&labelled_traj, &inp.label, out, fmt, cmd.common.read.units)?;
                 result
             }
             None => calc_network(traj, &params)?,
@@ -264,7 +266,15 @@ fn fmt_means<T>(
 
 // ─── 标注轨迹导出 ─────────────────────────────────────────────────────────────
 
-/// Writes the classified trajectory as `network_types_<input stem>[_<suffix>].<ext>`.
+/// `frame` with each atom's network type as its label.
+fn labelled(frame: &Frame, types: Vec<AtomType>) -> Frame {
+    let mut out = frame.clone();
+    out.set_labels(types.iter().map(AtomType::label).collect())
+        .expect("the classification gives one type per atom");
+    out
+}
+
+/// Writes the classified trajectory (the frames [`labelled`]) as `network_types_<input stem>[_<suffix>].<ext>`.
 ///
 /// The name carries the input stem because this is a **one product per input**
 /// product, like `ferro map`'s cubes — a fixed output path would make the second
@@ -274,27 +284,18 @@ fn fmt_means<T>(
 /// `<element>_<suffix>` ones into its element column (`dump_name`), on every write path,
 /// and names in a note the labels it has to drop.
 fn export_labelled(
-    traj: &Trajectory,
-    per_frame: &[Vec<AtomType>],
+    out_traj: &Trajectory,
     label: &str,
     out: &batch::Output,
     fmt: ExportFormat,
     units: Option<LammpsUnits>,
 ) -> Result<()> {
-    let frames = traj.frames.iter().zip(per_frame)
-        .map(|(frame, types)| {
-            let labels: Vec<String> = types.iter().map(|t| t.label()).collect();
-            Ok(apply_type_labels(frame, &labels)?)
-        })
-        .collect::<Result<_>>()?;
-    let out_traj = Trajectory { frames, metadata: traj.metadata.clone() };
-
     let path = out.join(&batch::product_name(&["network", "types", label], out.suffix.as_deref(), fmt.ext()));
     // As convert: the --units the input was read with; without one, frames with velocities or
     // forces are refused by the writer. Both formats are multi-frame: one file, numbers unused
     let numbers: Vec<usize> = (0..out_traj.n_frames()).collect();
     crate::outpath::claim(&path);
-    let report = write_numbered(&out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, &numbers)?;
+    let report = write_numbered(out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, &numbers)?;
     // The dump writer names the labels it drops (review of 634b50e: net counted them a second time)
     crate::report::notices(&path, &report.warnings);
     outln!("        traj -> {}", path.display());
@@ -696,15 +697,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ferro_net_export_units_{}", std::process::id()));
         let out = batch::Output { dir: Some(dir.clone()), label: None, suffix: None, mkdir: true };
         out.prepare().unwrap();
-        let (_, types) = calc_network_typed(&traj, &p).unwrap();
+        let mut frames = Vec::new();
+        calc_network_typed(&traj, &p, |frame, types| frames.push(labelled(frame, types))).unwrap();
+        let traj = Trajectory { frames, metadata: traj.metadata.clone() };
 
-        export_labelled(&traj, &types, "box", &out, ExportFormat::Lammpstrj, Some(LammpsUnits::Metal)).unwrap();
+        export_labelled(&traj, "box", &out, ExportFormat::Lammpstrj, Some(LammpsUnits::Metal)).unwrap();
         let path = dir.join("network_types_box.lammpstrj");
         let back = ferro_io::read_lammps_dump(&path, Some(LammpsUnits::Metal)).unwrap().0;
         let got = back.frames[0].velocities().unwrap()[0];
         assert!((got - v).norm() < 1e-12, "按 metal 写出再按 metal 读回应不变，得到 {got:?}");
 
-        let err = export_labelled(&traj, &types, "box", &out, ExportFormat::Lammpstrj, None).unwrap_err();
+        let err = export_labelled(&traj, "box", &out, ExportFormat::Lammpstrj, None).unwrap_err();
         assert!(format!("{err:#}").contains("--units"), "没给 --units 且有速度应报错：{err:#}");
     }
 
