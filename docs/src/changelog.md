@@ -223,6 +223,7 @@ command line alike; regenerate it rather than migrating it.
 - Rust library: ferro-structure's `apply_type_labels` is `ferro_core::Frame::set_labels`, taking
   the labels by value; `ferro_analysis::calc_network_typed` hands each frame and its types to a
   callback and returns only the `NetworkResult`.
+- Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)
 
