@@ -6,7 +6,7 @@
 //!
 //! Workflow: `calc_vanhove` → `VanHoveResult::to_tables`.
 //! Algorithm follows code1/vanhove.c (`EstimateVanHove`), except for the unwrapping:
-//!   1. TOR unwrapping (`util::unwrapped_series`, as `msd`); code1 used the lattice
+//!   1. TOR unwrapping (`util::unwrap_atom`, as `msd`); code1 used the lattice
 //!      view (unwrapped fraction × current box), which turns NPT box breathing into
 //!      displacement.
 //!   2. For each time origin p, compute |r(p+τ) − r(p)| and accumulate into a histogram.
@@ -16,7 +16,7 @@
 
 use crate::check;
 use super::correlate::time_series_entry;
-use super::util::{select_atoms, unwrapped_series};
+use super::util::{select_atoms, unwrap_atom};
 use rayon::prelude::*;
 use ferro_core::{Table, Trajectory};
 
@@ -102,7 +102,7 @@ pub struct VanHoveResult {
 /// Compute the van Hove self-correlation function Gs(r, τ) with time-shift averaging.
 ///
 /// The algorithm matches code1/vanhove.c `EstimateVanHove` except for step 1:
-/// 1. Unwrap periodic trajectories with TOR (`util::unwrapped_series`); keep
+/// 1. Unwrap periodic trajectories with TOR (`util::unwrap_atom`); keep
 ///    Cartesian positions as they are for non-periodic ones.
 /// 2. For each time origin p (spaced by `shift`), compute the scalar displacement
 ///    `|r(p+τ) − r(p)|` for every selected atom and accumulate into a histogram.
@@ -144,15 +144,16 @@ pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Re
     let p_values: Vec<usize> = (0..n_frames - tau).step_by(shift).collect();
     let n_origins = p_values.len(); // >= 1: tau <= n_frames - 1 lets p = 0 fit
 
-    // Continuous Cartesian series (TOR-unwrapped when periodic), [atom][axis][frame]
-    let series = unwrapped_series(traj, &cells, &atom_indices);
-
-    // Origins counted in parallel into one histogram per rayon job (fold), then merged
-    // (reduce): integer counts, so the grouping does not change the sum. A histogram per
-    // origin cost an n_bins allocation and merge per origin (review 2026-12-09 E4-9)
-    let hist: Vec<u64> = p_values.par_iter()
-        .fold(|| vec![0u64; n_bins], |mut local, &p| {
-            for [x, y, z] in &series {
+    // Atoms counted in parallel into one histogram per rayon job (fold), then merged
+    // (reduce): integer counts, so neither the grouping nor the order changes the sum. Each
+    // atom's continuous series (TOR-unwrapped when periodic) is built in the job's buffer
+    // and dropped after its origins, never the whole selection at once (review 2026-12-10
+    // F4-1); a histogram per origin cost an n_bins allocation and merge (2026-12-09 E4-9)
+    let hist: Vec<u64> = atom_indices.par_iter()
+        .fold(|| (vec![0u64; n_bins], [Vec::new(), Vec::new(), Vec::new()]), |(mut local, mut series), &i| {
+            unwrap_atom(traj, &cells, i, &mut series);
+            let [x, y, z] = &series;
+            for &p in &p_values {
                 let dx = x[p + tau] - x[p];
                 let dy = y[p + tau] - y[p];
                 let dz = z[p + tau] - z[p];
@@ -163,8 +164,9 @@ pub fn calc_vanhove(traj: &Trajectory, params: &VanHoveParams) -> ferro_core::Re
                     if bin < n_bins { local[bin] += 1; }
                 }
             }
-            local
+            (local, series)
         })
+        .map(|(local, _)| local)
         .reduce(
             || vec![0u64; n_bins],
             |mut a, b| { for i in 0..n_bins { a[i] += b[i]; } a },

@@ -11,8 +11,8 @@
 //! Parallelism: per atom (each atom's three series are independent).
 
 use crate::check;
-use super::util::{par_map_init_in_order, select_atoms, unwrapped_series, Series};
-use ferro_core::{Table, Trajectory};
+use super::util::{par_map_init_in_order, select_atoms, unwrap_atom};
+use ferro_core::{PeriodicCell, Table, Trajectory};
 use ferro_core::ChemError;
 
 use super::correlate::{time_series_entry, AutocorrPlan};
@@ -123,14 +123,18 @@ pub struct MsdFit {
 /// Calandrini et al. (2011): `MSD(m) = S1(m) − 2·S2(m)` with
 /// `S2(m) = Σ_t x[t]·x[t+m] / (N − m)` (FFT) and `S1` from the recursion
 /// `Q(m) = Q(m−1) − x[m−1]² − x[N−m]²`, `Q(0) = 2Σx²`, `S1(m) = Q(m) / (N − m)`.
-fn msd_sums(series: &Series, max_lag: usize) -> [Vec<f64>; 3] {
-    let n = series[0][0].len();
+///
+/// Each atom is unwrapped in its worker's buffer just before its sums ([`unwrap_atom`]).
+fn msd_sums(traj: &Trajectory, cells: &[Option<PeriodicCell>], atom_indices: &[usize], max_lag: usize) -> [Vec<f64>; 3] {
+    let n = traj.n_frames();
     let plan = AutocorrPlan::new(n);
     let zero = || [vec![0.0; max_lag + 1], vec![0.0; max_lag + 1], vec![0.0; max_lag + 1]];
     // Summed in atom order, so the result does not depend on the thread count; a
     // parallel `reduce` grouped the float sum by the thread schedule (review R3-1)
     let mut sum = zero();
-    par_map_init_in_order(series, || (plan.worker(), vec![0.0; n], vec![0.0; max_lag + 1]), |(ac, x, s2), atom| {
+    let new_state = || (plan.worker(), vec![0.0; n], vec![0.0; max_lag + 1], [Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n)]);
+    par_map_init_in_order(atom_indices, new_state, |(ac, x, s2, atom), &i| {
+            unwrap_atom(traj, cells, i, atom);
             let mut out = zero();
             for (axis, raw) in atom.iter().enumerate() {
                 // MSD 与平移无关；减去均值让 S1 与 2·S2 的量级接近原子的活动范围，
@@ -182,9 +186,7 @@ pub fn calc_msd(traj: &Trajectory, params: &MsdParams) -> ferro_core::Result<Msd
 
     let cells = check::periodic_cells(traj, None)?;
     // periodic_cells rejects a mix, so either every frame has a cell or none does
-    let series = unwrapped_series(traj, &cells, &atom_indices);
-
-    let [sx, sy, sz] = msd_sums(&series, max_lag);
+    let [sx, sy, sz] = msd_sums(traj, &cells, &atom_indices, max_lag);
     let inv = 1.0 / n_atoms as f64;
     let msd_x: Vec<f64> = sx.iter().map(|v| v * inv).collect();
     let msd_y: Vec<f64> = sy.iter().map(|v| v * inv).collect();
