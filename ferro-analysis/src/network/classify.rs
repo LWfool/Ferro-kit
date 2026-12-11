@@ -298,14 +298,8 @@ pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &Ty
     } else {
         None
     };
-    // (index, minimum-image distance) as the neighbour list measured it, not measured
-    // again pair by pair (review R4-8)
-    let near = |i: usize| -> Vec<(usize, f64)> {
-        nl.as_ref().map_or_else(Vec::new, |nl| nl.neighbors_of(i).into_iter().map(|(j, d, _)| (j, d)).collect())
-    };
-
     // 1. Each ligand atom's former neighbours (ligand_idx → Vec<(former_elem, former_idx)>)
-    let nf_map = build_nf_map(frame, params, &elem_map, &near);
+    let nf_map = build_nf_map(frame, params, &elem_map, nl.as_ref());
 
     // 2. Assemble: ligand, then former, then modifier, a later one overwriting (the old order);
     // an atom none of them takes is Other, built only for those
@@ -325,7 +319,7 @@ pub(crate) fn classify_with_cell(frame: &Frame, cell: &PeriodicCell, params: &Ty
     for (idx, t) in classify_formers(params, &elem_map, &nf_map) {
         types[idx] = Some(t);
     }
-    for (idx, t) in classify_modifiers(frame, params, &elem_map, &near) {
+    for (idx, t) in classify_modifiers(frame, params, &elem_map, nl.as_ref()) {
         types[idx] = Some(t);
     }
     let types = types.into_iter().enumerate()
@@ -347,15 +341,18 @@ fn build_elem_map(frame: &Frame) -> HashMap<&str, Vec<usize>> {
 
 /// `ligand_idx` → `Vec<(former_elem, former_idx)>` — includes ligand atoms with 0 NF neighbors.
 ///
-/// `near(i)` lists the atoms near `i` with their distances, in ascending index order, so each former's
-/// atoms are visited in the same order as a scan over all of them.
+/// `nl` (none when no pair of the frame needs one) lists the atoms near each ligand atom with
+/// their minimum-image distances as it measured them, not measured again pair by pair
+/// (review R4-8), in ascending index order, so each former's atoms are visited in the same
+/// order as a scan over all of them. One buffer serves every atom (review 2026-12-10 F5-8).
 fn build_nf_map<'f>(
     frame: &'f Frame,
     params: &TypeParams,
     elem_map: &HashMap<&str, Vec<usize>>,
-    near: &dyn Fn(usize) -> Vec<(usize, f64)>,
+    nl: Option<&NeighborList>,
 ) -> HashMap<usize, Vec<(&'f str, usize)>> {
     let mut nf_map: HashMap<usize, Vec<(&'f str, usize)>> = HashMap::new();
+    let mut around = Vec::new();
 
     for ligand in params.ligands() {
         let Some(ligand_idxs) = elem_map.get(ligand.as_str()) else { continue };
@@ -364,9 +361,9 @@ fn build_nf_map<'f>(
         for &la_idx in ligand_idxs {
             // Every ligand atom gets an entry, bonded or not
             let nf = nf_map.entry(la_idx).or_default();
-            let around = near(la_idx);
+            if let Some(nl) = nl { nl.neighbors_into(la_idx, &mut around); }
             for (former, cutoff) in &former_pairs {
-                for &(fa_idx, d) in &around {
+                for &(fa_idx, d, _) in &around {
                     if frame.element(fa_idx) != *former { continue; }
                     if d < *cutoff {
                         nf.push((frame.element(fa_idx), fa_idx));
@@ -450,20 +447,22 @@ fn classify_modifiers(
     frame: &Frame,
     params: &TypeParams,
     elem_map: &HashMap<&str, Vec<usize>>,
-    near: &dyn Fn(usize) -> Vec<(usize, f64)>,
+    nl: Option<&NeighborList>,
 ) -> Vec<(usize, AtomType)> {
     let mut result: Vec<(usize, AtomType)> = Vec::new();
+    // As build_nf_map: the list's own distances, one buffer for every atom
+    let mut around = Vec::new();
 
     for mod_elem in params.modifiers() {
         let Some(mod_idxs) = elem_map.get(mod_elem.as_str()) else { continue };
 
         for &ma_idx in mod_idxs {
-            let around = near(ma_idx);
+            if let Some(nl) = nl { nl.neighbors_into(ma_idx, &mut around); }
             let mut cn = 0u32;
 
             for ((m, ligand), &cutoff) in &params.modifier_cutoffs {
                 if m != &mod_elem { continue; }
-                for &(la_idx, d) in &around {
+                for &(la_idx, d, _) in &around {
                     if frame.element(la_idx) != *ligand { continue; }
                     if d < cutoff { cn += 1; }
                 }
