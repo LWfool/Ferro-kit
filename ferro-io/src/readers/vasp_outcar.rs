@@ -158,6 +158,13 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
                         Some((lo, _)) => (lo, ionic),
                     });
                     pending = Some(Pending { step: ionic, ..Default::default() });
+                    // A block the last step left half read ends here: its remaining rows would
+                    // be taken from this step (review 2026-12-10 F2-G2)
+                    want_cell = 0;
+                    cell_rows.clear();
+                    in_cell_block = false;
+                    want_atoms = 0;
+                    skip_before_atoms = 0;
                 }
             }
             continue;
@@ -626,6 +633,19 @@ mod tests {
             read_vasp_outcar(&tmp("restart.outcar", &body)).unwrap();
         assert_eq!(traj.n_frames(), 4);
         assert_eq!(stats.n_restarts, 1);
+    }
+
+    /// A step cut inside its lattice block, then a run appended: the new step starts afresh. The
+    /// rows the cut block still wanted were taken from the new step, here its `aborting loop`
+    /// line, and the new step was dropped as unconverged (review 2026-12-10 F2-G2)
+    #[test]
+    fn a_half_step_at_a_splice_takes_no_line_of_the_next() {
+        let row = "    11.000000000  0.000000000  0.000000000     0.090909091  0.000000000  0.000000000\n";
+        let cut = VARIABLE_CELL.find(row).unwrap() + row.len();
+        let start = VARIABLE_CELL.find("--------------------------------------- Iteration      1(   1)").unwrap();
+        let body = format!("{}{}", &VARIABLE_CELL[..cut], &VARIABLE_CELL[start..]);
+        let (traj, stats) = read_vasp_outcar(&tmp("splice.outcar", &body)).unwrap();
+        assert_eq!((traj.n_frames(), stats.n_incomplete, stats.n_restarts), (3, 1, 1));
     }
 
     /// The ionic temperature is printed inside the parentheses of the EKIN_LAT
