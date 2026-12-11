@@ -138,14 +138,16 @@ impl AimdStats {
 /// The value of CP2K's `GLOBAL| Run type` line, when the head holds one.
 fn run_type(head: &str) -> Option<String> {
     head.lines()
-        .find(|l| {
+        .find_map(|l| {
             // token-prefix match; the readers' copies stay unshared (review D-2,
             // reason on cp2k_sp.rs::starts_with_tokens)
             let mut it = l.split_whitespace();
             ["GLOBAL|", "Run", "type"].iter().all(|t| it.next() == Some(*t))
+                // The word after the three, not the line's last: a line cut after `type` has
+                // no run type, and used to read as one named `type`, so MD (review 2026-12-10 F2-G7)
+                .then(|| it.next().map(str::to_string))
         })
-        .and_then(|l| l.split_whitespace().last())
-        .map(|v| v.to_string())
+        .flatten()
 }
 
 /// How far [`sniff`] reads looking for CP2K's run type.
@@ -326,6 +328,13 @@ mod tests {
         // 这两份 fixture 的名字都不是 VASP 自己写出来的名字
         assert_eq!(sniff(&p("vasp_OUTCAR_2frames")).unwrap(), AimdFormat::VaspOutcar);
         assert_eq!(sniff(&p("vasp_vasprun_2frames.xml")).unwrap(), AimdFormat::VaspXml);
+    }
+
+    /// Review 2026-12-10 F2-G7: a `GLOBAL| Run type` line cut after `type` names no run type
+    #[test]
+    fn a_run_type_line_cut_before_its_value_names_none() {
+        assert_eq!(run_type(" GLOBAL| Run type                 MD\n").as_deref(), Some("MD"));
+        assert_eq!(run_type(" GLOBAL| Run type\n"), None);
     }
 
     /// `vasp.` inside a CP2K line (an input named vasp.inp) is no OUTCAR banner; the banner

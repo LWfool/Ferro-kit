@@ -83,8 +83,10 @@ pub(crate) fn drop_truncated(warnings: &mut Vec<crate::Notice>, k: usize, line: 
 /// name. Shared by the xyz and extxyz readers; extxyz's `Z` column, a number by definition, does
 /// not come here.
 pub(crate) fn species_element(token: &str) -> Result<String> {
-    match token.parse::<u8>() {
-        Ok(z) => Ok(ferro_core::data::elements::by_number(z)
+    // Any integer is a number: past u8 (`300`) or negative (`-1`) it used to fall through
+    // and pass as an element named so (review 2026-12-10 F2-G7)
+    match token.parse::<i64>() {
+        Ok(z) => Ok(u8::try_from(z).ok().and_then(ferro_core::data::elements::by_number)
             .ok_or_else(|| anyhow!("no element has atomic number {z}"))?
             .symbol.to_string()),
         Err(_) => {

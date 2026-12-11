@@ -101,6 +101,8 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
     let mut symbols: Vec<String> = Vec::new();
     let mut counts: Option<Vec<usize>> = None;
     let mut elements: Vec<String> = Vec::new();
+    // The first run's VRHFIN symbols, to name them when a later run differs
+    let mut species: Vec<String> = Vec::new();
 
     let mut traj = Trajectory::new();
     traj.metadata.program = Some("VASP OUTCAR".to_string());
@@ -151,9 +153,18 @@ fn parse_outcar_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Tr
                 && scf == 1 {
                 // An overflowed step number is the one after the last
                 let ionic = ionic.unwrap_or_else(|| stats.steps.map_or(1, |(_, last)| last + 1));
-                // 第一帧开始前把头部定下来
+                // 第一帧开始前把头部定下来。A run appended later brings its own header, checked
+                // against the first at its first step (review 2026-12-10 F2-G7)
                 if elements.is_empty() {
                     elements = resolve_elements(&symbols, &counts)?;
+                    species = std::mem::take(&mut symbols);
+                } else if !symbols.is_empty() {
+                    if resolve_elements(&symbols, &counts)? != elements {
+                        let k = counts.as_ref().map_or(0, Vec::len);
+                        bail!("line {}: the species list changes within the file ({:?} then {:?})",
+                            no + 1, &species[..k], &symbols[..k]);
+                    }
+                    symbols.clear();
                 }
                 finish(&mut pending, &mut traj, &mut stats, &elements);
                 // 离子步倒退 = 又一段运行接在后面。VASP 重启通常另写一个
@@ -288,6 +299,13 @@ fn resolve_elements(
             "{} VRHFIN symbol(s) for {} species in `ions per type`. \
              A VASP <= 6.3 bug drops species names from OUTCAR; vasprun.xml \
              carries them properly",
+            symbols.len(), counts.len()
+        );
+    }
+    // A part list would shift every list after it (review 2026-12-10 F2-G7)
+    if !symbols.len().is_multiple_of(counts.len()) {
+        bail!(
+            "{} VRHFIN symbol(s) do not make whole lists of the {} species in `ions per type`",
             symbols.len(), counts.len()
         );
     }
@@ -649,6 +667,33 @@ mod tests {
         let body = format!("{}{}", &VARIABLE_CELL[..cut], &VARIABLE_CELL[start..]);
         let (traj, stats) = read_vasp_outcar(&tmp("splice.outcar", &body)).unwrap();
         assert_eq!((traj.n_frames(), stats.n_incomplete, stats.n_restarts), (3, 1, 1));
+    }
+
+    /// Review 2026-12-10 F2-G7: a run appended with the same counts but other species is
+    /// another system, not more frames of the first one's elements
+    #[test]
+    fn an_appended_run_of_other_species_is_an_error() {
+        let swapped = VARIABLE_CELL.replace("VRHFIN =H: 1s1\n   VRHFIN =O: 2s2 2p4", "VRHFIN =O: 2s2 2p4\n   VRHFIN =H: 1s1");
+        assert_ne!(swapped, VARIABLE_CELL);
+        let err = read_vasp_outcar(&tmp("splice_species.outcar", &format!("{VARIABLE_CELL}{swapped}"))).unwrap_err();
+        assert!(format!("{err:#}").contains("species list changes"), "{err:#}");
+        // The same system appended still reads
+        assert!(read_vasp_outcar(&tmp("splice_same.outcar", &format!("{VARIABLE_CELL}{VARIABLE_CELL}"))).is_ok());
+    }
+
+    /// Each run is checked on its own header: a header short of a name no longer passes by
+    /// borrowing the next run's, and a part list is an error rather than dropped
+    #[test]
+    fn a_run_header_short_of_a_species_is_an_error() {
+        let short = VARIABLE_CELL.replace("   VRHFIN =H: 1s1\n", "");
+        assert_ne!(short, VARIABLE_CELL);
+        let err = read_vasp_outcar(&tmp("splice_short.outcar", &format!("{VARIABLE_CELL}{short}"))).unwrap_err();
+        assert!(format!("{err:#}").contains("1 VRHFIN symbol(s) for 2 species"), "{err:#}");
+        let err = read_vasp_outcar(&tmp("splice_short3.outcar", &format!("{VARIABLE_CELL}{short}{VARIABLE_CELL}"))).unwrap_err();
+        assert!(format!("{err:#}").contains("1 VRHFIN symbol(s) for 2 species"), "{err:#}");
+        let extra = VARIABLE_CELL.replace("   VRHFIN =O: 2s2 2p4\n", "   VRHFIN =O: 2s2 2p4\n   VRHFIN =H: 1s1\n");
+        let err = read_vasp_outcar(&tmp("part_list.outcar", &extra)).unwrap_err();
+        assert!(format!("{err:#}").contains("do not make whole lists"), "{err:#}");
     }
 
     /// The ionic temperature is printed inside the parentheses of the EKIN_LAT

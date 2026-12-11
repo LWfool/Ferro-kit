@@ -25,10 +25,12 @@ fn tokenize(input: &str) -> Result<Vec<Token>> {
     while i < lines.len() {
         let line = lines[i];
 
-        // Semicolon-delimited multiline string — MUST start at column 0
-        if line.starts_with(';') {
+        // Semicolon-delimited multiline string — MUST start at column 0. The rest of the
+        // opening line is its first line (CIF 1.1 paragraph 17); it used to be dropped
+        // (review 2026-12-10 F2-G7)
+        if let Some(first) = line.strip_prefix(';') {
             let open = i + 1;
-            let mut text = String::new();
+            let mut text = first.to_string();
             i += 1;
             while i < lines.len() && !lines[i].starts_with(';') {
                 if !text.is_empty() { text.push('\n'); }
@@ -587,6 +589,20 @@ mod tests {
         assert_eq!(values("'O'Brien's salt' x"), ["O'Brien's salt", "x"]);
         assert_eq!(values("a#b 'it''s' \"say \"hi\"\""), ["a#b", "it''s", "say \"hi\""]);
         assert_eq!(values("1 # 'unclosed in a comment"), ["1"]);
+    }
+
+    /// CIF 1.1 (paragraph 17): the text after the opening `;` is the field's first line.
+    /// It used to be dropped, so `;P 21/c` + `;` read as an empty space group (review
+    /// 2026-12-10 F2-G7)
+    #[test]
+    fn a_text_field_keeps_the_line_of_its_opening_semicolon() {
+        let values = |text: &str| -> Vec<String> {
+            tokenize(text).unwrap().into_iter()
+                .map(|t| match t { Token::Value(v) => v, other => panic!("{other:?}") }).collect()
+        };
+        assert_eq!(values(";P 21/c\n;\n"), ["P 21/c"]);
+        assert_eq!(values(";first\nsecond\n;\n"), ["first\nsecond"]);
+        assert_eq!(values(";\nonly\n;\n"), ["only"]);
     }
 
     // P1 结构：简单立方，两个原子，分数坐标

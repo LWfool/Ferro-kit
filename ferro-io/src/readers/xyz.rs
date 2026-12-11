@@ -179,5 +179,11 @@ C  1.4  0.0  0.1
         assert_eq!(frame.atom(1).element, "H");
         let path = write_tmp("znum_bad.xyz", "1\n\n200 0 0 0\n");
         assert!(format!("{:#}", read_xyz(&path).unwrap_err()).contains("atomic number 200"));
+        // Past u8 or negative: still a number, not an element named "300" (review 2026-12-10 F2-G7)
+        for z in ["300", "-1"] {
+            let path = write_tmp("znum_wide.xyz", &format!("1\n\n{z} 0 0 0\n"));
+            let err = format!("{:#}", read_xyz(&path).unwrap_err());
+            assert!(err.contains(&format!("atomic number {z}")), "{z}: {err}");
+        }
     }
 }

@@ -82,6 +82,13 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
             drop_truncated(&mut warnings, frame_no, count_no, "no comment line")?;
             break;
         };
+        // Nothing after the comment line: the frame is cut off whatever that line says, and
+        // a line cut inside a quote (`Lattice="10.0 0.0`) used to fail the whole file
+        // (review 2026-12-10 F2-G7)
+        if n > 0 && lines.peek().is_none() {
+            drop_truncated(&mut warnings, frame_no, count_no, &format!("0 of {n} atoms"))?;
+            break;
+        }
         let kv = parse_comment(&comment)
             .with_context(|| format!("frame {frame_no}, line {comment_no}: bad comment line"))?;
 
@@ -233,8 +240,8 @@ struct Columns {
 
 /// Why an atom line did not read; the caller treats the two differently.
 enum LineError {
-    /// A short line or a number that does not parse: on the file's last line a run cut off (as
-    /// the dump reader judges it), anywhere else a bad file
+    /// A short line or a last field that does not parse: on the file's last line a run cut off
+    /// (as the dump reader judges it), anywhere else a bad file
     Short(anyhow::Error),
     /// A whole line that says something wrong; never a cut
     Invalid(anyhow::Error),
@@ -250,11 +257,14 @@ fn parse_atom_line(line: &str, c: &Columns, frame_no: usize, line_no: usize)
         return Err(LineError::Short(anyhow::anyhow!(
             "frame {frame_no}, line {line_no}: expected {} columns, got {}", c.count, cols.len())));
     }
-    // Every parse failure is an error: a 0 would pose as "measured 0", a None as "no such column"
+    // Every parse failure is an error: a 0 would pose as "measured 0", a None as "no such column".
+    // Only the line's last field can be cut: a bad one before it is never a cut (review
+    // 2026-12-10 F2-G7)
+    let failed = |k: usize, e: anyhow::Error| if k + 1 == cols.len() { LineError::Short(e) } else { LineError::Invalid(e) };
     let num = |name: &str, k: usize| -> std::result::Result<f64, LineError> {
         cols[k].parse().with_context(|| {
             format!("frame {frame_no}, line {line_no}: invalid {name} value {:?}", cols[k])
-        }).map_err(LineError::Short)
+        }).map_err(|e| failed(k, e))
     };
     let vec3 = |name: &str, k: usize| -> std::result::Result<Vector3<f64>, LineError> {
         Ok(Vector3::new(num(name, k)?, num(name, k + 1)?, num(name, k + 2)?))
@@ -266,9 +276,11 @@ fn parse_atom_line(line: &str, c: &Columns, frame_no: usize, line_no: usize)
         Some(k) => species_element(cols[k]).map_err(|e| invalid(&e))?,
         None => {
             let k = c.z.expect("species or Z checked with the header");
-            let z: u8 = cols[k].parse().with_context(|| format!(
-                "frame {frame_no}, line {line_no}: invalid Z value {:?}", cols[k])).map_err(LineError::Short)?;
-            match ferro_core::data::elements::by_number(z) {
+            // Wide, as the species column reads its numbers: a 300 is no element, not a cut
+            // field (review 2026-12-10 F2-G7)
+            let z: i64 = cols[k].parse().with_context(|| format!(
+                "frame {frame_no}, line {line_no}: invalid Z value {:?}", cols[k])).map_err(|e| failed(k, e))?;
+            match u8::try_from(z).ok().and_then(ferro_core::data::elements::by_number) {
                 Some(e) => e.symbol.to_string(),
                 None => return Err(invalid(&format!("no element has atomic number {z}"))),
             }
@@ -914,6 +926,33 @@ Si 0.0 0.0 0.0
         let failing = lines.into_iter().chain([Err(anyhow::anyhow!("byte 0xff is not UTF-8"))]);
         let e = format!("{:#}", parse_frames(failing).unwrap_err());
         assert!(e.contains("not UTF-8"), "{e}");
+    }
+
+    /// Review 2026-12-10 F2-G7: a run cut off inside its last comment line is a cut frame,
+    /// not a bad file; a bad field before the last one of the file's last line is no cut
+    #[test]
+    fn a_cut_comment_line_is_a_cut_frame_and_a_bad_inner_field_is_not() {
+        let frames = |text: &str| parse_frames(text.lines().map(|l| Ok(l.to_string())));
+        let head = "2\nProperties=species:S:1:pos:R:3\nC 0 0 0\nC 1.4 0 0\n";
+        let (traj, warnings) = frames(&format!("{head}2\nLattice=\"10.0 0.0")).unwrap();
+        assert!(traj.n_frames() == 1 && warnings.len() == 1 && warnings[0].line == Some(5), "{warnings:?}");
+        for last in ["C 1.4 zero 0", "C 1.4 0 0 extra"] {
+            let text = format!("{head}{}", head.replacen("C 1.4 0 0", last, 1));
+            match frames(&text) {
+                Err(e) if last.contains("zero") => assert!(format!("{e:#}").contains("line 8: invalid pos"), "{e:#}"),
+                Ok((traj, w)) if last.contains("extra") => assert!(traj.n_frames() == 2 && w.is_empty(), "{w:?}"),
+                other => panic!("{last}: {other:?}"),
+            }
+        }
+        let z = "2\nProperties=Z:I:1:pos:R:3\n8 0 0 0\nX 1 0 0";
+        let err = format!("{:#}", parse_extxyz(z).unwrap_err());
+        assert!(err.contains("invalid Z"), "{err}");
+        // A Z too wide for a u8 in the last column of the last line is no element, not a cut
+        for bad in ["300", "-1"] {
+            let z = format!("2\nProperties=pos:R:3:Z:I:1\n0 0 0 8\n1 0 0 {bad}");
+            let err = format!("{:#}", parse_extxyz(&z).unwrap_err());
+            assert!(err.contains(&format!("line 4: no element has atomic number {bad}")), "{err}");
+        }
     }
 
     /// MD cut off mid-frame: the earlier frames stay, the cut one is dropped and named.
