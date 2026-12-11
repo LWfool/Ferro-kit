@@ -196,15 +196,26 @@ fn check_split_dests(base: &Path, split: &Split, ty: OutType, overwrite: bool) -
     for t in &targets {
         ensure_writable(&dest_of(t, ty), overwrite)?;
     }
-    let train = &targets[0];
-    if split.is_off() && train.file_name().is_some_and(|n| n.to_string_lossy().ends_with(TRAIN_SUFFIX)) {
-        let stem = without_suffix(train, TRAIN_SUFFIX);
-        for (_, suffix) in &SPLIT_PARTS[1..] {
-            let held = dest_of(&with_suffix(&stem, suffix), ty);
-            if occupied(&held)? {
-                bail!("{} is left from an earlier split, and the unsplit {} would hold its frames; \
-                       remove it or give another -o", held.display(), dest_of(train, ty).display());
-            }
+    if split.is_off() {
+        refuse_stale_held_out(&targets[0], ty)?;
+    }
+    Ok(())
+}
+
+/// Refuses an unsplit `x.train` beside an `x.valid` / `x.test` left by an earlier split: the
+/// new train holds every frame, so the old held-out parts hold frames of it, whatever
+/// `--overwrite` says (review of b3d9156). Also run by `merge --mode by-source`, which is
+/// never split (review 2026-12-10 F5-G1).
+fn refuse_stale_held_out(train: &Path, ty: OutType) -> Result<()> {
+    if !train.file_name().is_some_and(|n| n.to_string_lossy().ends_with(TRAIN_SUFFIX)) {
+        return Ok(());
+    }
+    let stem = without_suffix(train, TRAIN_SUFFIX);
+    for (_, suffix) in &SPLIT_PARTS[1..] {
+        let held = dest_of(&with_suffix(&stem, suffix), ty);
+        if occupied(&held)? {
+            bail!("{} is left from an earlier split, and the unsplit {} would hold its frames; \
+                   remove it or give another -o", held.display(), dest_of(train, ty).display());
         }
     }
     Ok(())

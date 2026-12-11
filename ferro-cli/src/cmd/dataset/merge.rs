@@ -246,6 +246,7 @@ fn merge_group(
                 }
             }
             ensure_writable(&dest, args.overwrite)?;
+            refuse_stale_held_out(&dest, args.out_type)?;
             write_deepmd_npy_bounds(&all, &dest, &bounds)?;
             let mut txt = String::from("# set  frames  source\n");
             for (i, n, p) in &record {
@@ -509,6 +510,35 @@ mod tests {
         let mut sorted = from_b.to_vec();
         sorted.sort();
         assert_eq!(sorted, [10, 11, 12, 13, 14]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// By-source is never split, so its `x.train` holds every frame: an `x.valid` / `x.test`
+    /// left by an earlier split holds frames of the new train, whatever `--overwrite` says
+    /// (review 2026-12-10 F5-G1; shuffle has refused it since the review of b3d9156)
+    #[test]
+    fn by_source_refuses_the_held_out_parts_of_an_earlier_split() {
+        #[derive(clap::Parser)]
+        struct Wrap {
+            #[command(flatten)]
+            cmd: MergeCmd,
+        }
+        use clap::Parser;
+        let root = std::env::temp_dir().join(format!("ferro_merge_stale_split_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let input = root.join("in/x");
+        ferro_io::write_deepmd_npy(&id_system(&(0..10).collect::<Vec<_>>(), &[0, 1, 2]), &input).unwrap();
+        let out = root.join("out");
+        let run = |extra: &[&str]| {
+            let mut argv = vec!["merge", "-i", input.to_str().unwrap(), "-o", out.to_str().unwrap(), "--mkdir"];
+            argv.extend(extra);
+            run_merge(&Wrap::try_parse_from(argv).unwrap().cmd).unwrap()
+        };
+        assert_eq!(run(&["--ratio", "8:1:1"]), 0);
+        let valid = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".valid")).expect("the split wrote a valid part");
+        assert_eq!(run(&["--mode", "by-source", "--overwrite"]), 1, "the stale valid part was not refused");
+        assert!(valid.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
