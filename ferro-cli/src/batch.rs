@@ -507,6 +507,8 @@ pub struct Summary {
     file: Vec<String>,
     status: Vec<String>,
     extra: Vec<(String, Vec<String>)>,
+    /// The numeric columns given to `new`, after `frames` and `atoms`; `note` appends more
+    n_numeric: usize,
 }
 
 /// Compact rendering for the summary block: integers stay integers; below 1e-3 and from
@@ -536,15 +538,19 @@ impl Summary {
         let mut extra: Vec<(String, Vec<String>)> =
             vec![("frames".into(), Vec::new()), ("atoms".into(), Vec::new())];
         extra.extend(extra_names.iter().map(|n| (n.to_string(), Vec::new())));
-        Summary { file: Vec::new(), status: Vec::new(), extra }
+        Summary { file: Vec::new(), status: Vec::new(), extra, n_numeric: extra_names.len() }
     }
 
+    /// One row; `extra` holds one value per column given to [`Summary::new`]. A zip used to
+    /// drop the missing ones silently, shifting that column's later rows onto the wrong inputs
+    /// (review 2026-12-10 F6-5); the columns `note` adds are not among them.
     pub fn ok(&mut self, file: String, frames: usize, atoms: usize, extra: &[f64]) {
+        assert_eq!(extra.len(), self.n_numeric, "one value per column given to Summary::new");
         self.file.push(file);
         self.status.push("ok".into());
         self.extra[0].1.push(frames.to_string());
         self.extra[1].1.push(atoms.to_string());
-        for (slot, v) in self.extra[2..].iter_mut().zip(extra) {
+        for (slot, v) in self.extra[2..2 + self.n_numeric].iter_mut().zip(extra) {
             slot.1.push(fmt_compact(*v));
         }
     }
@@ -569,6 +575,8 @@ impl Summary {
                 self.extra.last_mut().expect("pushed on the line above")
             }
         };
+        // Padded, not resized: resize would also cut a column that is too long, and a note()
+        // given twice for one row would pass validate silently (review of the 2026-12-10 F6-5 fix)
         while slot.1.len() < rows - 1 {
             slot.1.push("-".to_string());
         }
@@ -613,7 +621,8 @@ impl Summary {
         let mut t = Table::new();
         t.push_text(label, self.file);
         for (name, mut values) in std::mem::take(&mut self.extra) {
-            // note() 只填了部分行时补齐,否则 validate 会拒绝这张表
+            // A note() column filled on some rows only is padded, or validate refuses the table.
+            // Not resize, which would also cut a column that is too long (see note())
             while values.len() < rows {
                 values.push("-".to_string());
             }
@@ -630,6 +639,15 @@ mod tests {
 
     fn fixture_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests")
+    }
+
+    /// Review 2026-12-10 F6-5: values were zipped onto the columns, so one too few left the
+    /// last column a row short and every later row of it under the wrong input
+    #[test]
+    #[should_panic(expected = "one value per column")]
+    fn ok_takes_one_value_per_column() {
+        let mut s = Summary::new(&["a", "b"]);
+        s.ok("x".into(), 1, 1, &[1.0]);
     }
 
     /// Review 2026-11-13 C6-5: `{:.4}` is four decimals, which left a msd slope of

@@ -22,7 +22,6 @@ use ferro_core::units::{ANG2_FS_TO_CM2_S, ANG2_FS_TO_M2_S};
 use crate::args::common::{CommonArgs, SelectArgs};
 use crate::args::traj::{RotVectorCli, SqWeightingCli};
 use crate::batch::{self, Summary};
-use crate::help;
 
 #[derive(Subcommand, Debug)]
 pub enum TrajCmd {
@@ -283,19 +282,6 @@ pub fn wants_help(cmd: &TrajCmd) -> bool {
         TrajCmd::Bondlife(c) => &c.common,
     };
     common.input.is_empty()
-}
-
-pub fn print_help(cmd: &TrajCmd) {
-    match cmd {
-        TrajCmd::Gr(_)      => help::print_gr(),
-        TrajCmd::Sq(_)      => help::print_sq(),
-        TrajCmd::Msd(_)     => help::print_msd(),
-        TrajCmd::Angle(_)   => help::print_angle(),
-        TrajCmd::Vacf(_)    => help::print_vacf(),
-        TrajCmd::Rotcorr(_) => help::print_rotcorr(),
-        TrajCmd::Vanhove(_) => help::print_vanhove(),
-        TrajCmd::Bondlife(_) => help::print_bondlife(),
-    }
 }
 
 // ─── 各分析 ──────────────────────────────────────────────────────────────────

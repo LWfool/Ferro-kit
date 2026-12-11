@@ -47,6 +47,62 @@ pub const COMMON_OPTS: &str = concat!(
     "\n  -h, --help              Short parameter table"
 );
 
+/// One rich help page: the subcommand it belongs to and the function that prints it.
+pub struct Page {
+    /// The subcommand path, `["traj", "gr"]`
+    pub path: &'static [&'static str],
+    /// The function's name, for main.rs's help_sync test, which reads the page's text from
+    /// this file's source
+    pub name: &'static str,
+    pub print: fn(),
+}
+
+/// One `PAGES` entry: the function is written once and is both the name the test reads and
+/// the page printed, so the two cannot drift (as doc.rs's `page!`, review 2026-12-09 E6-10).
+macro_rules! page {
+    ([$($step:literal),+], $print:ident) => {
+        Page { path: &[$($step),+], name: stringify!($print), print: $print }
+    };
+}
+
+/// Every rich help page, by subcommand path. main.rs dispatches through it and its
+/// help_sync test checks it: one table where each command's `print_help` and the test used
+/// to keep their own, the test checking only its copy (review 2026-12-10 F6-4).
+pub const PAGES: &[Page] = &[
+    page!(["traj", "gr"], print_gr),
+    page!(["traj", "sq"], print_sq),
+    page!(["traj", "msd"], print_msd),
+    page!(["traj", "angle"], print_angle),
+    page!(["traj", "vacf"], print_vacf),
+    page!(["traj", "rotcorr"], print_rotcorr),
+    page!(["traj", "vanhove"], print_vanhove),
+    page!(["traj", "bondlife"], print_bondlife),
+    page!(["map", "density"], print_cube_density),
+    page!(["map", "velocity"], print_cube_velocity),
+    page!(["map", "force"], print_cube_force),
+    page!(["map", "radius"], print_cube_radius),
+    page!(["map", "sdf"], print_cube_sdf),
+    page!(["map", "chg-sdf"], print_cube_chg_sdf),
+    page!(["convert"], print_convert),
+    page!(["info"], print_info),
+    page!(["bader"], print_bader),
+    page!(["net"], print_net),
+    page!(["dataset", "collect"], print_dataset_collect),
+    page!(["dataset", "filter"], print_dataset_filter),
+    page!(["dataset", "merge"], print_dataset_merge),
+    page!(["build", "supercell"], print_build_supercell),
+    page!(["build", "vacuum"], print_build_vacuum),
+    page!(["build", "merge"], print_build_merge),
+    page!(["build", "box"], print_build_box),
+];
+
+/// Prints the page of the subcommand at `path`.
+pub fn show_page(path: &[&str]) {
+    let page = PAGES.iter().find(|p| p.path == path)
+        .unwrap_or_else(|| panic!("no help page for `ferro {}`", path.join(" ")));
+    (page.print)();
+}
+
 /// `ferro convert` with no `-i`: the read/write format matrix.
 pub fn print_convert() {
     outln!(

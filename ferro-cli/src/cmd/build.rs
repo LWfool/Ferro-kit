@@ -96,7 +96,7 @@ pub struct SupercellCmd {
 
     /// Replicas along a, b, c
     #[arg(long, num_args = 3, value_names = ["NX", "NY", "NZ"],
-          value_parser = at_least_one,
+          value_parser = crate::args::common::at_least_one,
           conflicts_with_all = ["min_atoms", "min_length"])]
     pub dims: Option<Vec<usize>>,
 
@@ -205,24 +205,6 @@ pub fn wants_help(cmd: &BuildCmd) -> bool {
         BuildCmd::Vacuum(c) => c.input.is_empty(),
         BuildCmd::Merge(c) => c.input.is_empty(),
         BuildCmd::Box(c) => c.component.is_empty(),
-    }
-}
-
-pub fn print_help(cmd: &BuildCmd) {
-    match cmd {
-        BuildCmd::Supercell(_) => crate::help::print_build_supercell(),
-        BuildCmd::Vacuum(_) => crate::help::print_build_vacuum(),
-        BuildCmd::Merge(_) => crate::help::print_build_merge(),
-        BuildCmd::Box(_) => crate::help::print_build_box(),
-    }
-}
-
-/// A `--dims` replica count: clap refuses 0 as a usage error (review 2026-11-06 D15); its own
-/// range parser would print the bound as `1..18446744073709551615`
-fn at_least_one(v: &str) -> std::result::Result<usize, String> {
-    match v.parse::<usize>() {
-        Ok(n) if n >= 1 => Ok(n),
-        _ => Err(format!("expects a whole number >= 1, got `{v}`")),
     }
 }
 

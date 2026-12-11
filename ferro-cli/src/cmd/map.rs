@@ -20,7 +20,6 @@ use std::path::PathBuf;
 
 use crate::args::common::CommonArgs;
 use crate::batch;
-use crate::help;
 
 #[derive(Subcommand, Debug)]
 pub enum MapCmd {
@@ -151,17 +150,6 @@ pub fn wants_help(cmd: &MapCmd) -> bool {
         MapCmd::Radius(c) => c.common.input.is_empty(),
         MapCmd::Sdf(c) => c.common.input.is_empty(),
         MapCmd::ChgSdf(c) => c.cube_files.is_empty(),
-    }
-}
-
-pub fn print_help(cmd: &MapCmd) {
-    match cmd {
-        MapCmd::Density(_)  => help::print_cube_density(),
-        MapCmd::Velocity(_) => help::print_cube_velocity(),
-        MapCmd::Force(_)    => help::print_cube_force(),
-        MapCmd::Radius(_)   => help::print_cube_radius(),
-        MapCmd::Sdf(_)      => help::print_cube_sdf(),
-        MapCmd::ChgSdf(_)   => help::print_cube_chg_sdf(),
     }
 }
 

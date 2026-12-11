@@ -39,12 +39,6 @@ struct Page {
     section: Option<&'static str>,
 }
 
-/// Every page of `docs/src/` except `python/`, which only `ferro-py doc` serves (CLAUDE.md),
-/// in `SUMMARY.md` order.
-///
-/// The order is the manual's own, not alphabetical: `ferro doc` with no topic
-/// prints this list, and a reader scanning it should meet the pages in the order
-/// the book introduces them.
 /// One `PAGES` entry: `source` is written once and is both the path shown and the file
 /// compiled in, so a wrong `include_str!` can no longer serve another page's text under
 /// the right name (review 2026-12-09 E6-10).
@@ -68,6 +62,12 @@ macro_rules! page {
     };
 }
 
+/// Every page of `docs/src/` except `python/`, which only `ferro-py doc` serves (CLAUDE.md),
+/// in `SUMMARY.md` order.
+///
+/// The order is the manual's own, not alphabetical: `ferro doc` with no topic
+/// prints this list, and a reader scanning it should meet the pages in the order
+/// the book introduces them.
 const PAGES: &[Page] = &[
     page!("introduction", "introduction.md"),
     page!("installation", "installation.md"),

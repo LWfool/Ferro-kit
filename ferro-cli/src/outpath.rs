@@ -19,21 +19,16 @@ use std::sync::Mutex;
 
 use anyhow::{bail, Result};
 
-/// Whether a `-o` yet to be made names a file rather than a directory: an extension of a
-/// format ferro writes or reads (`result.csv` is not one; see below), or `POSCAR` /
-/// `CONTCAR` with or without an extension (review 2026-11-22 D6-3). Not `Format::from_name`'s
-/// prefix rule, which reads POSCAR_frames as a POSCAR too: `-o poscars` / `-o POSCAR_frames`
-/// are natural directory names (review of 785aaf6). A `.csv`, the old habit of analysis
-/// commands, counts too. A trailing `/` says it is a directory (`-o train.data/`), the way out
-/// the refusal names (review of a319386).
+/// Whether a `-o` yet to be made names a file rather than a directory: a structure file's
+/// name (`ferro_io::Format::names_a_file`: a format's extension, or `POSCAR` / `CONTCAR`;
+/// review 2026-11-22 D6-3), or a `.csv`, the old habit of analysis commands. A trailing `/`
+/// says it is a directory (`-o train.data/`), the way out the refusal names (review of a319386).
 pub fn looks_like_a_file(dir: &Path) -> bool {
     if dir.to_string_lossy().ends_with(std::path::is_separator) {
         return false;
     }
-    let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
-    let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
     let ext = dir.extension().map_or_default(|e| e.to_string_lossy().to_lowercase());
-    poscar || ext == "csv" || ferro_io::Format::from_name(Path::new(&format!("x.{ext}"))).is_some()
+    ext == "csv" || ferro_io::Format::names_a_file(dir)
 }
 
 /// Makes sure `dir` is a usable directory, asking before creating it. A missing one whose name
@@ -79,8 +74,8 @@ pub fn forget() {
     REPLACED.lock().unwrap().clear();
 }
 
-/// One note for the files the run replaced. `dataset` has no `-s`, so `suffix` = false
-/// leaves it out of the advice.
+/// One note for the files the run replaced. `suffix`: whether the command takes `-s`
+/// (`dataset` does not), so the advice names it.
 pub fn report_overwritten(suffix: bool) {
     let mut replaced = std::mem::take(&mut *REPLACED.lock().unwrap());
     replaced.sort();

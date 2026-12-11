@@ -181,6 +181,19 @@ impl Format {
         })
     }
 
+    /// Whether a NAME is one a structure file of a format ferro reads or writes would have: an
+    /// extension of a format, or `POSCAR` / `CONTCAR` alone or before a `.` (`POSCAR.0001`).
+    /// Stricter than [`Format::from_name`]'s prefix rule, which reads `POSCAR_frames` as a
+    /// POSCAR: `-o poscars` / `-o POSCAR_frames` are natural directory names (review of
+    /// 785aaf6). For ferro-cli's check of a `-o` that names a file (outpath.rs; review
+    /// 2026-12-10 F6-6: it kept its own POSCAR rule and probed `from_name` with `x.<ext>`).
+    pub fn names_a_file(path: &Path) -> bool {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_uppercase();
+        let poscar = ["POSCAR", "CONTCAR"].iter().any(|p| name == *p || name.starts_with(&format!("{p}.")));
+        let ext = path.extension().map_or_default(|e| e.to_string_lossy().to_lowercase());
+        poscar || Format::ALL.into_iter().any(|f| f.extensions().contains(&ext.as_str()))
+    }
+
     /// The format to read `path` as: the name, else, for a name that says nothing, the
     /// program banner — VASP writes `OUTCAR` with no extension and `.out` belongs to no
     /// one program. Nothing else is read off the content: a `.xyz` is plain XYZ whatever

@@ -77,9 +77,10 @@ fn main() {
     // Before a terminal can hang up under a long run (see write_screen)
     ferro::check_terminals();
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
-    let result = run();
+    let mut suffix = true;
+    let result = run(&mut suffix);
     // A product replaced is said out loud, also when the run failed after writing it
-    ferro::outpath::report_overwritten(!std::env::args_os().nth(1).is_some_and(|c| c == "dataset"));
+    ferro::outpath::report_overwritten(suffix);
     match result {
         Err(e) => {
             report::error(report::PROGRAM, format!("{e:#}"));
@@ -114,8 +115,10 @@ fn allow_negative_values(cmd: clap::Command) -> clap::Command {
     .mut_subcommands(allow_negative_values)
 }
 
-/// The number of inputs that failed.
-fn run() -> Result<usize> {
+/// The number of inputs that failed. `suffix` is set once the command is known: whether it
+/// takes `-s`, for the overwrite note main prints whether or not the run fails (review
+/// 2026-12-10 F6-7: main read argv again for it).
+fn run(suffix: &mut bool) -> Result<usize> {
     // `--P-O=2.3` 这类 cutoff 的元素对写在**参数名**里，clap 无法建模，
     // 所以在解析前先从 argv 剥离，剩下的交给 clap（只有 `net` 用得到）
     // args_os: std::env::args panics on an argument that is not UTF-8 (review 2026-12-10 F6-1)
@@ -130,16 +133,25 @@ fn run() -> Result<usize> {
         help::print_overview();
         return Ok(0);
     };
+    *suffix = !matches!(command, Command::Dataset { .. });
 
     // The command name alone asks for its page. Options without an input are a
     // typo, and exit 0 would let `ferro traj gr --dr 0.1 && next` carry on.
     // `argv` still holds the `--P-O=2.3` pairs, so `ferro net --P-O=2.3` counts too.
-    let page_or_fail = |depth: usize| -> Result<()> {
-        if argv.len() > 1 + depth {
-            // Subcommand names, which clap has matched, so UTF-8
-            let path = argv[1..=depth].iter().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join(" ");
+    // The page belongs to the subcommand path clap matched (`traj gr`), looked up in
+    // help::PAGES, the one table of pages (review 2026-12-10 F6-4)
+    let mut path: Vec<&str> = Vec::new();
+    let mut at = &matches;
+    while let Some((name, sub)) = at.subcommand() {
+        path.push(name);
+        at = sub;
+    }
+    let page_or_fail = || -> Result<()> {
+        if argv.len() > 1 + path.len() {
+            let path = path.join(" ");
             bail!("`ferro {path}` was given options but no input; run `ferro {path}` alone for its help page");
         }
+        help::show_page(&path);
         Ok(())
     };
 
@@ -150,8 +162,7 @@ fn run() -> Result<usize> {
         }
         Command::Traj { cmd: Some(c) } => {
             if cmd::traj::wants_help(c) {
-                page_or_fail(2)?;
-                cmd::traj::print_help(c);
+                page_or_fail()?;
                 0
             } else {
                 cmd::traj::run(c)?
@@ -163,8 +174,7 @@ fn run() -> Result<usize> {
         }
         Command::Map { cmd: Some(c) } => {
             if cmd::map::wants_help(c) {
-                page_or_fail(2)?;
-                cmd::map::print_help(c);
+                page_or_fail()?;
                 0
             } else {
                 cmd::map::run(c)?
@@ -172,8 +182,7 @@ fn run() -> Result<usize> {
         }
         Command::Net(c) => {
             if cmd::net::wants_help(c) {
-                page_or_fail(1)?;
-                help::print_net();
+                page_or_fail()?;
                 0
             } else {
                 cmd::net::run(c, &pair_args)?
@@ -183,8 +192,7 @@ fn run() -> Result<usize> {
         // clap's parameter table. Every "help or run" arm has one shape (review 2026-12-09 E6-6)
         Command::Bader(c) => {
             if cmd::bader::wants_help(c) {
-                page_or_fail(1)?;
-                help::print_bader();
+                page_or_fail()?;
                 0
             } else {
                 cmd::bader::run(c)?;
@@ -193,8 +201,7 @@ fn run() -> Result<usize> {
         }
         Command::Convert(c) => {
             if cmd::convert::wants_help(c) {
-                page_or_fail(1)?;
-                help::print_convert();
+                page_or_fail()?;
                 0
             } else {
                 cmd::convert::run(c)?;
@@ -203,8 +210,7 @@ fn run() -> Result<usize> {
         }
         Command::Info(c) => {
             if cmd::info::wants_help(c) {
-                page_or_fail(1)?;
-                help::print_info();
+                page_or_fail()?;
                 0
             } else {
                 cmd::info::run(c)?
@@ -216,8 +222,7 @@ fn run() -> Result<usize> {
         }
         Command::Build { cmd: Some(c) } => {
             if cmd::build::wants_help(c) {
-                page_or_fail(2)?;
-                cmd::build::print_help(c);
+                page_or_fail()?;
                 0
             } else {
                 cmd::build::run(c)?;
@@ -230,8 +235,7 @@ fn run() -> Result<usize> {
         }
         Command::Dataset { cmd: Some(c) } => {
             if cmd::dataset::wants_help(c) {
-                page_or_fail(2)?;
-                cmd::dataset::print_help(c);
+                page_or_fail()?;
                 0
             } else {
                 cmd::dataset::run(c)?
@@ -261,38 +265,6 @@ mod help_sync {
     use clap::CommandFactory;
 
     const HELP_SRC: &str = include_str!("help.rs");
-
-    /// Which rich page belongs to which subcommand path.
-    ///
-    /// A wrong function name here fails loudly (the page is not found), so the
-    /// table cannot silently rot the way the two hand-written lists it guards do.
-    const PAGES: &[(&[&str], &str)] = &[
-        (&["traj", "gr"], "print_gr"),
-        (&["traj", "sq"], "print_sq"),
-        (&["traj", "msd"], "print_msd"),
-        (&["traj", "angle"], "print_angle"),
-        (&["traj", "vacf"], "print_vacf"),
-        (&["traj", "rotcorr"], "print_rotcorr"),
-        (&["traj", "vanhove"], "print_vanhove"),
-        (&["traj", "bondlife"], "print_bondlife"),
-        (&["map", "density"], "print_cube_density"),
-        (&["map", "velocity"], "print_cube_velocity"),
-        (&["map", "force"], "print_cube_force"),
-        (&["map", "radius"], "print_cube_radius"),
-        (&["map", "sdf"], "print_cube_sdf"),
-        (&["map", "chg-sdf"], "print_cube_chg_sdf"),
-        (&["convert"], "print_convert"),
-        (&["info"], "print_info"),
-        (&["bader"], "print_bader"),
-        (&["net"], "print_net"),
-        (&["dataset", "collect"], "print_dataset_collect"),
-        (&["dataset", "filter"], "print_dataset_filter"),
-        (&["dataset", "merge"], "print_dataset_merge"),
-        (&["build", "supercell"], "print_build_supercell"),
-        (&["build", "vacuum"], "print_build_vacuum"),
-        (&["build", "merge"], "print_build_merge"),
-        (&["build", "box"], "print_build_box"),
-    ];
 
     /// Options clap accepts on a command that its page deliberately omits.
     ///
@@ -331,9 +303,36 @@ mod help_sync {
         cmd
     }
 
+    /// Every leaf subcommand but `doc` has a page in help::PAGES. The dispatch looks the
+    /// page up at run time; the per-command `match`es it replaced made the compiler say so
+    /// (review 2026-12-10 F6-4)
+    #[test]
+    fn every_subcommand_has_a_page() {
+        fn leaves(cmd: &clap::Command, path: &mut Vec<String>, out: &mut Vec<Vec<String>>) {
+            let subs: Vec<_> = cmd.get_subcommands().filter(|c| c.get_name() != "help").collect();
+            if subs.is_empty() {
+                out.push(path.clone());
+            }
+            for sub in subs {
+                path.push(sub.get_name().to_string());
+                leaves(sub, path, out);
+                path.pop();
+            }
+        }
+        let mut all = Vec::new();
+        leaves(&super::Cli::command(), &mut Vec::new(), &mut all);
+        for path in all.iter().filter(|p| *p != &["doc"]) {
+            assert!(
+                ferro::help::PAGES.iter().any(|p| p.path == path.as_slice()),
+                "`ferro {}` has no entry in help::PAGES", path.join(" ")
+            );
+        }
+        assert_eq!(all.len(), ferro::help::PAGES.len() + 1, "every page is a subcommand's: {all:?}");
+    }
+
     #[test]
     fn every_option_appears_on_its_page() {
-        for (path, fname) in PAGES {
+        for &ferro::help::Page { path, name: fname, .. } in ferro::help::PAGES {
             let text = page(fname);
             // A name counts only where a row names its option: the `-` words of the option
             // column (columns 2-25 of a block's first line; `-a ELEM  -b ELEM` names two).
@@ -350,7 +349,7 @@ mod help_sync {
                 if long == "help" || long == "version" {
                     continue;
                 }
-                if UNDOCUMENTED.iter().any(|(p, o)| p == path && *o == long) {
+                if UNDOCUMENTED.iter().any(|(p, o)| *p == path && *o == long) {
                     continue;
                 }
                 // A short name on the page (`-a ELEM`, `-o SUFFIX`) counts too: what is asserted
@@ -422,7 +421,7 @@ mod help_sync {
             page == clap
                 || matches!((page.parse::<f64>(), clap.parse::<f64>()), (Ok(a), Ok(b)) if a == b)
         };
-        for (path, fname) in PAGES {
+        for &ferro::help::Page { path, name: fname, .. } in ferro::help::PAGES {
             let cmd = subcommand(path);
             for block in option_blocks(&page(fname)) {
                 let Some(long) = longs_in(block[0]).into_iter().next() else { continue };
@@ -432,7 +431,7 @@ mod help_sync {
                 };
                 let defaults = arg.get_default_values();
                 let constant = constants.iter()
-                    .find(|(p, l, _)| p == path && *l == long)
+                    .find(|(p, l, _)| *p == path && *l == long)
                     .map(|(_, _, v)| v.clone());
                 constants_seen += usize::from(constant.is_some());
                 let Some(clap) = defaults.first().map(|d| d.to_string_lossy().into_owned()).or(constant) else {
@@ -599,7 +598,7 @@ mod help_sync {
         // The overview pages too: they name options in their examples (review 2026-10-30 A5-L3)
         let overviews = ["print_overview", "print_traj_overview", "print_map_overview",
                          "print_dataset_overview", "print_build_overview"];
-        for fname in PAGES.iter().map(|(_, f)| *f).chain(overviews) {
+        for fname in ferro::help::PAGES.iter().map(|p| p.name).chain(overviews) {
             for line in page(fname).lines() {
                 // 「there is no --from / --to flag」这类**否定陈述**正是在做对的事:
                 // 明说某个拼法不存在。断言它存在会把这句话判成错的

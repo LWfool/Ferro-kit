@@ -53,7 +53,21 @@ pub fn wants_help(args: &ConvertCmd) -> bool {
     args.input.is_empty()
 }
 
-pub fn run(args: &ConvertCmd) -> Result<()> {
+/// What a convert run checks before it reads the input: one input, -o and --format-out
+/// given, the frame selection and -s, and an -o that can be a directory. Parameter errors
+/// fail before the first file is read, a trajectory can be several GB (review 2026-12-10
+/// F6-11: the first half of a 137-line `run`).
+struct Checked<'a> {
+    input: &'a Path,
+    dir: &'a Path,
+    /// The extension the product is written with
+    ext: String,
+    format: ferro_io::Format,
+    /// `--start`, 0 when not given
+    start: usize,
+}
+
+fn checked(args: &ConvertCmd) -> Result<Checked<'_>> {
     // main sends a missing -i to the help page
     let input = &crate::batch::exact_inputs("convert", &args.input, 1)?[0];
     let Some(dir) = &args.output else {
@@ -96,6 +110,12 @@ pub fn run(args: &ConvertCmd) -> Result<()> {
             dir.parent().filter(|p| !p.is_empty()).unwrap_or(Path::new(".")).display()
         );
     }
+
+    Ok(Checked { input, dir, ext, format, start })
+}
+
+pub fn run(args: &ConvertCmd) -> Result<()> {
+    let Checked { input, dir, ext, format, start } = checked(args)?;
 
     // metadata first: its error carries the OS reason (permission denied, no such file)
     std::fs::metadata(input).with_context(|| format!("cannot open {}", input.display()))?;

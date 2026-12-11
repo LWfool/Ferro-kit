@@ -13,6 +13,16 @@ use std::path::{Path, PathBuf};
 use crate::batch;
 use crate::io_dispatch::{check_read_args, read_trajectory};
 
+/// A count of at least one (`--last-n`, `--ncore`, `build --dims`): 0 is a usage error. clap's own
+/// range parser would print the bound as `1..18446744073709551615` (review 2026-11-06 D15,
+/// 2026-12-10 F6-2: --dims had this, --last-n the range parser, --ncore nothing).
+pub(crate) fn at_least_one(v: &str) -> std::result::Result<usize, String> {
+    match v.parse::<usize>() {
+        Ok(n) if n >= 1 => Ok(n),
+        _ => Err(format!("expects a whole number >= 1, got `{v}`")),
+    }
+}
+
 /// Reading choices a file name cannot carry. Shared by every command that reads
 /// a structure or trajectory through `io_dispatch::read_trajectory`.
 #[derive(Args, Clone, Debug, Default)]
@@ -92,11 +102,12 @@ pub struct CommonArgs {
 
     /// Use only the last N frames (skip equilibration)
     // 0 is refused here: it used to read every file and then fail as "trajectory is empty".
-    #[arg(long, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(1..))]
+    #[arg(long, value_parser = at_least_one)]
     pub last_n: Option<usize>,
 
     /// Parallel threads (default: all CPU cores)
-    #[arg(long)]
+    // 0 is refused: rayon took it as "every core", which nobody asked for (review 2026-12-10 F6-2)
+    #[arg(long, value_parser = at_least_one)]
     pub ncore: Option<usize>,
 
     #[command(flatten)]
@@ -276,8 +287,15 @@ mod tests {
             common: CommonArgs,
         }
         let parse = |n: &str| Cli::try_parse_from(["ferro", "-i", "x.xyz", "--last-n", n]);
-        assert!(parse("0").is_err());
+        // The bound is said in words, not as clap's `1..18446744073709551615` (review 2026-12-10 F6-2)
+        let err = parse("0").err().expect("--last-n 0 is refused").to_string();
+        assert!(err.contains("expects a whole number >= 1, got `0`"), "{err}");
         assert_eq!(parse("1").unwrap().common.last_n, Some(1));
+        // --ncore 0 was taken by rayon as "every core", silently (review 2026-12-10 F6-2)
+        let ncore = |n: &str| Cli::try_parse_from(["ferro", "-i", "x.xyz", "--ncore", n]);
+        let err = ncore("0").err().expect("--ncore 0 is refused").to_string();
+        assert!(err.contains("expects a whole number >= 1, got `0`"), "{err}");
+        assert_eq!(ncore("2").unwrap().common.ncore, Some(2));
     }
 
     #[test]

@@ -388,14 +388,6 @@ pub fn wants_help(cmd: &DatasetCmd) -> bool {
     }
 }
 
-pub fn print_help(cmd: &DatasetCmd) {
-    match cmd {
-        DatasetCmd::Collect(_) => crate::help::print_dataset_collect(),
-        DatasetCmd::Filter(_) => crate::help::print_dataset_filter(),
-        DatasetCmd::Merge(_) => crate::help::print_dataset_merge(),
-    }
-}
-
 /// Returns the number of inputs that failed, for the process exit code.
 pub fn run(cmd: &DatasetCmd) -> Result<usize> {
     match cmd {
