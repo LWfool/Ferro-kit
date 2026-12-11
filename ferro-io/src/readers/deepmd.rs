@@ -34,7 +34,8 @@ use crate::Notice;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use ferro_core::{matrix3_from_row_major, Atom, Cell, Frame, Trajectory};
+use ferro_core::{matrix3_from_row_major, Cell, Trajectory};
+use super::util::frame_on_prev_sites;
 use nalgebra::Vector3;
 use ndarray::ArrayD;
 use ndarray_npy::read_npy;
@@ -180,11 +181,11 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
         }
 
         for k in 0..nf {
-            let mut frame = Frame::new();
-            frame.set_atoms((0..natoms).map(|i| {
+            let positions = (0..natoms).map(|i| {
                 let b = (k * natoms + i) * 3;
-                Atom::new(elements[i], Vector3::new(coord[b], coord[b + 1], coord[b + 2]))
-            }));
+                Vector3::new(coord[b], coord[b + 1], coord[b + 2])
+            }).collect();
+            let mut frame = frame_on_prev_sites(traj.frames.last(), elements.iter().map(|&e| (e, None)), positions);
 
             if let Some(b) = boxes.as_ref().filter(|_| !zero_box) {
                 let nine: [f64; 9] = b[k * 9..k * 9 + 9].try_into().expect("9 values");
@@ -294,7 +295,7 @@ fn read_type_indices(path: &Path) -> Result<Vec<usize>> {
 mod tests {
     use super::*;
     use crate::writers::write_deepmd_npy;
-    use ferro_core::Trajectory;
+    use ferro_core::{Atom, Frame, Trajectory};
     use nalgebra::Matrix3;
 
     /// A C-order array hands over its buffer, a Fortran-order one is walked in logical order:

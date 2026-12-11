@@ -22,12 +22,13 @@ use std::io::BufReader;
 
 use anyhow::{anyhow, bail, Context, Result};
 use ferro_core::units::{convert_pressure, PressureUnit, BOLTZMANN_EV_K};
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
 use super::aimd::{AimdFormat, AimdStats};
+use super::util::frame_on_prev_sites;
 
 /// Where in the document the pull parser currently is.
 #[derive(Default)]
@@ -289,11 +290,11 @@ fn finish(st: &mut State, traj: &mut Trajectory, stats: &mut AimdStats) {
         return;
     }
     let cell = Cell::from_matrix(cell);
-    let mut frame = Frame::with_cell(cell.clone(), [true; 3]);
     // vasprun's positions are fractional
-    for (sym, &f) in st.elements.iter().zip(&st.positions) {
-        frame.add_atom(Atom::new(sym.clone(), cell.fractional_to_cartesian(f)));
-    }
+    let positions = st.positions.iter().map(|&f| cell.fractional_to_cartesian(f)).collect();
+    let mut frame = frame_on_prev_sites(traj.frames.last(), st.elements.iter().map(|e| (e.as_str(), None)), positions);
+    frame.cell = Some(cell);
+    frame.pbc = [true; 3];
     frame.set_forces(st.forces.take()).expect("one force per atom, checked above");
     frame.energy = Some(energy);
     // vasprun 没有温度字段(只有输入参数 TEBEG),按 T = 2*E_kin/(3N*k_B) 反算。

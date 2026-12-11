@@ -3,12 +3,22 @@ use crate::Notice;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ferro_core::data::elements::by_symbol;
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Frame, Trajectory};
 use ferro_core::units::{convert_energy, convert_time, EnergyUnit, TimeUnit};
 use nalgebra::{Matrix3, Vector3};
 use anyhow::{bail, Context, Result};
 
-type AtomRaw = (usize, Atom, Option<Vector3<f64>>, Option<Vector3<f64>>);
+/// One atom line, kept until the frame's lines are sorted by id. The name is borrowed from
+/// the line; its element is looked up in the site map when the frame is assembled.
+struct AtomRaw<'a> {
+    id: usize,
+    raw: Cow<'a, str>,
+    pos: Vector3<f64>,
+    mass: Option<f64>,
+    charge: Option<f64>,
+    vel: Option<Vector3<f64>>,
+    force: Option<Vector3<f64>>,
+}
 
 /// LAMMPS unit system for dump files.
 ///
@@ -154,7 +164,7 @@ fn parse_dump_lines(
             units = units_item(frame_lines.get(k + 1).map_or("", |l| l.trim()), units)?;
         }
         let view: Vec<&str> = frame_lines.iter().map(|l| l.as_str()).collect();
-        match parse_frame(&view, next.is_none(), units, &mut site_map, &mut unknown_prefixes) {
+        match parse_frame(&view, traj.frames.last(), next.is_none(), units, &mut site_map, &mut unknown_prefixes) {
             Ok(frame) => traj.add_frame(frame),
             Err(FrameError::Invalid(why)) => bail!("frame {} (line {}): {why}", traj.n_frames(), start + 1),
             Err(FrameError::Incomplete(why)) => {
@@ -278,6 +288,7 @@ fn parse_box(
 /// Whether an `Err` is fatal is the caller's call: see [`FrameError`].
 fn parse_frame(
     lines: &[&str],
+    prev: Option<&Frame>,
     last_in_file: bool,
     units: Option<LammpsUnits>,
     site_map: &mut BTreeMap<String, String>,
@@ -422,29 +433,24 @@ fn parse_frame(
             // The header check guarantees a type column when element and typelabel are absent
             None => Cow::Owned(format!("X{}", tp.expect("a type column, checked with the header"))),
         };
-        // Each distinct name is split and checked once; later atoms take the cached element
-        let element = match site_map.get(raw.as_ref()) {
-            Some(e) => e.clone(),
-            None => {
-                let element = match split_element_label(&raw) {
-                    LabelSplit::Plain(e) | LabelSplit::Split { element: e, .. } => e,
-                    LabelSplit::Unknown(s) => {
-                        unknown_prefixes.insert(s.to_string());
-                        s
-                    }
-                };
-                // Only the element column is held to symbol case: a typelabel is a force-field type by
-                // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written
-                if element_col.is_some() {
-                    super::util::check_symbol_case(element)
-                        .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
+        // Each distinct name is split and checked once; later atoms take the cached element,
+        // looked up again when the frame is assembled rather than copied per atom
+        if !site_map.contains_key(raw.as_ref()) {
+            let element = match split_element_label(&raw) {
+                LabelSplit::Plain(e) | LabelSplit::Split { element: e, .. } => e,
+                LabelSplit::Unknown(s) => {
+                    unknown_prefixes.insert(s.to_string());
+                    s
                 }
-                site_map.insert(raw.to_string(), element.to_string());
-                element.to_string()
+            };
+            // Only the element column is held to symbol case: a typelabel is a force-field type by
+            // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written
+            if element_col.is_some() {
+                super::util::check_symbol_case(element)
+                    .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
             }
-        };
-        // A split name keeps the whole string as its label; a plain or unknown one has none
-        let label = (element != raw).then(|| raw.into_owned());
+            site_map.insert(raw.to_string(), element.to_string());
+        }
 
         let pos = if scaled {
             cell.origin + cell.fractional_to_cartesian(vec3(xyz)?)
@@ -452,40 +458,52 @@ fn parse_frame(
             vec3(xyz)?
         };
 
-        let mut atom = Atom::new(element, pos);
-        atom.label = label;
-        atom.charge = q_col.map(num).transpose()?;
+        let charge = q_col.map(num).transpose()?;
         // LAMMPS mass is g/mol, i.e. amu, under both real and metal. The table's own mass is
         // no explicit mass (as the QE reader), so a column ferro wrote for one isotope does not
         // turn every other atom explicit on read-back (review 2026-11-13 C2-4)
+        let mut mass = None;
         if let Some(m) = mass_col.map(num).transpose()? {
             // A NaN mass would pass the comparison and read as the table's mass
             if !m.is_finite() {
                 return Err(fail(format!("atom line {} of {n}: mass = '{m}' is not a finite number", k + 1)));
             }
-            if atom.effective_mass().map_or(true, |t| (t - m).abs() > crate::SAME_MASS_TOL) {
-                atom.mass = Some(m);
+            let table = by_symbol(&site_map[raw.as_ref()]).map(|e| e.atomic_mass);
+            if table.is_none_or(|t| (t - m).abs() > crate::SAME_MASS_TOL) {
+                mass = Some(m);
             }
         }
 
         let vel = vel_cols.map(vec3).transpose()?.map(|v| v * vscale);
         let force = force_cols.map(vec3).transpose()?.map(|f| f * fscale);
 
-        atoms_raw.push((atom_id, atom, vel, force));
+        atoms_raw.push(AtomRaw { id: atom_id, raw, pos, mass, charge, vel, force });
     }
 
     // Sort by atom id
-    atoms_raw.sort_by_key(|(id, _, _, _)| *id);
+    atoms_raw.sort_by_key(|a| a.id);
 
-    let mut frame = Frame::with_cell(cell, pbc);
+    // A split name keeps the whole string as its label; a plain or unknown one has none
+    let sites = atoms_raw.iter().map(|a| {
+        let element = site_map[a.raw.as_ref()].as_str();
+        (element, (element != a.raw.as_ref()).then_some(a.raw.as_ref()))
+    });
+    let mut frame = super::util::frame_on_prev_sites(prev, sites, atoms_raw.iter().map(|a| a.pos).collect());
+    frame.cell = Some(cell);
+    frame.pbc = pbc;
     frame.step = Some(step);
-    let mut all_vels = Vec::new();
-    let mut all_forces = Vec::new();
-    for (_, atom, vel, force) in atoms_raw {
-        frame.add_atom(atom);
-        all_vels.extend(vel);
-        all_forces.extend(force);
+    // An explicit mass makes this table differ from the previous one, which then is not taken
+    // above: a dump with a mass column builds its table every frame, as it did before
+    if atoms_raw.iter().any(|a| a.mass.is_some()) {
+        for (site, a) in frame.sites_mut().iter_mut().zip(&atoms_raw) {
+            site.mass = a.mass;
+        }
     }
+    for (i, a) in atoms_raw.iter().enumerate() {
+        if a.charge.is_some() { frame.set_charge(i, a.charge); }
+    }
+    let all_vels: Vec<Vector3<f64>> = atoms_raw.iter().filter_map(|a| a.vel).collect();
+    let all_forces: Vec<Vector3<f64>> = atoms_raw.iter().filter_map(|a| a.force).collect();
 
     // The vx / fx columns belong to the frame: every atom line has a velocity or none does,
     // so the lengths match (review 2026-11-06 A2-9: a zero filler for the others was unreachable)

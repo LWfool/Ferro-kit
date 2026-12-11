@@ -180,6 +180,30 @@ impl Frame {
         Ok(())
     }
 
+    /// A frame of `positions` on `other`'s site table, shared rather than copied; every
+    /// other field is empty (no cell, pbc off, no forces). One position per site, or an
+    /// error.
+    ///
+    /// With [`Self::has_sites`], a reader whose next frame holds the same atoms as the one
+    /// before builds no site table for it: building one (a `String` per atom) only for
+    /// [`crate::Trajectory::add_frame`] to drop it was a third of the parse time of a
+    /// multi-frame file (review 2026-12-10 F2-1).
+    pub fn on_sites_of(other: &Frame, positions: Vec<Vector3<f64>>) -> Result<Frame> {
+        if positions.len() != other.n_atoms() {
+            return Err(ChemError(format!("{} positions for {} sites", positions.len(), other.n_atoms())));
+        }
+        Ok(Frame { sites: Arc::clone(&other.sites), positions, ..Frame::new() })
+    }
+
+    /// Whether the site table is exactly `atoms` as `(element, label)`, in order, none with
+    /// a mass or a magnetic moment: the table `Atom::new` and a label would build.
+    pub fn has_sites<'a>(&self, atoms: impl ExactSizeIterator<Item = (&'a str, Option<&'a str>)>) -> bool {
+        atoms.len() == self.n_atoms()
+            && self.sites.iter().zip(atoms).all(|(s, (element, label))| {
+                s.element == element && s.label.as_deref() == label && s.mass.is_none() && s.magmom.is_none()
+            })
+    }
+
     /// Makes this frame use `other`'s site table whatever the two hold; the caller
     /// knows they describe the same atoms.
     pub(crate) fn adopt_sites_of(&mut self, other: &Frame) {
@@ -421,6 +445,36 @@ mod tests {
         assert_eq!((f.element(0), f.atom(0).label), ("O", Some("O_b")));
         assert_eq!((f.element(2), f.atom(2).label), ("Fe", Some("Fe_6")));
         assert_eq!(shared.atom(0).label, Some("O_x"), "a frame sharing the site table keeps its labels");
+    }
+
+    #[test]
+    fn on_sites_of_shares_the_table_and_sets_nothing_else() {
+        let mut f = three_atoms();
+        f.energy = Some(-1.0);
+        f.set_forces(Some(vec![Vector3::zeros(); 3])).unwrap();
+        let p = vec![Vector3::new(9.0, 0.0, 0.0); 3];
+        let g = Frame::on_sites_of(&f, p.clone()).unwrap();
+        assert!(g.shares_sites_with(&f));
+        assert_eq!(g.positions(), p.as_slice());
+        assert!(g.energy.is_none() && g.forces().is_none() && g.cell.is_none());
+        let e = Frame::on_sites_of(&f, vec![Vector3::zeros(); 2]).unwrap_err().to_string();
+        assert!(e.contains("2 positions for 3 sites"), "{e}");
+    }
+
+    #[test]
+    fn has_sites_compares_element_label_mass_and_magmom() {
+        let f = three_atoms();
+        let same = [("O", Some("O_x")), ("H", Some("H_x")), ("Fe", Some("Fe_x"))];
+        assert!(f.has_sites(same.into_iter()));
+        assert!(!f.has_sites(same[..2].iter().copied()), "one atom short");
+        assert!(!f.has_sites([("O", Some("O_x")), ("H", None), ("Fe", Some("Fe_x"))].into_iter()), "label");
+        assert!(!f.has_sites([("O", Some("O_x")), ("He", Some("H_x")), ("Fe", Some("Fe_x"))].into_iter()), "element");
+        let mut heavy = f.clone();
+        heavy.sites_mut()[1].mass = Some(2.0);
+        assert!(!heavy.has_sites(same.into_iter()), "a site with a mass is not what Atom::new builds");
+        let mut spin = f.clone();
+        spin.sites_mut()[2].magmom = Some(2.0);
+        assert!(!spin.has_sites(same.into_iter()), "magmom");
     }
 
     /// Review R6-5: `zip` used to stop at the shorter side, labelling only some atoms.

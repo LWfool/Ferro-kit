@@ -60,10 +60,11 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use ferro_core::units::{convert_energy, convert_pressure, EnergyUnit, PressureUnit, BOHR_TO_ANG, HARTREE_TO_EV};
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 
 use super::aimd::{AimdFormat, AimdStats};
+use super::util::frame_on_prev_sites;
 
 /// Releases whose single-point log layout is read without comment.
 ///
@@ -515,21 +516,16 @@ fn parse_cp2k_sp(content: &str) -> Result<(Trajectory, AimdStats)> {
         };
 
         let kinds = read_kind_names(&lines, lo, a);
-        let atoms: Vec<Atom> = rows
-            .iter()
-            .map(|(kind, sym, pos)| {
-                let mut atom = Atom::new(sym.as_str(), *pos * to_ang);
-                // kind 名与元素相同时不填 label —— 绝大多数体系如此,
-                // 填了只会让每个原子都带一个复述元素符号的字段
-                if let Some(name) = kinds.get(kind).filter(|n| n.as_str() != sym.as_str()) {
-                    atom.label = Some(name.clone());
-                }
-                atom
-            })
-            .collect();
-
-        let mut frame = Frame::with_cell(Cell::from_matrix(matrix), pbc);
-        frame.set_atoms(atoms);
+        let sites = rows.iter().map(|(kind, sym, _)| {
+            // kind 名与元素相同时不填 label —— 绝大多数体系如此,
+            // 填了只会让每个原子都带一个复述元素符号的字段
+            let label = kinds.get(kind).map(String::as_str).filter(|n| *n != sym.as_str());
+            (sym.as_str(), label)
+        });
+        let positions = rows.iter().map(|(_, _, pos)| *pos * to_ang).collect();
+        let mut frame = frame_on_prev_sites(traj.frames.last(), sites, positions);
+        frame.cell = Some(Cell::from_matrix(matrix));
+        frame.pbc = pbc;
         frame.energy = Some(energy_to_ev(lines[a])?);
         frame.set_forces(Some(forces))?;
         frame.stress = stress;

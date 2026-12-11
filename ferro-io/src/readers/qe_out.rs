@@ -59,11 +59,12 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use ferro_core::units::{convert_length, LengthUnit, BOHR_TO_ANG, HARTREE_TO_EV};
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 
 use super::aimd::{AimdFormat, AimdStats};
-use super::util::element_from_label;
+use super::util::{element_from_label, frame_on_prev_sites};
+use std::collections::HashMap;
 
 const RY_TO_EV: f64 = HARTREE_TO_EV / 2.0;
 
@@ -425,15 +426,20 @@ impl Steps {
             return Ok(());
         }
 
-        let mut frame = Frame::with_cell(Cell::from_matrix(*cell), [true; 3]);
-        frame.set_atoms(atoms.iter().map(|(label, pos)| {
-            let mut atom = Atom::new(element_from_label(label), *pos);
+        // One element per species, not per atom (review 2026-12-10 F2-1)
+        let mut element_of: HashMap<&str, String> = HashMap::new();
+        for (label, _) in atoms.iter() {
+            element_of.entry(label.as_str()).or_insert_with(|| element_from_label(label));
+        }
+        let sites = atoms.iter().map(|(label, _)| {
+            let element = element_of[label.as_str()].as_str();
             // 物种名与元素相同时不填 label（同 cp2k_sp）
-            if atom.element != *label {
-                atom.label = Some(label.clone());
-            }
-            atom
-        }));
+            (element, (element != label.as_str()).then_some(label.as_str()))
+        });
+        let positions = atoms.iter().map(|(_, pos)| *pos).collect();
+        let mut frame = frame_on_prev_sites(self.traj.frames.last(), sites, positions);
+        frame.cell = Some(Cell::from_matrix(*cell));
+        frame.pbc = [true; 3];
         frame.energy = Some(energy * RY_TO_EV);
         frame.set_forces(forces)?;
         frame.stress = stress;

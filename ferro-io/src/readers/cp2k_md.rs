@@ -61,7 +61,8 @@ use std::path::Path;
 use anyhow::{bail, Context, Result};
 use ferro_core::units::{convert_energy, convert_pressure, EnergyUnit, PressureUnit, BOHR_TO_ANG, HARTREE_TO_EV};
 use super::aimd::{AimdFormat, AimdStats};
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Trajectory};
+use super::util::frame_on_prev_sites;
 use nalgebra::{Matrix3, Vector3};
 
 /// Text anchors, as token sequences rather than literal substrings.
@@ -473,8 +474,11 @@ fn parse_step(
 
     let force_factor = HARTREE_TO_EV / BOHR_TO_ANG;
     // pbc is the header's, filled in once the whole file is read
-    let mut frame = Frame::with_cell(Cell::from_matrix(h), [true; 3]);
-    frame.set_atoms(c_syms.iter().zip(&coords).map(|(s, p)| Atom::new(*s, *p)));
+    // The previous frame's site table is taken only when its symbols match these in order;
+    // the composition check above compares them sorted
+    let mut frame = frame_on_prev_sites(acc.traj.frames.last(), c_syms.iter().map(|&s| (s, None)), coords);
+    frame.cell = Some(Cell::from_matrix(h));
+    frame.pbc = [true; 3];
     frame.energy = energy;
     frame.temperature = temperature;
     // 直接从锚点行取,不用上面那个并行的 steps —— 某个锚点的步号解析不出时

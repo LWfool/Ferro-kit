@@ -27,10 +27,11 @@
 use std::path::Path;
 
 use anyhow::{anyhow, bail, Context, Result};
-use ferro_core::{Atom, Cell, Frame, Trajectory};
+use ferro_core::{Cell, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 
 use super::aimd::{AimdFormat, AimdStats};
+use super::util::frame_on_prev_sites;
 use ferro_core::units::{convert_pressure, PressureUnit};
 
 /// True when `needle` appears as a contiguous run of the whitespace-separated
@@ -318,10 +319,9 @@ fn finish(
         stats.n_incomplete += 1;
         return;
     }
-    let mut frame = Frame::with_cell(Cell::from_matrix(cell), [true; 3]);
-    for (i, sym) in elements.iter().enumerate() {
-        frame.add_atom(Atom::new(sym.clone(), p.positions[i]));
-    }
+    let mut frame = frame_on_prev_sites(traj.frames.last(), elements.iter().map(|e| (e.as_str(), None)), p.positions);
+    frame.cell = Some(Cell::from_matrix(cell));
+    frame.pbc = [true; 3];
     frame.set_forces(Some(p.forces)).expect("one force per atom, checked above");
     frame.energy = Some(energy);
     frame.temperature = p.temperature;

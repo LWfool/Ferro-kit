@@ -13,6 +13,29 @@ pub(crate) fn first_non_finite(frame: &ferro_core::Frame) -> Option<usize> {
     frame.positions().iter().position(|p| !p.iter().all(|x| x.is_finite()))
 }
 
+/// A frame of `atoms` (`(element, label)`, in order) at `positions`, one per atom. When
+/// `prev` (the frame read before) holds the same atoms, the frame shares its site table
+/// and no `String` is allocated; otherwise the table is built. Every other field is left
+/// for the caller. Multi-frame readers used to build the table every frame only for
+/// `Trajectory::add_frame` to drop it (review 2026-12-10 F2-1).
+pub(crate) fn frame_on_prev_sites<'a>(
+    prev: Option<&ferro_core::Frame>,
+    atoms: impl ExactSizeIterator<Item = (&'a str, Option<&'a str>)> + Clone,
+    positions: Vec<nalgebra::Vector3<f64>>,
+) -> ferro_core::Frame {
+    if let Some(prev) = prev.filter(|p| p.has_sites(atoms.clone())) {
+        return ferro_core::Frame::on_sites_of(prev, positions).expect("the caller gives one position per atom");
+    }
+    assert_eq!(atoms.len(), positions.len(), "the caller gives one position per atom");
+    let mut frame = ferro_core::Frame::new();
+    frame.set_atoms(atoms.zip(positions).map(|((element, label), p)| {
+        let mut atom = ferro_core::Atom::new(element, p);
+        atom.label = label.map(str::to_string);
+        atom
+    }));
+    frame
+}
+
 /// Refuses the first frame holding a `nan` / `inf` coordinate, naming the frame and atom
 /// (both 0-based). Program outputs drop such a frame instead (`read_aimd_as`).
 pub(crate) fn check_finite<'a>(
@@ -198,6 +221,26 @@ pub(crate) fn parse_fortran_float(tok: &str) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_frame_takes_the_previous_site_table_only_when_its_atoms_are_the_same() {
+        use nalgebra::Vector3;
+        let p = |n: usize| vec![Vector3::new(1.0, 2.0, 3.0); n];
+        let atoms = [("O", Some("O_b")), ("P", None)];
+        let first = frame_on_prev_sites(None, atoms.into_iter(), p(2));
+        assert_eq!((first.element(0), first.atom(0).label, first.atom(1).label), ("O", Some("O_b"), None));
+        assert_eq!(first.positions(), p(2).as_slice());
+
+        let same = frame_on_prev_sites(Some(&first), atoms.into_iter(), p(2));
+        assert!(same.shares_sites_with(&first));
+        for other in [[("O", None), ("P", None)], [("P", None), ("O", Some("O_b"))]] {
+            let f = frame_on_prev_sites(Some(&first), other.into_iter(), p(2));
+            assert!(!f.shares_sites_with(&first), "{other:?}");
+            assert_eq!((f.element(0), f.atom(0).label), other[0], "built from its own atoms");
+        }
+        let longer = frame_on_prev_sites(Some(&first), [("O", Some("O_b")), ("P", None), ("P", None)].into_iter(), p(3));
+        assert_eq!(longer.n_atoms(), 3);
+    }
 
     /// `FE` / `fe` would be a second element next to `Fe` in the formats that keep the element
     /// as written; labels in symbol case still pass (review 2026-11-22 D2-2)
