@@ -192,6 +192,29 @@ command line alike; regenerate it rather than migrating it.
 - A QE input named `.qein` is recognised, as `.in` and `.qe` are.
 - `ferro-py job` and `ferro-py conv` take `--format-in FMT` too, with the same names.
 
+### Code review fixes (2026-12-10)
+
+- `ferro build box` with a formula not in the compound database (`Ca3(PO4)2`) gives the same box
+  for the same `--seed` on every run; its molar mass could differ in the last bit from run to run,
+  and with it every position. A box built that way before may differ from today's with the same seed.
+- `ferro dataset merge --mode by-source` refuses an `x.valid` / `x.test` left in `-o` by an earlier
+  split beside the `x.train` it writes, whatever `--overwrite` says, as `--mode shuffle` does: they
+  held frames of the new train.
+- An argument that is not UTF-8 (a Latin-1 file name on Linux) is an input like any other: it used
+  to stop ferro with a panic and exit code 101.
+- Writing a cube file (every `ferro map` command) reports an error of its last write (a full disk);
+  it used to leave a truncated file with exit code 0.
+- CP2K MD output: a stress block cut short is an incomplete step whatever follows it; the
+  coordinate row of an yttrium atom (`Y ...`) was read as its missing third row.
+- A VASP OUTCAR concatenated after an interrupted run: the step after the half-written step at
+  the splice is read; it could lose its first lines to the cut block and be dropped as unconverged.
+- `ferro traj rotcorr --vector bond` with centre and neighbour of one element (`-c O -n O`) counts
+  each bond once: `units` in `[inputs]` was twice the number of bonds. The curve is unchanged.
+- ferro-py `gr_pair`, `gr_all` and `msd` return their keys in one fixed order (`gr_all`: pairs in
+  the column order of `ferro traj gr`), so `pd.DataFrame(...)` gets the same columns every run.
+- ferro-py `read`, `write`, `read_output` and `write_table` take a `pathlib.Path` (any
+  `os.PathLike`); they took `str` only.
+
 ### Code review fixes (2026-11-22)
 
 - `ferro traj bondlife`: `c_int` is tail-corrected as in `gmx hbond -ac`,

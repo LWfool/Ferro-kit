@@ -3,16 +3,16 @@
 > 各命令的用法与输出列结构见 `docs/src/`；踩过的坑见 `issues.md`；
 > 本文件只记**现状**：什么已完成、代码在哪、验证到什么程度。
 
-## 测试总数：1082 个（全部通过，另 5 个 `#[ignore]`；clippy 零警告；2026-11-19 实数）；另 ferro-python 222 个 pytest
+## 测试总数：1188 个（全部通过，另 5 个 `#[ignore]`；clippy 零警告；2026-12-11 实数）；另 ferro-python 286 个 pytest
 
 | Crate | 测试数 |
 |---|---|
-| ferro-core | 82（另 1 个 ignore 的 doctest） |
-| ferro-io（lib 365 + 集成 4） | 369（另有 2 个 `#[ignore]`：296 MB OUTCAR + 19.7 MB vasprun 与 dpdata 对拍、`examples/qe/` 的 396 原子 QE 7.3.1 scf 与 GIPAW / pp.x 反例，需 `-- --ignored`；2026-10-17 复跑通过） |
-| ferro-structure | 88 |
-| ferro-analysis | 340（另 2 个 ignore 的 doctest） |
-| ferro-render | 32 |
-| ferro-cli（lib 128 + bin 7 + 集成 36） | 171 |
+| ferro-core | 91（另 1 个 ignore 的 doctest） |
+| ferro-io（lib 403 + 集成 4） | 407（另有 2 个 `#[ignore]`：296 MB OUTCAR + 19.7 MB vasprun 与 dpdata 对拍、`examples/qe/` 的 396 原子 QE 7.3.1 scf 与 GIPAW / pp.x 反例，需 `-- --ignored`；2026-10-17 复跑通过） |
+| ferro-structure | 91 |
+| ferro-analysis | 361（另 2 个 ignore 的 doctest） |
+| ferro-render | 36 |
+| ferro-cli（lib 145 + bin 8 + 集成 49） | 202 |
 
 版本号 **0.4.0**（workspace 统一；ferro-python 已同步；**2026-10-17 发版，tag `v0.4.0`**）。
 `rust-version = 1.89` 自 0.3.6 起声明（依赖树最高要求，nalgebra 0.35）。

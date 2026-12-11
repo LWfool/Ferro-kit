@@ -52,6 +52,8 @@ bader.md 没有的一条：`ChargeGrid` 不对外暴露 ndarray —— 存储用
 | QE aimd 模板 | 不设 `nosym` | SVR 热浴的随机速度破坏初始对称性，第 2 步 `checkallsym` 中止；aimd 模板加 `nosym = .true.` |
 | `maturin develop` | 无激活 venv/conda 时报错 | 用 `maturin build` + `pip install <wheel>`，或先激活环境 |
 | `plot/common.py::read` 保留 `file` 列原文 | `converters={"file": str}`：pandas 3 先做 NA 识别再调 converter，`NA` / `null` 照样成 NaN（pandas 2 下才有效，2026-11-19 在 3.1.1 上测试失败） | 该列另以 `dtype=str, keep_default_na=False` 读一遍覆盖；不对全表关 NA（数值列的字面 `NaN` 会成字符串） |
+| 返回 dict 的绑定 | 返回 `HashMap<String, _>` 让 PyO3 转 dict：键序每次调用都变，`pd.DataFrame(d)` 列序跟着变；改用 `BTreeMap` 又是字符串序（Ca 在 O 前），与 CLI 的列序不同 | 有序 `Vec<(键, 值)>` 经 `IntoPyDict` 建 dict；配对 / 元素按 `ferro_analysis::sorted_keys` / `canonical_cmp`（Z 序）排，与 CLI 产物一致；测试体系要选两种序不同的（O / P / Zn 两种序恰好相同，测不出）（2026-12-11，12-10 审查 F7-1） |
+| 收路径的绑定 | 参数写 `&str`：`ferro.read(Path(...))` 是 `TypeError` | 收 `PathBuf`，PyO3 经 `os.fspath` 提取，`str` 与任何 `os.PathLike` 都收（2026-12-11，F7-2） |
 | `lib.rs` 的 `pyerr` | `e.to_string()` 转 anyhow 错误 | 只剩最外层 context：`conv analyze` 的状态只写 `unreadable (parsing FILE)`，原因（`1 SCF not converged`）丢了。用 `format!("{e:#}")` 带出整条链（2026-10-17 修） |
 
 ## 依赖升级陷阱（2026-08-08）
