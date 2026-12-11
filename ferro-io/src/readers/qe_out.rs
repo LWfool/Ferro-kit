@@ -62,7 +62,7 @@ use ferro_core::units::{convert_length, LengthUnit, BOHR_TO_ANG, HARTREE_TO_EV};
 use ferro_core::{Cell, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 
-use super::aimd::{AimdFormat, AimdStats};
+use super::aimd::{extend_span, AimdFormat, AimdStats};
 use super::util::{element_from_label, frame_on_prev_sites};
 use std::collections::HashMap;
 
@@ -143,6 +143,15 @@ fn read_positions_card(
     lines: &[&str], i: usize, base: usize, nat: usize, cell: &Matrix3<f64>, alat_ang: f64,
 ) -> Result<Sites> {
     let (unit, _) = card_unit(lines[i]);
+    // The card's unit is resolved once, not per atom (review 2026-12-10 F2-8): a factor to Å,
+    // or None for crystal coordinates. An unknown unit is still reported at the first atom
+    let factor = match (LengthUnit::from_name(&unit), unit.as_str()) {
+        (Some(u), _) => Ok(Some(convert_length(1.0, u, LengthUnit::Angstrom))),
+        (None, "alat") => Ok(Some(alat_ang)),
+        (None, "crystal") => Ok(None),
+        (None, other) => Err(other),
+    };
+    let crystal = Cell::from_matrix(*cell);
     let mut out = Vec::with_capacity(nat);
     for k in 0..nat {
         let line = lines.get(i + 1 + k).copied().unwrap_or("");
@@ -150,12 +159,11 @@ fn read_positions_card(
         let (Some(label), Some(v)) = (it.next(), three_numbers(&mut it)) else {
             bail!("line {}: ATOMIC_POSITIONS has fewer than {nat} atoms", base + i + 2 + k);
         };
-        let pos = match (LengthUnit::from_name(&unit), unit.as_str()) {
-            (Some(u), _) => v * convert_length(1.0, u, LengthUnit::Angstrom),
-            (None, "alat") => v * alat_ang,
+        let pos = match factor {
+            Ok(Some(f)) => v * f,
             // The rows of M are the lattice vectors: r = s · M
-            (None, "crystal") => Cell::from_matrix(*cell).fractional_to_cartesian(v),
-            (None, other) => bail!("line {}: ATOMIC_POSITIONS in unit `{other}` is not supported", base + i + 1),
+            Ok(None) => crystal.fractional_to_cartesian(v),
+            Err(other) => bail!("line {}: ATOMIC_POSITIONS in unit `{other}` is not supported", base + i + 1),
         };
         out.push((label.to_string(), pos));
     }
@@ -384,7 +392,7 @@ impl Steps {
         self.next_step = step.map(|s| s + 1);
         // The span the file covers, every step numbered, as cp2k_md records it
         if let Some(step) = step {
-            self.first_last = Some((self.first_last.map_or(step, |(f, _)| f), step));
+            extend_span(&mut self.first_last, step);
         }
         let (nat, alat, cell, atoms) = self.header.as_mut().expect("the header is read at the first anchor");
         let (nat, alat) = (*nat, *alat);

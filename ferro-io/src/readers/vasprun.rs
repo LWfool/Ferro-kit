@@ -27,7 +27,7 @@ use nalgebra::{Matrix3, Vector3};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 
-use super::aimd::{AimdFormat, AimdStats};
+use super::aimd::{extend_span, AimdFormat, AimdStats};
 use super::util::frame_on_prev_sites;
 
 /// Where in the document the pull parser currently is.
@@ -158,8 +158,8 @@ fn parse_vasprun(input: impl std::io::BufRead) -> Result<(Trajectory, AimdStats)
             Ok(Event::End(e)) => {
                 let at = reader.buffer_position();
                 let name = utf8(e.name().into_inner(), at)?;
-                let text = std::mem::take(&mut st.text);
-                let text = text.trim();
+                let owned = std::mem::take(&mut st.text);
+                let text = owned.trim();
                 match name {
                     "atominfo" => st.in_atominfo = false,
                     "array" => st.in_atoms_array = false,
@@ -186,14 +186,21 @@ fn parse_vasprun(input: impl std::io::BufRead) -> Result<(Trajectory, AimdStats)
                     "v" if st.in_calculation
                         && matches!(st.varray.as_deref(), Some("basis" | "positions" | "forces" | "stress")) =>
                     {
-                        let v = text.split_whitespace()
-                            .map(|x| number(x, "varray value", at))
-                            .collect::<Result<Vec<f64>>>()?;
-                        let [x, y, z] = v[..] else {
-                            bail!("near byte {at}: a <varray name=\"{}\"> row has {} values, not 3",
-                                  st.varray.as_deref().unwrap_or(""), v.len());
-                        };
-                        st.rows.push([x, y, z]);
+                        // Into a fixed row: every value is still parsed before the count is checked
+                        let mut row = [0.0; 3];
+                        let mut count = 0;
+                        for x in text.split_whitespace() {
+                            let v = number(x, "varray value", at)?;
+                            if let Some(slot) = row.get_mut(count) {
+                                *slot = v;
+                            }
+                            count += 1;
+                        }
+                        if count != 3 {
+                            bail!("near byte {at}: a <varray name=\"{}\"> row has {count} values, not 3",
+                                  st.varray.as_deref().unwrap_or(""));
+                        }
+                        st.rows.push(row);
                     }
                     "scstep" => st.in_scstep = false,
                     "structure" => st.in_structure = false,
@@ -230,14 +237,15 @@ fn parse_vasprun(input: impl std::io::BufRead) -> Result<(Trajectory, AimdStats)
                         st.in_calculation = false;
                         stats.n_steps += 1;
                         let step = stats.n_steps as i64;
-                        stats.steps = Some(match stats.steps {
-                            None => (step, step),
-                            Some((lo, _)) => (lo, step),
-                        });
+                        extend_span(&mut stats.steps, step);
                         finish(&mut st, &mut traj, &mut stats);
                     }
                     _ => {}
                 }
+                // The emptied buffer goes back, its capacity kept for the next element
+                // (review 2026-12-10 F2-6)
+                st.text = owned;
+                st.text.clear();
                 buf.clear();
             }
             Ok(_) => buf.clear(),
@@ -252,7 +260,7 @@ fn parse_vasprun(input: impl std::io::BufRead) -> Result<(Trajectory, AimdStats)
         stats.n_steps += 1;
         stats.n_incomplete += 1;
         let step = stats.n_steps as i64;
-        stats.steps = Some((stats.steps.map_or(step, |(lo, _)| lo), step));
+        extend_span(&mut stats.steps, step);
     }
     Ok((traj, stats))
 }

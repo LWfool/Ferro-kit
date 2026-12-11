@@ -246,7 +246,7 @@ mod tests {
     /// as written; labels in symbol case still pass (review 2026-11-22 D2-2)
     #[test]
     fn an_element_out_of_symbol_case_is_refused_by_every_reader_that_keeps_it() {
-        use crate::testutil::{tmp_path, write_tmp};
+        use crate::testutil::{fresh_dir, write_tmp};
         for ok in ["Fe", "O", "Ow", "Fe1", "X", "X3", "O_b_P_P"] {
             check_symbol_case(ok).unwrap_or_else(|e| panic!("{ok}: {e}"));
         }
@@ -265,8 +265,7 @@ mod tests {
                 "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n1\nITEM: BOX BOUNDS pp pp pp\n0 5\n0 5\n0 5\n\
                  ITEM: ATOMS id type element x y z\n1 1 FE 0 0 0\n"), Some(crate::LammpsUnits::Metal)).unwrap_err(),
             {
-                let d = tmp_path("case_deepmd");
-                let _ = std::fs::remove_dir_all(&d);
+                let d = fresh_dir("case_deepmd");
                 std::fs::create_dir_all(d.join("set.000")).unwrap();
                 std::fs::write(d.join("type.raw"), "0\n").unwrap();
                 std::fs::write(d.join("type_map.raw"), "FE\n").unwrap();
@@ -284,7 +283,7 @@ mod tests {
     /// and names dpdata's `TYPE_n` placeholder (review of 30a3cd6)
     #[test]
     fn symbol_case_spares_typelabels_and_unused_types() {
-        use crate::testutil::{tmp_path, write_tmp};
+        use crate::testutil::{fresh_dir, write_tmp};
         let head = "ITEM: TIMESTEP\n0\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS pp pp pp\n0 5\n0 5\n0 5\n";
         let t = crate::readers::read_lammps_dump(&write_tmp("tl.dump", &format!(
             "{head}ITEM: ATOMS id type typelabel x y z\n1 1 c3 0 0 0\n2 2 hc 1 0 0\n")),
@@ -296,8 +295,7 @@ mod tests {
         assert!(format!("{e:#}").contains("atom line 2 of 2") && format!("{e:#}").contains("write \"Fe2\""), "{e:#}");
 
         let deepmd = |name: &str, map: &str| {
-            let d = tmp_path(name);
-            let _ = std::fs::remove_dir_all(&d);
+            let d = fresh_dir(name);
             std::fs::create_dir_all(d.join("set.000")).unwrap();
             std::fs::write(d.join("type.raw"), "1\n").unwrap();
             std::fs::write(d.join("type_map.raw"), map).unwrap();

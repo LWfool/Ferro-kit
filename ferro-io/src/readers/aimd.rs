@@ -151,6 +151,12 @@ fn run_type(head: &str) -> Option<String> {
 /// How far [`sniff`] reads looking for CP2K's run type.
 const SNIFF_MAX_LINES: usize = 5000;
 
+/// Takes `step` as the last step of the span a file covers, and as the first when the span
+/// is still empty ([`AimdStats::steps`]). The four AIMD readers call this one.
+pub(crate) fn extend_span(span: &mut Option<(i64, i64)>, step: i64) {
+    *span = Some((span.map_or(step, |(first, _)| first), step));
+}
+
 /// Identifies an AIMD output file by its content, not by its name.
 ///
 /// Naming cannot carry this: VASP writes `OUTCAR` with no extension at all,
@@ -248,8 +254,10 @@ pub fn read_aimd_as(path: &Path, fmt: AimdFormat) -> Result<(Trajectory, AimdSta
             path.display(), stats.n_steps, stats.n_dropped(), stats.breakdown()
         );
     }
-    // One site table for a run of identical frames, as `read_as` leaves it; Python's
-    // `read_output` and `collect` come this way (review 2026-11-06 A8-2)
+    // The readers already share one table between identical neighbours as they read
+    // (review 2026-12-09 E2-18). This joins the frames `retain` above just made neighbours:
+    // two that a dropped frame used to separate may hold equal tables (review 2026-12-10
+    // F2-13). Python's `read_output` and `collect` come this way (review 2026-11-06 A8-2)
     traj.share_sites();
     Ok((traj, stats))
 }

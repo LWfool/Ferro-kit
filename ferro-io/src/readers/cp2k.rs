@@ -7,14 +7,18 @@ use anyhow::{bail, Context, Result};
 use crate::Notice;
 
 pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
-    let path_ = path.display();
     let content = super::util::read_text(path)?;
-    let traj = parse_cp2k(&content).with_context(|| format!("parsing {path_}"))?;
-    // A MIXED run has one &FORCE_EVAL per force field, but only MULTIPLE_SUBSYS T gives each
-    // its own &SUBSYS; the structure comes from the first one, which a note says rather than
-    // passing the others over. CP2K takes the master's (first of FORCE_EVAL_ORDER), so another
-    // master is refused rather than read wrong (review 2026-11-13 C1-15 and its review)
-    let stripped = strip_comments(&content);
+    parse_cp2k(&content).with_context(|| format!("parsing {}", path.display()))
+}
+
+/// The notes on the input's &SUBSYS sections, or an error when the one ferro reads is not
+/// the one CP2K uses.
+///
+/// A MIXED run has one &FORCE_EVAL per force field, but only MULTIPLE_SUBSYS T gives each
+/// its own &SUBSYS; the structure comes from the first one, which a note says rather than
+/// passing the others over. CP2K takes the master's (first of FORCE_EVAL_ORDER), so another
+/// master is refused rather than read wrong (review 2026-11-13 C1-15 and its review).
+fn subsys_notes(stripped: &[&str]) -> Result<Vec<Notice>> {
     let subsys: Vec<usize> = (0..stripped.len()).filter(|&i| stripped[i].eq_ignore_ascii_case("&subsys")).collect();
     let mut notes = Vec::new();
     if subsys.len() > 1 {
@@ -37,7 +41,7 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
         };
         if let Some(m) = master.filter(|&m| m != 1) {
             bail!(
-                "{path_}: FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master (listed first, or the one \
+                "FORCE_EVAL_ORDER makes &FORCE_EVAL {m} the master (listed first, or the one \
                  left out of a list one short), whose &SUBSYS CP2K uses; ferro reads only the first \
                  &SUBSYS, so put the master &FORCE_EVAL first"
             );
@@ -47,7 +51,7 @@ pub fn read_cp2k_inp(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
             subsys.len(), subsys[0] + 1
         )));
     }
-    Ok((traj, notes))
+    Ok(notes)
 }
 
 /// The lines trimmed and cut at the first `!` or `#`, one per input line
@@ -68,7 +72,9 @@ fn strip_comments(content: &str) -> Vec<&str> {
         .collect()
 }
 
-fn parse_cp2k(content: &str) -> Result<Trajectory> {
+/// The structure and the notes on it. The comments are stripped once, for both
+/// (review 2026-12-10 F2-15).
+fn parse_cp2k(content: &str) -> Result<(Trajectory, Vec<Notice>)> {
     let stripped = strip_comments(content);
 
     // ── Find &SUBSYS ──────────────────────────────────────────────────────────
@@ -228,7 +234,8 @@ fn parse_cp2k(content: &str) -> Result<Trajectory> {
         }
     }
 
-    Ok(Trajectory::from_frame(frame))
+    let notes = subsys_notes(&stripped)?;
+    Ok((Trajectory::from_frame(frame), notes))
 }
 
 /// `MULTIPLE_UNIT_CELL n1 n2 n3` at the top level of `section` (default 1 1 1);
@@ -516,9 +523,9 @@ mod tests {
     /// (review 2026-11-22 D2-3)
     #[test]
     fn a_kind_named_as_its_element_is_no_label() {
-        let water = parse_cp2k(WATER_INP).unwrap();
+        let water = parse_cp2k(WATER_INP).unwrap().0;
         assert!(water.frames[0].atoms().all(|a| a.label.is_none()));
-        let fe = parse_cp2k(FE_INP).unwrap();
+        let fe = parse_cp2k(FE_INP).unwrap().0;
         let labels: Vec<_> = fe.frames[0].atoms().map(|a| a.label.map(str::to_string)).collect();
         assert_eq!(labels, [Some("Fe1".to_string()), Some("Fe2".to_string())]);
     }
@@ -721,7 +728,7 @@ mod tests {
 
     /// 第 2 个 Si 的 x 坐标与 a1 的 y 分量
     fn x2_and_a1y(text: &str) -> (f64, f64) {
-        let f = parse_cp2k(text).unwrap_or_else(|e| panic!("{e:#}\n{text}"));
+        let f = parse_cp2k(text).unwrap_or_else(|e| panic!("{e:#}\n{text}")).0;
         (f.first().unwrap().atom(1).position.x, f.first().unwrap().cell.as_ref().unwrap().matrix[(0, 1)])
     }
 
@@ -770,13 +777,13 @@ mod tests {
     fn test_fifth_column_is_a_molecule_name_not_a_velocity() {
         // &COORD 第 5 列是分子名；速度在 &VELOCITY 段。此前第 5–7 列能解析成数就当速度
         let text = si(FCC, "", "1.0 1 2 3");
-        let f = parse_cp2k(&text).unwrap();
+        let f = parse_cp2k(&text).unwrap().0;
         assert!(f.first().unwrap().velocities().is_none());
     }
 
     #[test]
     fn test_periodic_keyword_sets_pbc() {
-        let pbc = |kw: &str| parse_cp2k(&si(&format!("{FCC}\n{kw}"), "", "1.0")).unwrap().frames[0].pbc;
+        let pbc = |kw: &str| parse_cp2k(&si(&format!("{FCC}\n{kw}"), "", "1.0")).unwrap().0.frames[0].pbc;
         assert_eq!(pbc(""), [true; 3], "缺省 XYZ");
         assert_eq!(pbc("PERIODIC XYZ"), [true; 3]);
         assert_eq!(pbc("PERIODIC xy"), [true, true, false]);
@@ -796,7 +803,7 @@ mod tests {
     fn test_multiple_unit_cell_replicates_as_cp2k_does() {
         let cell = "A 5.64 0 0\nB 0 5.64 0\nC 0 0 5.64\nMULTIPLE_UNIT_CELL 2 2 1";
         let unit = "SCALED\nNa 0 0 0\nCl 0.5 0 0";
-        let f = parse_cp2k(&muc_input(cell, unit, "MULTIPLE_UNIT_CELL 2 2 1")).unwrap().frames.remove(0);
+        let f = parse_cp2k(&muc_input(cell, unit, "MULTIPLE_UNIT_CELL 2 2 1")).unwrap().0.frames.remove(0);
         assert_eq!(f.cell.as_ref().unwrap().lengths(), [11.28, 11.28, 5.64]);
         // Blocks i inner, j outer: (0,0) (1,0) (0,1) (1,1); Na, Cl in order within each; SCALED is
         // relative to the unit cell
@@ -812,7 +819,7 @@ mod tests {
         // written; atom for atom the same as above
         let full: String = want.iter().enumerate()
             .map(|(n, (x, y))| format!("{} {x} {y} 0\n", if n % 2 == 0 { "Na" } else { "Cl" })).collect();
-        let g = parse_cp2k(&muc_input(cell, &full, "")).unwrap().frames.remove(0);
+        let g = parse_cp2k(&muc_input(cell, &full, "")).unwrap().0.frames.remove(0);
         assert_eq!(g.cell.as_ref().unwrap().matrix, f.cell.as_ref().unwrap().matrix);
         assert!(g.positions().iter().zip(f.positions()).all(|(p, q)| (p - q).norm() < 1e-12));
     }

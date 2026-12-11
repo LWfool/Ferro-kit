@@ -223,6 +223,9 @@ fn parse_atom_sites(block: &CifBlock, cell: &Cell) -> Result<AtomSites> {
     // Mg 0.5 / Fe 0.5）照写会变成两个重叠原子，空位（O 0.9）会多出 10% 的原子 ——
     // 密度、配位、喂给 QC 的结构都错，且没有任何症状。有序化怎么做是用户的物理判断
     let mut partial: Vec<(usize, String, f64)> = Vec::new();
+    // (Mᵀ)⁻¹ for Cartesian sites, inverted at the first one rather than per site (cell.rs's
+    // to_fractional_matrix; review 2026-12-10 F2-8); a singular cell is still an error there
+    let mut to_frac: Option<Matrix3<f64>> = None;
 
     for (k, row) in rows.iter().enumerate() {
         // Every row is full: the loop parser bails on a short last row
@@ -272,7 +275,11 @@ fn parse_atom_sites(block: &CifBlock, cell: &Cell) -> Result<AtomSites> {
                 num(iy, "_atom_site_Cartn_y")?,
                 num(iz, "_atom_site_Cartn_z")?,
             );
-            cell.cartesian_to_fractional(cart)?
+            let m = match to_frac {
+                Some(m) => m,
+                None => *to_frac.insert(cell.to_fractional_matrix()?),
+            };
+            m * cart
         } else {
             unreachable!("the ensure! above requires a full fract or cartn triple");
         };

@@ -345,6 +345,8 @@ mod tests {
         Trajectory { frames, metadata: Default::default() }
     }
 
+    /// A path that does not exist yet, so the writer creates the directory itself; not
+    /// `testutil::fresh_dir`, which leaves an empty one (review 2026-12-10 F2-16)
     fn scratch(name: &str) -> PathBuf {
         let d = crate::testutil::tmp_path(name);
         let _ = std::fs::remove_dir_all(&d);

@@ -1,6 +1,5 @@
 use std::path::Path;
 use crate::Notice;
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ferro_core::data::elements::by_symbol;
 use ferro_core::{Cell, Frame, Trajectory};
@@ -12,12 +11,156 @@ use anyhow::{bail, Context, Result};
 /// the line; its element is looked up in the site map when the frame is assembled.
 struct AtomRaw<'a> {
     id: usize,
-    raw: Cow<'a, str>,
+    name: AtomName<'a>,
     pos: Vector3<f64>,
     mass: Option<f64>,
     charge: Option<f64>,
     vel: Option<Vector3<f64>>,
     force: Option<Vector3<f64>>,
+}
+
+/// What names an atom: its element / typelabel field, or without either column its type
+/// number, the atom then being `X<type>`.
+#[derive(Clone, Copy)]
+enum AtomName<'a> {
+    Column(&'a str),
+    Type(usize),
+}
+
+/// Where an atom line's fields are, read once per frame from its `ITEM: ATOMS` header.
+struct Columns<'a> {
+    /// The header's column names, for messages; an atom line has at least this many fields
+    names: Vec<&'a str>,
+    id: Option<usize>,
+    type_no: Option<usize>,
+    /// The element column: only it is held to symbol case
+    element: Option<usize>,
+    /// The column naming the atoms: element, or typelabel without one
+    name: Option<usize>,
+    charge: Option<usize>,
+    mass: Option<usize>,
+    pos: [usize; 3],
+    /// Whether `pos` holds scaled (fractional) coordinates
+    scaled: bool,
+    vel: Option<[usize; 3]>,
+    force: Option<[usize; 3]>,
+}
+
+impl<'a> Columns<'a> {
+    /// Reads the `ITEM: ATOMS col1 col2 ...` header. Velocity / force columns need `units`.
+    fn from_header(header: &'a str, units: Option<LammpsUnits>) -> std::result::Result<Self, FrameError> {
+        let names: Vec<&str> = header
+            .trim_start_matches("ITEM: ATOMS")
+            .split_whitespace()
+            .collect();
+        let col: HashMap<&str, usize> = names.iter()
+            .enumerate()
+            .map(|(idx, &name)| (name, idx))
+            .collect();
+        let get = |name: &str| col.get(name).copied();
+
+        let dynamic: Vec<&str> = ["vx", "vy", "vz", "fx", "fy", "fz"].into_iter()
+            .filter(|c| col.contains_key(c))
+            .collect();
+        if units.is_none() && !dynamic.is_empty() {
+            return Err(FrameError::Invalid(format!(
+                "dump has velocity/force columns ({}) whose unit depends on the LAMMPS `units` \
+                 command, which this dump does not record (no ITEM: UNITS real|metal; LAMMPS writes \
+                 one with `dump_modify units yes`); give it explicitly \
+                 (CLI: --units real|metal, Python: units=\"real\"|\"metal\")",
+                dynamic.join(" ")
+            )));
+        }
+
+        // The coordinates are the first complete set of x > xs > xu > xsu (ASE's order); with
+        // none of the four complete there are no coordinates to read, an error rather than
+        // coordinates silently 0
+        let (pos, scaled) = [("x", "y", "z", false), ("xs", "ys", "zs", true),
+                             ("xu", "yu", "zu", false), ("xsu", "ysu", "zsu", true)]
+            .into_iter()
+            .find_map(|(a, b, c, s)| Some(([get(a)?, get(b)?, get(c)?], s)))
+            .ok_or_else(|| FrameError::Invalid(
+                "ITEM: ATOMS has no complete coordinate columns (x y z, xs ys zs, xu yu zu or xsu ysu zsu)".into()))?;
+        // Without any of these every atom used to become type 1, one element under --type-map
+        if ["type", "element", "typelabel"].iter().all(|c| !col.contains_key(c)) {
+            return Err(FrameError::Invalid(
+                "ITEM: ATOMS has no type, element or typelabel column, so nothing names the atoms' elements".into()));
+        }
+
+        let triple = |a, b, c| Some([get(a)?, get(b)?, get(c)?]);
+        Ok(Self {
+            id: get("id"),
+            type_no: get("type"),
+            element: get("element"),
+            name: get("element").or_else(|| get("typelabel")),
+            charge: get("q"),
+            mass: get("mass"),
+            pos,
+            scaled,
+            vel: triple("vx", "vy", "vz"),
+            force: triple("fx", "fy", "fz"),
+            names,
+        })
+    }
+}
+
+/// One atom line's fields as written: the caller names the atom, applies the units and
+/// restores scaled coordinates.
+struct AtomLine<'a> {
+    id: usize,
+    /// The element or typelabel field; None without either column
+    name: Option<&'a str>,
+    type_no: Option<usize>,
+    pos: Vector3<f64>,
+    charge: Option<f64>,
+    mass: Option<f64>,
+    vel: Option<Vector3<f64>>,
+    force: Option<Vector3<f64>>,
+}
+
+/// Parses atom line `k` (0-based) of `n`, split into `parts`. `fail` makes its error: a cut
+/// on the file's last line, a broken file anywhere else (see `parse_frame`).
+fn parse_atom_line<'a>(
+    parts: &[&'a str],
+    c: &Columns,
+    k: usize,
+    n: usize,
+    fail: impl Fn(String) -> FrameError,
+) -> std::result::Result<AtomLine<'a>, FrameError> {
+    if parts.len() < c.names.len() {
+        return Err(fail(format!(
+            "atom line {} of {n} has {} of {} columns",
+            k + 1, parts.len(), c.names.len()
+        )));
+    }
+    // A field that does not parse is an error naming it, not a "measured 0"
+    let bad = |i: usize| fail(format!("atom line {} of {n}: {} = '{}' is not a number",
+                                      k + 1, c.names[i], parts[i]));
+    let num = |i: usize| parts[i].parse::<f64>().map_err(|_| bad(i));
+    let int = |i: usize| parts[i].parse::<usize>().map_err(|_| bad(i));
+    let vec3 = |[cx, cy, cz]: [usize; 3]| -> std::result::Result<Vector3<f64>, FrameError> {
+        Ok(Vector3::new(num(cx)?, num(cy)?, num(cz)?))
+    };
+
+    let id = c.id.map(int).transpose()?.unwrap_or(0);
+    let type_no = c.type_no.map(int).transpose()?;
+    let pos = vec3(c.pos)?;
+    let charge = c.charge.map(num).transpose()?;
+    let mass = c.mass.map(num).transpose()?;
+    // A NaN mass would pass the comparison with the table's and read as it
+    if let Some(m) = mass.filter(|m| !m.is_finite()) {
+        return Err(fail(format!("atom line {} of {n}: mass = '{m}' is not a finite number", k + 1)));
+    }
+    Ok(AtomLine {
+        id,
+        name: c.name.map(|i| parts[i]),
+        type_no,
+        pos,
+        charge,
+        mass,
+        vel: c.vel.map(vec3).transpose()?,
+        force: c.force.map(vec3).transpose()?,
+    })
 }
 
 /// LAMMPS unit system for dump files.
@@ -329,44 +472,7 @@ fn parse_frame(
 
     // ITEM: ATOMS col1 col2 ...
     let ah = seek(bb + 4, "ITEM: ATOMS")?;
-
-    let col_names: Vec<&str> = lines[ah]
-        .trim_start_matches("ITEM: ATOMS")
-        .split_whitespace()
-        .collect();
-    let col: HashMap<&str, usize> = col_names.iter()
-        .enumerate()
-        .map(|(idx, &name)| (name, idx))
-        .collect();
-
-    let get_col = |name: &str| col.get(name).copied();
-
-    let dynamic: Vec<&str> = ["vx", "vy", "vz", "fx", "fy", "fz"].into_iter()
-        .filter(|c| col.contains_key(c))
-        .collect();
-    if units.is_none() && !dynamic.is_empty() {
-        return Err(FrameError::Invalid(format!(
-            "dump has velocity/force columns ({}) whose unit depends on the LAMMPS `units` \
-             command, which this dump does not record (no ITEM: UNITS real|metal; LAMMPS writes \
-             one with `dump_modify units yes`); give it explicitly \
-             (CLI: --units real|metal, Python: units=\"real\"|\"metal\")",
-            dynamic.join(" ")
-        )));
-    }
-
-    // 坐标列按 x > xs > xu > xsu 取第一组完整的（同 ASE 的优先级）；四组都不全就
-    // 没有坐标可读，报错而不是让坐标静默为 0
-    let (xyz, scaled) = [("x", "y", "z", false), ("xs", "ys", "zs", true),
-                         ("xu", "yu", "zu", false), ("xsu", "ysu", "zsu", true)]
-        .into_iter()
-        .find_map(|(a, b, c, s)| Some(([get_col(a)?, get_col(b)?, get_col(c)?], s)))
-        .ok_or_else(|| FrameError::Invalid(
-            "ITEM: ATOMS has no complete coordinate columns (x y z, xs ys zs, xu yu zu or xsu ysu zsu)".into()))?;
-    // Without any of these every atom used to become type 1, one element under --type-map
-    if ["type", "element", "typelabel"].iter().all(|c| !col.contains_key(c)) {
-        return Err(FrameError::Invalid(
-            "ITEM: ATOMS has no type, element or typelabel column, so nothing names the atoms' elements".into()));
-    }
+    let c = Columns::from_header(lines[ah], units)?;
 
     // Velocity: real Å/fs (internal), metal Å/ps. A velocity in Å/ps is per ps, so it becomes
     // Å/fs by the factor that turns 1 fs into ps (×1e-3). With units None a file with velocity or
@@ -383,20 +489,12 @@ fn parse_frame(
         _ => convert_energy(1.0, EnergyUnit::KcalPerMol, EnergyUnit::EV),
     };
 
-    // Column positions, looked up once per frame rather than once per atom line
-    let id_col = get_col("id");
-    let type_col = get_col("type");
-    let element_col = get_col("element");
-    let name_col = element_col.or_else(|| get_col("typelabel"));
-    let q_col = get_col("q");
-    let mass_col = get_col("mass");
-    let triple = |a, b, c| Some([get_col(a)?, get_col(b)?, get_col(c)?]);
-    let vel_cols = triple("vx", "vy", "vz");
-    let force_cols = triple("fx", "fy", "fz");
-
     let mut atoms_raw: Vec<AtomRaw> = Vec::new();
+    // `X<type>` for a dump without a name column, one string per type rather than one per
+    // atom (review 2026-12-10 F2-4)
+    let mut type_names: BTreeMap<usize, String> = BTreeMap::new();
     // One field buffer for the frame, refilled per atom line
-    let mut parts: Vec<&str> = Vec::with_capacity(col_names.len());
+    let mut parts: Vec<&str> = Vec::with_capacity(c.names.len());
 
     for k in 0..n {
         // 文件尾、下一个段头、空行都说明原子段没写完；列数不足是最后一行被截在中间
@@ -405,38 +503,26 @@ fn parse_frame(
             .ok_or_else(|| fail_at(ah + 1 + k, format!("only {k} of {n} atom lines")))?;
         parts.clear();
         parts.extend(line.split_whitespace());
-        // 截断只会切在文件最后一行（常切在数字中间）；别处的列数不足或坏字段是文件写错了
+        // A cut falls on the file's last line only (often mid-number); too few columns or a bad
+        // field anywhere else is a broken file
         let fail = |msg: String| fail_at(ah + 1 + k, msg);
-        if parts.len() < col_names.len() {
-            return Err(fail(format!(
-                "atom line {} of {n} has {} of {} columns",
-                k + 1, parts.len(), col_names.len()
-            )));
-        }
-        // 读不出来就报错并点名，不把「解析失败」伪装成「测到了 0」
-        let bad = |c: usize| fail(format!("atom line {} of {n}: {} = '{}' is not a number",
-                                          k + 1, col_names[c], parts[c]));
-        let num = |c: usize| parts[c].parse::<f64>().map_err(|_| bad(c));
-        let int = |c: usize| parts[c].parse::<usize>().map_err(|_| bad(c));
-        let vec3 = |[cx, cy, cz]: [usize; 3]| -> std::result::Result<Vector3<f64>, FrameError> {
-            Ok(Vector3::new(num(cx)?, num(cy)?, num(cz)?))
-        };
-
-        let atom_id = id_col.map(int).transpose()?.unwrap_or(0);
-        let tp = type_col.map(int).transpose()?;
+        let a = parse_atom_line(&parts, &c, k, n, fail)?;
 
         // The element column may hold a site-type label (`O_b_P_P`, `Zn_f`), split at the first
         // underscore into element + label; a plain symbol without one passes as is. Without an element column the
         // typelabel column (LAMMPS type labels, set by labelmap) is used, split the same way
-        let raw: Cow<str> = match name_col.and_then(|c| parts.get(c)) {
-            Some(&s) => Cow::Borrowed(s),
-            // The header check guarantees a type column when element and typelabel are absent
-            None => Cow::Owned(format!("X{}", tp.expect("a type column, checked with the header"))),
+        let (name, raw) = match a.name {
+            Some(s) => (AtomName::Column(s), s),
+            None => {
+                // The header check guarantees a type column when element and typelabel are absent
+                let t = a.type_no.expect("a type column, checked with the header");
+                (AtomName::Type(t), type_names.entry(t).or_insert_with(|| format!("X{t}")).as_str())
+            }
         };
         // Each distinct name is split and checked once; later atoms take the cached element,
         // looked up again when the frame is assembled rather than copied per atom
-        if !site_map.contains_key(raw.as_ref()) {
-            let element = match split_element_label(&raw) {
+        if !site_map.contains_key(raw) {
+            let element = match split_element_label(raw) {
                 LabelSplit::Plain(e) | LabelSplit::Split { element: e, .. } => e,
                 LabelSplit::Unknown(s) => {
                     unknown_prefixes.insert(s.to_string());
@@ -445,48 +531,39 @@ fn parse_frame(
             };
             // Only the element column is held to symbol case: a typelabel is a force-field type by
             // LAMMPS's definition (GAFF `c3`, OPLS `CT`) and reads as written
-            if element_col.is_some() {
+            if c.element.is_some() {
                 super::util::check_symbol_case(element)
-                    .map_err(|e| fail(format!("atom line {} of {n}: {e}", k + 1)))?;
+                    .map_err(|e| fail_at(ah + 1 + k, format!("atom line {} of {n}: {e}", k + 1)))?;
             }
             site_map.insert(raw.to_string(), element.to_string());
         }
 
-        let pos = if scaled {
-            cell.origin + cell.fractional_to_cartesian(vec3(xyz)?)
-        } else {
-            vec3(xyz)?
-        };
-
-        let charge = q_col.map(num).transpose()?;
+        let pos = if c.scaled { cell.origin + cell.fractional_to_cartesian(a.pos) } else { a.pos };
         // LAMMPS mass is g/mol, i.e. amu, under both real and metal. The table's own mass is
         // no explicit mass (as the QE reader), so a column ferro wrote for one isotope does not
         // turn every other atom explicit on read-back (review 2026-11-13 C2-4)
-        let mut mass = None;
-        if let Some(m) = mass_col.map(num).transpose()? {
-            // A NaN mass would pass the comparison and read as the table's mass
-            if !m.is_finite() {
-                return Err(fail(format!("atom line {} of {n}: mass = '{m}' is not a finite number", k + 1)));
-            }
-            let table = by_symbol(&site_map[raw.as_ref()]).map(|e| e.atomic_mass);
-            if table.is_none_or(|t| (t - m).abs() > crate::SAME_MASS_TOL) {
-                mass = Some(m);
-            }
-        }
+        let mass = a.mass.filter(|&m| {
+            let table = by_symbol(&site_map[raw]).map(|e| e.atomic_mass);
+            table.is_none_or(|t| (t - m).abs() > crate::SAME_MASS_TOL)
+        });
+        let vel = a.vel.map(|v| v * vscale);
+        let force = a.force.map(|f| f * fscale);
 
-        let vel = vel_cols.map(vec3).transpose()?.map(|v| v * vscale);
-        let force = force_cols.map(vec3).transpose()?.map(|f| f * fscale);
-
-        atoms_raw.push(AtomRaw { id: atom_id, raw, pos, mass, charge, vel, force });
+        atoms_raw.push(AtomRaw { id: a.id, name, pos, mass, charge: a.charge, vel, force });
     }
+
 
     // Sort by atom id
     atoms_raw.sort_by_key(|a| a.id);
 
     // A split name keeps the whole string as its label; a plain or unknown one has none
     let sites = atoms_raw.iter().map(|a| {
-        let element = site_map[a.raw.as_ref()].as_str();
-        (element, (element != a.raw.as_ref()).then_some(a.raw.as_ref()))
+        let raw = match a.name {
+            AtomName::Column(s) => s,
+            AtomName::Type(t) => type_names[&t].as_str(),
+        };
+        let element = site_map[raw].as_str();
+        (element, (element != raw).then_some(raw))
     });
     let mut frame = super::util::frame_on_prev_sites(prev, sites, atoms_raw.iter().map(|a| a.pos).collect());
     frame.cell = Some(cell);

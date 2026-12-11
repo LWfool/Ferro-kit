@@ -60,7 +60,7 @@
 use std::path::Path;
 use anyhow::{bail, Context, Result};
 use ferro_core::units::{convert_energy, convert_pressure, EnergyUnit, PressureUnit, BOHR_TO_ANG, HARTREE_TO_EV};
-use super::aimd::{AimdFormat, AimdStats};
+use super::aimd::{extend_span, AimdFormat, AimdStats};
 use ferro_core::{Cell, Trajectory};
 use super::util::frame_on_prev_sites;
 use nalgebra::{Matrix3, Vector3};
@@ -263,6 +263,68 @@ fn read_xyz_block<'a>(lines: &[&'a str], head: usize, n: usize) -> Option<(Vec<&
     Some((syms, vecs))
 }
 
+/// The cell from the first non-empty line after the force block: step, time, nine
+/// components, volume. None when the line is no such cell line (counted as no cell).
+fn read_cell_line(line: &str) -> Option<Matrix3<f64>> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    // The last field is the volume and the nine before it the cell; taken from the end, a
+    // column more or less in front does not matter
+    let ten = fields.get(fields.len().checked_sub(10)?..)?;
+    let m = ten.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>().ok()?;
+    // The volume must be positive and |det| of the nine: with &STRESS but not &CELL printed to
+    // stdout, the line after the force block is the 11-field stress line, and its last ten
+    // fields parse as well (it used to be read as a cell of a = 3010 Å, review 2026-11-13 C1-2).
+    // Written so that a NaN anywhere fails it too
+    let (h, volume) = (Matrix3::from_row_slice(&m[..9]), m[9]);
+    let det = h.determinant().abs();
+    (volume > 0.0 && (det - volume).abs() <= 1e-6 * volume).then_some(h)
+}
+
+/// Reads the stress tensor whose header is at `head`, in eV/Å³, from the rows before `end`.
+/// None when fewer than three rows are found.
+///
+/// cp2k_sp.rs keeps its own `read_stress`: the two readers share no unit handling or data
+/// extraction (user, 2026-09-22; decisions.md, review 2026-10-03 A-18), so the copies stay
+/// apart (R6) and each names the other.
+fn read_stress(lines: &[&str], head: usize, end: usize) -> Result<Option<Matrix3<f64>>> {
+    let unit = stress_unit(lines[head])?;
+    // Header rows (`STRESS| x y z`) and summary rows (`1/3 Trace`, `Determinant`) parse
+    // to no three floats and are skipped: how many header rows the block has does not matter
+    let mut t = Matrix3::zeros();
+    let mut row = 0usize;
+    for l in &lines[head + 1..(head + 12).min(end)] {
+        if row == 3 {
+            break;
+        }
+        // Rows begin with `STRESS|` in new releases and with the row label X/Y/Z up to 7.1.
+        // Both are taken, but a row must begin with one of the two: otherwise the eigenvector
+        // rows after the block (three floats) would be read as the matrix
+        let row_label = l
+            .split_whitespace()
+            .next()
+            .is_some_and(|t| matches!(t, "X" | "Y" | "Z" | "x" | "y" | "z"));
+        if !line_matches(l, tag::STRESS_ROW) && !row_label {
+            continue;
+        }
+        let f: Vec<&str> = l.split_whitespace().collect();
+        if f.len() < 4 {
+            continue;
+        }
+        // The last three: before them come `STRESS|` and the row label, however many columns
+        let vals: Option<Vec<f64>> = f[f.len() - 3..]
+            .iter()
+            .map(|x| x.parse::<f64>().ok())
+            .collect();
+        if let Some(v) = vals {
+            for (col, x) in v.iter().enumerate() {
+                t[(row, col)] = convert_pressure(*x, unit, PressureUnit::EVPerAng3);
+            }
+            row += 1;
+        }
+    }
+    Ok((row == 3).then_some(t))
+}
+
 /// What the steps parsed so far establish for the ones after them.
 #[derive(Default)]
 struct StepAcc {
@@ -281,20 +343,7 @@ struct StepAcc {
 /// by the anchors only, the backward scan took a run's initial stress for a step 1 that
 /// printed none, and the forward scan took the next run's initial configuration for
 /// VELOCITIES on stdout (review 2026-11-13 C1-8).
-fn parse_step(
-    lines: &[&str],
-    a: usize,
-    base: usize,
-    inis: &[usize],
-    converged: bool,
-    stats: &mut AimdStats,
-    acc: &mut StepAcc,
-) -> Result<()> {
-    if !converged {
-        stats.n_scf_failed += 1;
-        return Ok(());
-    }
-
+fn parse_step(lines: &[&str], a: usize, base: usize, inis: &[usize], stats: &mut AimdStats, acc: &mut StepAcc) -> Result<()> {
     // The first half of the step precedes the anchor, bounded by the previous anchor (window
     // line 0) or a later MD_INI, so that no other step's quantities are taken
     let lo = inis.iter().rev().find(|&&i| i < a).copied().unwrap_or(0);
@@ -373,45 +422,33 @@ fn parse_step(
     let cell_line = lines.iter().take(hi).skip(heads[1].0 + 2 + natoms).find(|l| !l.trim().is_empty());
     // A missing cell line is counted on its own (review A-17): it is mostly &CELL not printed
     // to __STD_OUT__, which a report lumping it into incomplete could not say
-    let Some(cell_fields) = cell_line.map(|l| l.split_whitespace().collect::<Vec<_>>()) else {
+    let Some(h) = cell_line.and_then(|l| read_cell_line(l)) else {
         stats.n_no_cell += 1;
         return Ok(());
     };
-    // The last field is the volume and the nine before it the cell; taken from the end, a
-    // column more or less in front does not matter
-    if cell_fields.len() < 10 {
-        stats.n_no_cell += 1;
-        return Ok(());
-    }
-    let ten = &cell_fields[cell_fields.len() - 10..];
-    let Ok(m) = ten.iter().map(|s| s.parse::<f64>()).collect::<Result<Vec<f64>, _>>() else {
-        stats.n_no_cell += 1;
-        return Ok(());
-    };
-    // The volume must be positive and |det| of the nine: with &STRESS but not &CELL printed to
-    // stdout, the line after the force block is the 11-field stress line, and its last ten
-    // fields parse as well (it used to be read as a cell of a = 3010 Å, review 2026-11-13 C1-2).
-    // Written as `!(.. <= ..)` so that a NaN anywhere fails it too
-    let (h, volume) = (Matrix3::from_row_slice(&m[..9]), m[9]);
-    let det = h.determinant().abs();
-    if !(volume > 0.0 && (det - volume).abs() <= 1e-6 * volume) {
-        stats.n_no_cell += 1;
-        return Ok(());
-    }
 
-    // 组成必须与首帧一致；不一致多半是块错位而非体系真变了
-    let mut comp = c_syms.clone();
-    comp.sort();
-    let mut fcomp = f_syms;
-    fcomp.sort();
-    // The force block is checked against the coordinates on the first frame too, which
-    // used to only set the reference (review 2026-10-30 A1-L10)
-    if fcomp != comp || acc.ref_comp.as_ref().is_some_and(|r| *r != comp) {
+    // The composition must be the first frame's: another one is mostly a misplaced block,
+    // not a system that changed. The force block lists the atoms in the coordinates' order, so the two are compared in
+    // order: compared sorted, a block with rows swapped passed and each force went to another
+    // atom (review 2026-12-10 F2-5). It is checked on the first frame too, which used to only
+    // set the reference (review 2026-10-30 A1-L10). Against the first frame the composition is
+    // what must match, in any order; in order first, the common case, which needs no sort
+    let other_composition = |r: &[String]| {
+        if r.iter().map(String::as_str).eq(c_syms.iter().copied()) {
+            return false;
+        }
+        let mut r: Vec<&str> = r.iter().map(String::as_str).collect();
+        let mut c = c_syms.clone();
+        r.sort_unstable();
+        c.sort_unstable();
+        r != c
+    };
+    if f_syms != c_syms || acc.ref_comp.as_deref().is_some_and(other_composition) {
         stats.n_bad_composition += 1;
         return Ok(());
     }
     if acc.ref_comp.is_none() {
-        acc.ref_comp = Some(comp.iter().map(|s| s.to_string()).collect());
+        acc.ref_comp = Some(c_syms.iter().map(|s| s.to_string()).collect());
     }
 
     // 块相对锚点的偏移在同一 ensemble 下是固定的；漂移说明有额外输出插入
@@ -422,53 +459,16 @@ fn parse_step(
         Some(_) => {}
     }
 
-    let stress = match stress_at {
-        Some(s) => {
-            let unit = stress_unit(lines[s])?;
-            // 表头行（`STRESS| x y z`）与摘要行（`1/3 Trace`、`Determinant`）
-            // 都解析不出三个浮点，于是自动被跳过 —— 不必知道块里有几行表头
-            let mut t = Matrix3::zeros();
-            let mut row = 0usize;
-            // Up to the anchor: past it, the coordinate row of an yttrium atom starts with
-            // the row label `Y` (review 2026-12-10 F2-G1)
-            for l in &lines[s + 1..(s + 12).min(a)] {
-                if row == 3 {
-                    break;
-                }
-                // 新格式行首是 `STRESS|`,<=7.1 行首直接是行标 X/Y/Z。
-                // 两种都收,但仍要求行首是这两者之一 —— 否则块后面的
-                // 特征向量行(三列浮点)会被当成矩阵行读进来
-                let row_label = l
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|t| matches!(t, "X" | "Y" | "Z" | "x" | "y" | "z"));
-                if !line_matches(l, tag::STRESS_ROW) && !row_label {
-                    continue;
-                }
-                let f: Vec<&str> = l.split_whitespace().collect();
-                if f.len() < 4 {
-                    continue;
-                }
-                // 取末尾三个：前面是 `STRESS|` 加行标，列数变了也不影响
-                let vals: Option<Vec<f64>> = f[f.len() - 3..]
-                    .iter()
-                    .map(|x| x.parse::<f64>().ok())
-                    .collect();
-                if let Some(v) = vals {
-                    for (col, x) in v.iter().enumerate() {
-                        t[(row, col)] = convert_pressure(*x, unit, PressureUnit::EVPerAng3);
-                    }
-                    row += 1;
-                }
-            }
-            // A header with fewer than three rows is a truncated block: the frame is
-            // incomplete, not a frame without stress (review 2026-10-30 A1-L11)
-            if row < 3 {
-                stats.n_incomplete += 1;
-                return Ok(());
-            }
-            Some(t)
+    // Up to the anchor: past it, the coordinate row of an yttrium atom starts with the row
+    // label `Y` (review 2026-12-10 F2-G1)
+    let stress = match stress_at.map(|s| read_stress(lines, s, a)).transpose()? {
+        // A header with fewer than three rows is a truncated block: the frame is
+        // incomplete, not a frame without stress (review 2026-10-30 A1-L11)
+        Some(None) => {
+            stats.n_incomplete += 1;
+            return Ok(());
         }
+        Some(t) => t,
         None => None,
     };
 
@@ -530,8 +530,12 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
         }
         if is(tag::FRAME) {
             if let Some((a, converged)) = pending.take() {
-                let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
-                parse_step(&view, a, base, &inis, converged, &mut stats, &mut acc)?;
+                if converged {
+                    let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
+                    parse_step(&view, a, base, &inis, &mut stats, &mut acc)?;
+                } else {
+                    stats.n_scf_failed += 1;
+                }
                 // The next step's window starts at this step's anchor
                 window.drain(..a);
                 base += a;
@@ -541,7 +545,7 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
             stats.n_steps += 1;
             // 行末是步号本身；解析不出就不记，锚点本身仍然有效
             if let Some(n) = w.last().and_then(|t| t.parse::<i64>().ok()) {
-                first_last = Some((first_last.map_or(n, |(f, _)| f), n));
+                extend_span(&mut first_last, n);
             }
             // SCF 收敛与否：锚点上方最近的那一行；没有 SCF 行可依时不因此丢帧
             // take(): a step without its own verdict line must not inherit this one
@@ -570,9 +574,13 @@ fn parse_cp2k_md_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(T
     }
     // 重启段数比初始化次数少一（第一次不是重启）
     stats.n_restarts = stats.n_restarts.saturating_sub(1);
-    if let Some((a, converged)) = pending {
-        let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
-        parse_step(&view, a, base, &inis, converged, &mut stats, &mut acc)?;
+    match pending {
+        Some((a, true)) => {
+            let view: Vec<&str> = window.iter().map(|l| l.as_str()).collect();
+            parse_step(&view, a, base, &inis, &mut stats, &mut acc)?;
+        }
+        Some((_, false)) => stats.n_scf_failed += 1,
+        None => {}
     }
     let mut traj = acc.traj;
     for f in &mut traj.frames {
@@ -851,6 +859,21 @@ mod tests {
         assert_eq!(MINI.matches(o_force).count(), 2);
         let text = MINI.replacen(o_force, " Al        -0.0100000000", 1);
         // frame 2 is unconverged, so with frame 1 refused nothing is left
+        let err = format!("{:#}", parse_cp2k_md(&text).unwrap_err());
+        assert!(err.contains("1 composition"), "{err}");
+    }
+
+    /// Review 2026-12-10 F2-5: the two blocks list the atoms in one order, so they are
+    /// compared in order. Compared sorted, a force block with its rows swapped passed, and
+    /// each force went to the other atom
+    #[test]
+    fn a_force_block_in_another_atom_order_is_refused() {
+        let rows = " Si         0.0100000000        0.0000000000        0.0000000000\n\
+                    \x20 O        -0.0100000000        0.0000000000        0.0000000000\n";
+        assert_eq!(MINI.matches(rows).count(), 2);
+        let swapped = " O          0.0100000000        0.0000000000        0.0000000000\n\
+                       \x20Si        -0.0100000000        0.0000000000        0.0000000000\n";
+        let text = MINI.replacen(rows, swapped, 1);
         let err = format!("{:#}", parse_cp2k_md(&text).unwrap_err());
         assert!(err.contains("1 composition"), "{err}");
     }

@@ -344,6 +344,10 @@ fn read_forces(lines: &[&str], head: usize, hi: usize) -> Result<Option<Vec<Vect
 /// before it. Both are accepted, but the row must begin with `STRESS|` or with
 /// the row label itself — the eigenvector rows that follow the block are three
 /// bare floats and would otherwise be read as the matrix.
+///
+/// cp2k_md.rs keeps its own `read_stress`: the two readers share no unit handling or data
+/// extraction (user, 2026-09-22; decisions.md, review 2026-10-03 A-18), so the copies stay
+/// apart (R6) and each names the other.
 fn read_stress(lines: &[&str], head: usize, hi: usize) -> Result<Option<Matrix3<f64>>> {
     let unit = stress_unit(lines[head])?;
     let mut t = Matrix3::zeros();
