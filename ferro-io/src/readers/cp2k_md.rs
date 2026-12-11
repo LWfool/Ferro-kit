@@ -235,7 +235,8 @@ fn block_head(lines: &[&str], i: usize) -> Option<usize> {
         return None;
     }
     let first = i + 2;
-    if first + n > lines.len() {
+    // checked: a count past usize is no head, not an overflow (review 2026-12-10 F2-G1)
+    if first.checked_add(n)? > lines.len() {
         return None;
     }
     // 只验首尾两行；全部 n 行随后真正读取时才逐行解析，不在这里做两遍
@@ -248,7 +249,7 @@ fn block_head(lines: &[&str], i: usize) -> Option<usize> {
 /// `lines`) and vectors.
 fn read_xyz_block<'a>(lines: &[&'a str], head: usize, n: usize) -> Option<(Vec<&'a str>, Vec<Vector3<f64>>)> {
     let first = head + 2;
-    if first + n > lines.len() {
+    if first.checked_add(n)? > lines.len() {
         return None;
     }
     let mut syms = Vec::with_capacity(n);
@@ -325,10 +326,13 @@ fn parse_step(
         .find(|l| line_matches(l, tag::TEMPERATURE))
         .and_then(|l| l.split_whitespace().find_map(|t| t.parse::<f64>().ok()));
 
+    // The blocks end before `hi` too: a block read past a later MD_INI would take the next
+    // run's lines (review 2026-12-10 F2-G1)
+    let step = &lines[..hi];
     let mut heads: Vec<(usize, usize)> = Vec::new(); // (行号, 原子数)
     let mut i = a;
     while i < hi && heads.len() < 2 {
-        if let Some(n) = block_head(lines, i) {
+        if let Some(n) = block_head(step, i) {
             heads.push((i, n));
             i += n + 2;
         } else {
@@ -343,7 +347,7 @@ fn parse_step(
     // 第三个同构 xyz 块多半是 VELOCITIES 也打到了 __STD_OUT__（审查 A-17）。它若排在
     // 力块之前，上面取到的「第二块」就是速度，当力存而不报错。认不出哪块是力，整份报错
     while i < hi {
-        if block_head(lines, i) == Some(natoms) {
+        if block_head(step, i) == Some(natoms) {
             bail!(
                 "line {}: a third {natoms}-atom xyz block in the MD step at line {} — \
                  probably VELOCITIES printed to __STD_OUT__; ferro cannot tell which \
@@ -354,11 +358,11 @@ fn parse_step(
         i += 1;
     }
 
-    let Some((c_syms, coords)) = read_xyz_block(lines, heads[0].0, natoms) else {
+    let Some((c_syms, coords)) = read_xyz_block(step, heads[0].0, natoms) else {
         stats.n_incomplete += 1;
         return Ok(());
     };
-    let Some((f_syms, forces)) = read_xyz_block(lines, heads[1].0, natoms) else {
+    let Some((f_syms, forces)) = read_xyz_block(step, heads[1].0, natoms) else {
         stats.n_incomplete += 1;
         return Ok(());
     };
@@ -424,7 +428,9 @@ fn parse_step(
             // 都解析不出三个浮点，于是自动被跳过 —— 不必知道块里有几行表头
             let mut t = Matrix3::zeros();
             let mut row = 0usize;
-            for l in &lines[s + 1..(s + 12).min(lines.len())] {
+            // Up to the anchor: past it, the coordinate row of an yttrium atom starts with
+            // the row label `Y` (review 2026-12-10 F2-G1)
+            for l in &lines[s + 1..(s + 12).min(a)] {
                 if row == 3 {
                     break;
                 }
@@ -853,6 +859,32 @@ mod tests {
         assert_eq!(MINI.matches(z_row).count(), 2);
         let err = format!("{:#}", parse_cp2k_md(&MINI.replacen(z_row, "", 1)).unwrap_err());
         assert!(err.contains("1 incomplete"), "{err}");
+    }
+
+    /// A stress block cut short ends at its step's anchor: the coordinate row of an yttrium
+    /// atom after it starts with `Y`, the row label of releases <= 7.1, and was read as the
+    /// missing third row (review 2026-12-10 F2-G1)
+    #[test]
+    fn a_short_stress_block_takes_no_row_past_the_anchor() {
+        let z_row = " STRESS|      z        0.00000000000E+00   0.00000000000E+00   3.00000000000E+04\n";
+        let text = MINI.replacen(z_row, "", 1).replace(" Si ", "  Y ");
+        assert!(text.contains("\n  Y         0.0000000000"), "the replacement did not take");
+        let err = format!("{:#}", parse_cp2k_md(&text).unwrap_err());
+        assert!(err.contains("1 incomplete"), "{err}");
+    }
+
+    /// An atom count past usize in a step is no block head; `first + n` used to overflow
+    /// (review 2026-12-10 F2-G1)
+    #[test]
+    fn an_atom_count_past_usize_is_no_block_head() {
+        let anchor = " MD| Step number                                                               1\n";
+        let text = MINI.replacen(anchor, &format!("{anchor}{}\n", usize::MAX), 1);
+        assert_ne!(text, MINI);
+        let (traj, _) = parse_cp2k_md(&text).unwrap();
+        let (base, _) = parse_cp2k_md(MINI).unwrap();
+        assert_eq!(traj.n_frames(), base.n_frames());
+        let (f, b) = (&traj.frames[0], &base.frames[0]);
+        assert_eq!((f.positions(), f.forces(), f.stress, f.energy), (b.positions(), b.forces(), b.stress, b.energy));
     }
 
     /// Review 2026-11-06 A2-2: a step without its `ENERGY|` line is incomplete, as in the
