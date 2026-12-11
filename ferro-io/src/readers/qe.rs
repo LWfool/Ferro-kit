@@ -241,7 +241,11 @@ fn parse_namelists(lines: &[&str]) -> Result<Vec<(Namelist, std::ops::RangeInclu
     while i < lines.len() {
         let Some(rest) = lines[i].trim().strip_prefix('&') else { i += 1; continue };
         let first_idx = i;
-        let (name, first) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        // The name is a Fortran name: it ends at the first other char, so `&ELECTRONS/` is
+        // the name ELECTRONS closed at once, not a name `ELECTRONS/` with its `/` still to
+        // find (review 2026-12-10 F2-G5)
+        let (name, first) = rest.split_at(
+            rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len()));
         let first_line = i + 1;
         let mut body = first.to_string();
         let end = loop {
@@ -585,6 +589,13 @@ CELL_PARAMETERS {angstrom}
         // 写坏的值报错
         let e = fe("  ibrav=0, nat=two, ntyp=1\n").unwrap_err();
         assert!(format!("{e:#}").contains("invalid nat"), "{e:#}");
+    }
+
+    #[test]
+    fn a_namelist_closed_right_after_its_name_is_empty() {
+        let parts = parse_qe_input_parts("&CONTROL/\n&SYSTEM\n ibrav=0 /\n&ELECTRONS/\nK_POINTS gamma\n").unwrap();
+        let names: Vec<_> = parts.namelists.iter().map(|n| (n.name.as_str(), n.entries.len())).collect();
+        assert_eq!(names, [("control", 0), ("system", 1), ("electrons", 0)]);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::util::capitalize_symbol;
 
 /// Reads a PDB file, multi-model (MODEL / ENDMDL records), returning what the reader
 /// noticed: a `CRYST1` placeholder taken as no
-/// cell, and a last MODEL with no `ENDMDL` or last END-split block with no `END`
+/// cell, and a MODEL with no `ENDMDL` or last END-split block with no `END`
 /// (kept when it has the atom count of the frame before it, dropped otherwise).
 ///
 /// A frame ends at `ENDMDL` or at `END`: CP2K and VMD write trajectories as blocks
@@ -27,12 +27,6 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
     let mut open_model: Option<usize> = None; // line of an open MODEL, until its ENDMDL
     let mut frame_start = 0; // line the current frame starts on: its MODEL, or its first atom
     let mut cell: Option<Cell> = None;
-    let close = |frame: &mut Frame, cell: &Option<Cell>| {
-        if let Some(c) = cell {
-            frame.cell = Some(c.clone());
-            frame.pbc = [true; 3];
-        }
-    };
 
     let mut lines = lines.enumerate().peekable();
     while let Some((ln, line)) = lines.next() {
@@ -48,6 +42,15 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
                 }
             }
             "CRYST1" => {
+                // A model still open with atoms has lost its ENDMDL: it ends here, on its own
+                // cell, not on the next model's (review of F2-G4)
+                // Atoms first: a CRYST1 written after its MODEL (MODEL / CRYST1 / ATOM) must not
+                // take the model it opens (review of F2-G4)
+                if current.n_atoms() > 0
+                    && let Some(model_line) = open_model.take() {
+                    let frame = std::mem::replace(&mut current, Frame::new());
+                    end_without_endmdl(&mut traj, frame, &cell, model_line, false, &mut warnings);
+                }
                 cell = Some(parse_cryst1(&line).with_context(|| format!("line {}: {line:?}", ln + 1))?);
                 // PDB format: a structure not determined crystallographically carries the placeholder
                 // CRYST1 1 1 1 90 90 90 (MDAnalysis reads it as no cell too)
@@ -62,14 +65,21 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
                     cell = None;
                 }
             }
-            "MODEL" => open_model = Some(ln + 1),
-            "ENDMDL" | "END" => {
-                open_model = None;
-                // An END after MODEL … ENDMDL makes no extra frame
+            // A MODEL also ends the model before it when its ENDMDL is missing, as MDAnalysis
+            // splits frames at MODEL: the two used to run together into one frame of both
+            // models' atoms (review 2026-12-10 F2-G4). Such a model is held to the frame
+            // before, as a last one is below. An END after MODEL … ENDMDL makes no extra frame
+            "MODEL" | "ENDMDL" | "END" => {
+                let unclosed = std::mem::replace(&mut open_model, (tag.trim_end() == "MODEL").then_some(ln + 1));
                 if current.n_atoms() > 0 {
                     let mut frame = std::mem::replace(&mut current, Frame::new());
-                    close(&mut frame, &cell);
-                    traj.add_frame(frame);
+                    match unclosed.filter(|_| tag.trim_end() == "MODEL") {
+                        Some(model_line) => end_without_endmdl(&mut traj, frame, &cell, model_line, false, &mut warnings),
+                        None => {
+                            close(&mut frame, &cell);
+                            traj.add_frame(frame);
+                        }
+                    }
                 }
             }
             "ATOM" | "HETATM" => {
@@ -108,20 +118,9 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
                 }
                 warnings.push(Notice::warning(None, format!("last block (frame {k}) has no END; kept")));
             }
-            // A last MODEL with no ENDMDL: trusted only with the previous frame's atom count, otherwise
-            // most likely cut off
             Some(model_line) => {
-                let n = current.n_atoms();
-                match traj.frames.last().map(|f| f.n_atoms()) {
-                    Some(prev) if prev != n => {
-                        warnings.push(Notice::warning(Some(model_line), format!(
-                            "last MODEL (frame {k}) has no ENDMDL and \
-                             {n} atoms where the frame before has {prev}; dropped as incomplete")));
-                        return Ok((traj, warnings));
-                    }
-                    _ => warnings.push(Notice::warning(Some(model_line), format!(
-                        "last MODEL (frame {k}) has no ENDMDL; kept"))),
-                }
+                end_without_endmdl(&mut traj, current, &cell, model_line, true, &mut warnings);
+                return Ok((traj, warnings));
             }
         }
         close(&mut current, &cell);
@@ -133,6 +132,40 @@ fn parse_pdb_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
 
 /// 第 a..b 字节列（0 起、左闭右开），行短或落在多字节字符中间时为空串。PDB 是按列的
 /// ASCII 格式，非 ASCII 只会出现在不该出现的地方，空串让各字段自己报错或回落
+/// Gives `frame` the cell, periodic in all three directions, when there is one.
+fn close(frame: &mut Frame, cell: &Option<Cell>) {
+    if let Some(c) = cell {
+        frame.cell = Some(c.clone());
+        frame.pbc = [true; 3];
+    }
+}
+
+/// Ends a model whose `ENDMDL` is missing, at the next MODEL, the next CRYST1 or the end of
+/// the file (`last`). Trusted only with the atom count of the frame before it (or as the
+/// first frame), otherwise most likely cut off and dropped; a warning either way.
+fn end_without_endmdl(
+    traj: &mut Trajectory,
+    mut frame: Frame,
+    cell: &Option<Cell>,
+    model_line: usize,
+    last: bool,
+    warnings: &mut Vec<Notice>,
+) {
+    let k = traj.n_frames();
+    let which = if last { "last MODEL" } else { "MODEL" };
+    let n = frame.n_atoms();
+    if let Some(prev) = traj.frames.last().map(|f| f.n_atoms())
+        && prev != n {
+        warnings.push(Notice::warning(Some(model_line), format!(
+            "{which} (frame {k}) has no ENDMDL and {n} atoms where the frame before has {prev}; \
+             dropped as incomplete")));
+        return;
+    }
+    warnings.push(Notice::warning(Some(model_line), format!("{which} (frame {k}) has no ENDMDL; kept")));
+    close(&mut frame, cell);
+    traj.add_frame(frame);
+}
+
 fn col(line: &str, a: usize, b: usize) -> &str {
     line.get(a..b.min(line.len())).unwrap_or("")
 }
@@ -316,6 +349,35 @@ ENDMDL
         // A single MODEL with no ENDMDL: kept
         let (traj, _) = read_pdb(&write_tmp("test_noend_one.pdb", &format!("MODEL 1\n{C1}"))).unwrap();
         assert_eq!(traj.n_frames(), 1);
+    }
+
+    /// Review 2026-12-10 F2-G4: a MODEL whose model before it has no ENDMDL starts a new
+    /// frame, not more atoms of the old one; that model is held to the frame before, as a
+    /// last one is, and ends at the next CRYST1 so as to keep its own cell (review of F2-G4)
+    #[test]
+    fn a_model_without_endmdl_before_the_next_is_its_own_frame() {
+        let atoms = |traj: &Trajectory| traj.frames.iter().map(|f| f.n_atoms()).collect::<Vec<_>>();
+        let text = format!("MODEL 1\n{C1}{C2}MODEL 2\n{C1}{C2}ENDMDL\n");
+        let (traj, w) = read_pdb(&write_tmp("test_no_mid_endmdl.pdb", &text)).unwrap();
+        assert_eq!(atoms(&traj), [2, 2]);
+        assert!(w.len() == 1 && w[0].line == Some(1) && w[0].message.contains("MODEL (frame 0) has no ENDMDL; kept"), "{w:?}");
+        // Cut off before the next run: dropped, not a frame of half the atoms
+        let text = format!("MODEL 1\n{C1}{C2}ENDMDL\nMODEL 2\n{C1}MODEL 1\n{C1}{C2}ENDMDL\n");
+        let (traj, w) = read_pdb(&write_tmp("test_cut_mid_model.pdb", &text)).unwrap();
+        assert_eq!(atoms(&traj), [2, 2]);
+        assert!(w.len() == 1 && w[0].line == Some(5) && w[0].message.contains("dropped"), "{w:?}");
+        // Each model on the CRYST1 written before it (ASE's layout)
+        let cryst = |a: f64| format!("CRYST1{a:9.3}{a:9.3}{a:9.3}  90.00  90.00  90.00 P 1           1\n");
+        let text = format!("{}MODEL 1\n{C1}{C2}{}MODEL 2\n{C1}{C2}ENDMDL\n", cryst(10.0), cryst(12.0));
+        let (traj, _) = read_pdb(&write_tmp("test_no_endmdl_cells.pdb", &text)).unwrap();
+        let a: Vec<f64> = traj.frames.iter().map(|f| f.cell.as_ref().unwrap().lengths()[0]).collect();
+        assert!(a.len() == 2 && (a[0] - 10.0).abs() < 1e-9 && (a[1] - 12.0).abs() < 1e-9, "{a:?}");
+        // CRYST1 after its MODEL: the cut model is still caught, and named by its MODEL line
+        let model = |k: usize, atoms: &str, end: &str| format!("MODEL {k}\n{}{atoms}{end}", cryst(10.0));
+        let text = [model(1, &format!("{C1}{C2}"), "ENDMDL\n"), model(2, C1, ""), model(3, &format!("{C1}{C2}"), "ENDMDL\n")].concat();
+        let (traj, w) = read_pdb(&write_tmp("test_cryst1_after_model.pdb", &text)).unwrap();
+        assert_eq!(atoms(&traj), [2, 2]);
+        assert!(w.len() == 1 && w[0].line == Some(6) && w[0].message.contains("dropped"), "{w:?}");
     }
 
     /// CP2K / VMD trajectories close each block with END and have no MODEL records;

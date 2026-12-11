@@ -148,12 +148,19 @@ pub fn read_deepmd_npy(dir: &Path) -> Result<(Trajectory, Vec<Notice>)> {
                     bail!("{}: frame {k}: box.npy is all zeros, but there is no nopbc marker; \
                            a periodic cell cannot be zero", set.display());
                 }
-                let this = zero.first().copied().unwrap_or(false);
-                if zero.iter().any(|&z| z != this) || system_zero_box.is_some_and(|z| z != this) {
-                    bail!("{}: box.npy is all zeros on some frames and not on others", set.display());
+                // A set of 0 frames says nothing either way and decides nothing: it used to fix
+                // the system as "not zero" and refuse the zero box of the next set (review
+                // 2026-12-10 F2-G6)
+                match zero.first().copied() {
+                    Some(this) => {
+                        if zero.iter().any(|&z| z != this) || system_zero_box.is_some_and(|z| z != this) {
+                            bail!("{}: box.npy is all zeros on some frames and not on others", set.display());
+                        }
+                        system_zero_box = system_zero_box.or(Some(this));
+                        this
+                    }
+                    None => false,
                 }
-                system_zero_box = system_zero_box.or(Some(this));
-                this
             }
             None => false,
         };
@@ -460,6 +467,24 @@ mod tests {
         write_npy(d.join("set.000/box.npy"), &b).unwrap();
         let err = read_deepmd_npy(&d).unwrap_err().to_string();
         assert!(err.contains("all zeros on some frames"), "{err}");
+    }
+
+    /// Review 2026-12-10 F2-G6: a set of 0 frames says nothing about the box; it used to
+    /// fix the system as "not a zero box", and the zero box of the next set was refused
+    #[test]
+    fn an_empty_set_does_not_decide_the_zero_box() {
+        let d = scratch("ferro_dp_nopbc_empty_set");
+        write_deepmd_npy(&demo(), &d).unwrap();
+        std::fs::write(d.join("nopbc"), "").unwrap();
+        std::fs::remove_file(d.join("set.000/virial.npy")).unwrap();
+        write_npy(d.join("set.000/box.npy"), &Array2::<f64>::zeros((3, 9))).unwrap();
+        std::fs::rename(d.join("set.000"), d.join("set.001")).unwrap();
+        let coord: Array2<f64> = read_npy(d.join("set.001/coord.npy")).unwrap();
+        std::fs::create_dir(d.join("set.000")).unwrap();
+        write_npy(d.join("set.000/coord.npy"), &Array2::<f64>::zeros((0, coord.ncols()))).unwrap();
+        write_npy(d.join("set.000/box.npy"), &Array2::<f64>::zeros((0, 9))).unwrap();
+        let t = read_deepmd_npy(&d).unwrap().0;
+        assert!(t.n_frames() == 3 && t.frames.iter().all(|f| f.cell.is_none()));
     }
 
     /// dpdata writes float32 with `prec=np.float32`; the reader must widen rather than refuse.

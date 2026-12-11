@@ -383,12 +383,19 @@ fn parse_box(
         let mut lo = [0.0_f64; 3];
         let mut hi = [0.0_f64; 3];
         let mut tilt = [0.0_f64; 3]; // xy, xz, yz
+        // A header naming `xy xz yz` promises a tilt on every line: a missing one would read
+        // as 0, another cell (review 2026-12-10 F2-G3)
+        let triclinic = header.contains(&"xy");
 
         for dim in 0..3 {
             let vals = numbers(dim);
             if vals.len() < 2 {
                 return Err(fail_at(bb + 1 + dim,
                     format!("BOX BOUNDS line {} of 3 is missing or cut short", dim + 1)));
+            }
+            if triclinic && vals.len() < 3 {
+                return Err(fail_at(bb + 1 + dim,
+                    format!("BOX BOUNDS line {} of 3 has no tilt, but the header says xy xz yz", dim + 1)));
             }
             lo[dim] = vals[0];
             hi[dim] = vals[1];
@@ -1027,6 +1034,15 @@ ITEM: ATOMS id type element x y z
         }
     }
 
+    /// Review 2026-12-10 F2-G3: a header that says `xy xz yz` with a bounds line of two
+    /// numbers lost that tilt as 0, a different cell with no word said
+    #[test]
+    fn a_triclinic_bounds_line_without_its_tilt_is_an_error() {
+        let text = tri_dump("x y z", ["2.1 4.05 0.8", "10.25 7.125 3.5"]).replace("2 11.5 -1\n", "2 11.5\n");
+        let err = format!("{:#}", parse_traj(&text, Some(LammpsUnits::Real)).unwrap_err());
+        assert!(err.contains("BOX BOUNDS line 2 of 3") && err.contains("tilt"), "{err}");
+    }
+
     #[test]
     fn test_missing_coordinates_or_bad_fields_are_errors() {
         let err = |text: String| format!("{:#}", parse_traj(&text, Some(LammpsUnits::Real)).unwrap_err());
@@ -1095,7 +1111,11 @@ ITEM: ATOMS id type element x y z
     #[test]
     fn test_boundary_flags_set_pbc() {
         let with = |flags: &str| {
-            let text = DUMP_ORTHO.replace("ITEM: BOX BOUNDS pp pp pp", &format!("ITEM: BOX BOUNDS {flags}"));
+            let mut text = DUMP_ORTHO.replace("ITEM: BOX BOUNDS pp pp pp", &format!("ITEM: BOX BOUNDS {flags}"));
+            if flags.starts_with("xy") {
+                // A triclinic header has a tilt on every bounds line
+                text = text.replace("0 2.87\n", "0 2.87 0\n");
+            }
             parse_traj(&text, Some(LammpsUnits::Real)).unwrap().frames[0].pbc
         };
         assert_eq!(with("pp pp pp"), [true; 3]);
