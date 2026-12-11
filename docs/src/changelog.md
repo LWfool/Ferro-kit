@@ -216,6 +216,17 @@ command line alike; regenerate it rather than migrating it.
   `os.PathLike`); they took `str` only.
 - ferro-py `Trajectory` belongs to the `ferro` module (`type(t).__module__ == "ferro"`); it was
   `builtins`.
+- CP2K MD output: a frame whose force block lists the atoms in another order than its coordinate
+  block is dropped as a composition mismatch; compared sorted, it passed and each force went to
+  another atom.
+- CP2K input: the refusal of `FORCE_EVAL_ORDER` starts `parsing <path>:`, as the reader's other
+  errors do.
+- `--ncore 0` is a usage error (exit code 2); it ran on every core. `--last-n 0` says
+  ``expects a whole number >= 1, got `0` ``.
+- LAMMPS dump: a line with both a wrongly cased element and a number that does not parse reports
+  the number.
+- ferro-py `read_output`'s stats dict lists its keys by meaning (`format`, `version`,
+  `version_note`, `step_range`, `steps`, `kept`, then the drops); they were alphabetical.
 - Less memory, the same output: `ferro traj msd` / `vanhove` no longer hold an unwrapped copy of
   every selected atom's coordinates (peak about halved for all atoms); `ferro net --export-traj`
   labels each frame as it is classified (peak about halved); `ferro traj bondlife` keeps the
@@ -224,7 +235,8 @@ command line alike; regenerate it rather than migrating it.
   DeePMD) share the previous frame's atom table instead of building one per frame.
 - Rust library: ferro-structure's `apply_type_labels` is `ferro_core::Frame::set_labels`, taking
   the labels by value; `ferro_analysis::calc_network_typed` hands each frame and its types to a
-  callback and returns only the `NetworkResult`.
+  callback and returns only the `NetworkResult`; `ferro_io::write_numbered` takes its numbers as
+  `Option<&[usize]>`, `None` numbering the files by position.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

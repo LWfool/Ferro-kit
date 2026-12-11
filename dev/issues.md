@@ -10,6 +10,7 @@
 | `cube_density.rs` | 原子坐标放格点边界会导致归属歧义 | 测试中用格点中心 `(n + 0.5) / N * L` |
 | `cell.rs` | `wrap_position` 负数行为 | 用 `rem_euclid(1.0)`，不要用 `x - x.floor()`；但 `rem_euclid` 对 -1e-17 这类极小负数返回 1.0 本身（结果在 [0, 1]，不是 [0, 1)），要 `< 1` 的再钳一次（`box_builder::wrap_into`），格点下标用 `% n` 或 `.min(n - 1)`（10-30 审查 A4-M-4） |
 | 全局 | clippy snake_case | 变量名不能用单大写字母（如 `L`），改为 `box_len` 等 |
+| 全局（脚本插入新函数） | 按 `fn xxx(` 定位、把新函数插在它前面，新函数会落进 `xxx` 的 `///` 文档注释与签名之间，`xxx` 的文档被新函数抢走；`cargo build` / clippy 都不报（审查 2026-12-10 批 5a、5d 各犯一次，均由提交后审查发现） | 以文档注释的首行作锚点插入，插完 `grep -B` 看一眼新函数与邻居的注释归属 |
 
 | `cube_density/radius/jump/sdf.rs` | ndarray `Array3` 仍在内部使用（分析阶段） | 在 `CubeData` 构造点用 `.into_iter().collect()` 转为 `Vec<f64>`；不要对外暴露 Array3 |
 
