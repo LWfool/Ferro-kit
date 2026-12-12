@@ -20,7 +20,8 @@ use nalgebra::Vector3;
 use ndarray::Array3;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
-use super::util::{cube_from_grid, select_atoms};
+use super::util::{cube_from_grid, select_atoms, AvgFrame};
+use ferro_core::ChemError;
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -173,31 +174,100 @@ pub fn calc_cube_radius(
     traj: &Trajectory,
     params: &CubeRadiusParams,
 ) -> ferro_core::Result<CubeRadiusResult> {
-    params.validate()?;
-    let (nx, ny, nz) = (params.nx, params.ny, params.nz);
+    let mut acc = CubeRadiusAccumulator::new(params)?;
+    acc.push(&traj.frames)?;
+    acc.finish()
+}
 
-    // An empty trajectory is refused here too (check.rs)
-    let pcs = check::all_periodic_cells(traj, Some(("radius", params.radius)))?;
-    let ref_frame = &traj.frames[0];
-    let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");
-    let n_atoms = select_atoms(ref_frame, params.elements.as_deref())?.len();
+/// [`calc_cube_radius`] for frames that come one chunk at a time, such as a trajectory read
+/// frame by frame: `new`, then `push` every frame in order, then `finish`, which gives
+/// `calc_cube_radius`'s result to the bit (review 2026-12-10 F8-1, D2 step 2).
+pub struct CubeRadiusAccumulator {
+    params: CubeRadiusParams,
+    n_frames: usize,
+    /// The tightest frame and its bound, once a frame's minimum-image bound is below the
+    /// radius: the counting stops, and `finish` names it
+    exceeded: Option<(usize, f64)>,
+    /// Set from the first frame
+    state: Option<RadiusState>,
+}
 
-    // One count grid shared by every thread, frames taken one at a time: a grid per frame in
-    // flight (2 x the thread count, review of 386d77a) or per thread (review of 5ad19ad) ran a
-    // map near the voxel cap to tens of GB on many cores. The counts are whole numbers, so the
-    // order the threads add them in changes no bit of the product
-    let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
-    let n_frames = pairs.len();
-    let counts: Vec<AtomicU64> = (0..nx * ny * nz).map(|_| AtomicU64::new(0)).collect();
-    pairs.par_iter().for_each(|(f, pc)| process_frame(&counts, f, pc, params));
-    let data = Array3::from_shape_vec(
-        (nx, ny, nz),
-        counts.into_iter().map(|c| c.into_inner() as f64).collect(),
-    ).expect("one count per voxel");
+/// What a [`CubeRadiusAccumulator`] takes from its first frame, and its counts.
+struct RadiusState {
+    ref_cell: ferro_core::Cell,
+    /// Selected atoms of the first frame
+    n_atoms: usize,
+    /// One count grid shared by every thread, frames taken one at a time: a grid per frame in
+    /// flight (2 x the thread count, review of 386d77a) or per thread (review of 5ad19ad) ran a
+    /// map near the voxel cap to tens of GB on many cores. The counts are whole numbers, so the
+    /// order the threads add them in changes no bit of the product
+    counts: Vec<AtomicU64>,
+    avg: AvgFrame,
+}
 
-    let cube = cube_from_grid(traj, ref_cell, data);
+impl CubeRadiusAccumulator {
+    pub fn new(params: &CubeRadiusParams) -> ferro_core::Result<Self> {
+        params.validate()?;
+        Ok(Self { params: params.clone(), n_frames: 0, exceeded: None, state: None })
+    }
 
-    Ok(CubeRadiusResult { cube, n_frames, n_atoms, params: params.clone() })
+    /// Counts `frames`, the next ones in order. Each frame is checked as it comes, its errors
+    /// naming it by its number in the whole stream.
+    /// An error leaves the accumulator part-way through `frames`: drop it, push and finish no more.
+    pub fn push(&mut self, frames: &[Frame]) -> ferro_core::Result<()> {
+        let params = &self.params;
+        let mut pcs = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let k = self.n_frames;
+            let pc = check::periodic_cell_at(k, frame)?;
+            let st = match &mut self.state {
+                Some(st) => st,
+                None => {
+                    let n_atoms = select_atoms(frame, params.elements.as_deref())?.len();
+                    self.state.insert(RadiusState {
+                        ref_cell: frame.cell.clone().expect("periodic_cell_at: the frame has a cell"),
+                        n_atoms,
+                        counts: (0..params.nx * params.ny * params.nz).map(|_| AtomicU64::new(0)).collect(),
+                        avg: AvgFrame::default(),
+                    })
+                }
+            };
+            let bound = pc.mic_bound();
+            if params.radius > bound && self.exceeded.is_none_or(|(_, b)| bound < b) {
+                self.exceeded = Some((k, bound));
+            }
+            st.avg.push(frame);
+            pcs.push(pc);
+            self.n_frames += 1;
+        }
+        // Past the bound the counts are wrong, and finish refuses them
+        let (Some(st), None) = (&self.state, self.exceeded) else { return Ok(()) };
+        frames.par_iter().zip(&pcs).for_each(|(f, pc)| process_frame(&st.counts, f, pc, params));
+        Ok(())
+    }
+
+    /// The map of the frames pushed.
+    pub fn finish(self) -> ferro_core::Result<CubeRadiusResult> {
+        let Some(RadiusState { ref_cell, n_atoms, counts, avg }) = self.state else {
+            return Err(ChemError("trajectory is empty".into()));
+        };
+        let params = self.params;
+        if let Some((i, bound)) = self.exceeded {
+            // check::within_mic_bound's words, for the tightest frame as it names it
+            return Err(ChemError(format!(
+                "radius {:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell (frame {i})",
+                params.radius
+            )));
+        }
+        let data = Array3::from_shape_vec(
+            (params.nx, params.ny, params.nz),
+            counts.into_iter().map(|c| c.into_inner() as f64).collect(),
+        ).expect("one count per voxel");
+
+        let cube = cube_from_grid(avg, &ref_cell, data);
+
+        Ok(CubeRadiusResult { cube, n_frames: self.n_frames, n_atoms, params })
+    }
 }
 
 // ─── 测试 ────────────────────────────────────────────────────────────────────
@@ -401,6 +471,34 @@ mod tests {
         assert!(msg.contains("minimum-image bound 5.000"), "应点名上界，实际：{msg}");
         let params = CubeRadiusParams { radius: 5.0, ..params };
         assert!(calc_cube_radius(&cubic, &params).is_ok(), "恰好等于上界可以");
+    }
+
+    /// Pushed one frame at a time: the whole call's grid to the count, and a radius past a later
+    /// frame's bound names the tightest frame, as the whole check did (review 2026-12-10 D2 step 2)
+    #[test]
+    fn test_stream_matches_the_whole_call_and_names_the_tightest_frame() {
+        let mut traj = Trajectory::new();
+        for side in [12.0, 9.0, 11.0, 8.0, 10.0] {
+            let cell = Cell::from_lengths_angles(side, side, side, 90.0, 90.0, 90.0).unwrap();
+            let mut f = Frame::with_cell(cell, [true; 3]);
+            f.add_atom(Atom::new("Li", Vector3::new(1.1, 2.2, 0.4)));
+            traj.frames.push(f);
+        }
+        let push_each = |params: &CubeRadiusParams| {
+            let mut acc = CubeRadiusAccumulator::new(params).unwrap();
+            for f in &traj.frames {
+                acc.push(std::slice::from_ref(f)).unwrap();
+            }
+            acc.finish()
+        };
+        let params = CubeRadiusParams { nx: 10, ny: 10, nz: 10, radius: 2.9, ..Default::default() };
+        let whole = calc_cube_radius(&traj, &params).unwrap();
+        let got = push_each(&params).unwrap();
+        assert_eq!(got.cube.data, whole.cube.data);
+        assert_eq!(got.cube.frame.positions(), whole.cube.frame.positions());
+        let params = CubeRadiusParams { radius: 4.6, ..params };
+        let err = push_each(&params).err().unwrap().to_string();
+        assert!(err.contains("radius 4.600 Å exceeds the minimum-image bound 4.000 Å of the cell (frame 3)"), "{err}");
     }
 
     #[test]

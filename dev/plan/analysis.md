@@ -19,7 +19,9 @@
      审查指出），峰值 RSS 73 → 17 MB
    - ✅ net：`NetworkAccumulator`，组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；峰值 RSS 85 → 42 MB。
      **遗留**：`--export-traj` 仍把带标注的帧收齐再写（400 帧 327 MB），要改须给 ferro-io 一个逐帧追加的 writer
-   - map density / velocity / force / radius：`build_avg_frame` 改按帧序累加
+   - ✅ map density / velocity / force / radius：`CubeDensityAccumulator` / `CubeRadiusAccumulator`，参考结构
+     `build_avg_frame` 改为逐帧累加的 `util::AvgFrame`；峰值 RSS density 70 → 20 MB、radius 60 → 11 MB。
+     `map sdf` / `jump` 随挂起组仍整读（`AvgFrame::of`）
 3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子
 
 ferro-py 的 `read` 仍整读，不给 Python 逐帧接口（2026-12-12 用户定）。

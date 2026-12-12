@@ -1,5 +1,4 @@
-//! Helpers shared by several `md` analyses. `build_avg_frame` has a single caller
-//! (`cube_from_grid`) but is kept on its own for its tests.
+//! Helpers shared by several `md` analyses.
 
 use ferro_core::{ChemError, Result};
 use ferro_core::{Cell, CubeData, Frame, PeriodicCell, Trajectory};
@@ -130,7 +129,7 @@ pub(crate) fn selected_elements(frame: &Frame, indices: &[usize]) -> Vec<String>
 /// coordinates, so an unfolded reference would draw atoms outside the grid whenever a
 /// LAMMPS box has `lo ≠ 0` (659 of them in `tests/70Z30P00A_NVT_5`). Densities are
 /// unaffected.
-pub(crate) fn cube_from_grid(traj: &Trajectory, ref_cell: &Cell, data: Array3<f64>) -> CubeData {
+pub(crate) fn cube_from_grid(avg: AvgFrame, ref_cell: &Cell, data: Array3<f64>) -> CubeData {
     let [nx, ny, nz] = [data.dim().0, data.dim().1, data.dim().2];
     let m = ref_cell.matrix;
     let spacing = Matrix3::new(
@@ -138,7 +137,7 @@ pub(crate) fn cube_from_grid(traj: &Trajectory, ref_cell: &Cell, data: Array3<f6
         m[(1, 0)] / ny as f64, m[(1, 1)] / ny as f64, m[(1, 2)] / ny as f64,
         m[(2, 0)] / nz as f64, m[(2, 1)] / nz as f64, m[(2, 2)] / nz as f64,
     );
-    let mut frame = build_avg_frame(traj);
+    let mut frame = avg.frame();
     frame.wrap_all();
     // The grid's own buffer, not a copy of it (review 2026-12-10 F4-G5). Every caller builds
     // its grid with zeros / from_shape_vec, so memory order is the row-major order cubes keep
@@ -153,14 +152,18 @@ pub(crate) fn cube_from_grid(traj: &Trajectory, ref_cell: &Cell, data: Array3<f6
     }
 }
 
-/// Build a time-averaged representative frame for the cube file header.
+/// The time-averaged representative frame for the cube file header, summed frame by frame
+/// (`push` each frame in order, then `frame`), so a cube analysis reading its frames in
+/// chunks never holds the trajectory (review 2026-12-10 F8-1, D2 step 2).
 ///
 /// Frames whose atom count differs from the first frame are skipped rather than
 /// truncated — a changed count means the trajectory is not one system.
 ///
 /// Averaging happens in **unwrapped fractional coordinates**: an atom that crosses a
 /// periodic boundary has Cartesian components that jump between 0 and L, and averaging
-/// those puts it in the middle of the box.
+/// those puts it in the middle of the box. Unwrapping is relative to the *previous* frame,
+/// not the first, so an atom that drifts across several periodic images stays continuous —
+/// the same rule as [`unwrap_lattice`], applied while summing.
 ///
 /// Every frame is converted through the **reference frame's** cell, not its own.  That
 /// keeps this a pure bug fix: a fractional mean taken under one fixed matrix maps back to
@@ -169,24 +172,70 @@ pub(crate) fn cube_from_grid(traj: &Trajectory, ref_cell: &Cell, data: Array3<f6
 /// change what the average *means* under NPT — that is the open question recorded for
 /// `cube_density`'s reference-frame volume normalisation, and it is not settled here.
 ///
-/// The one caller, [`cube_from_grid`], serves the cube analyses, which refuse a frame without
-/// a 3-D periodic cell at their entry: the Cartesian-mean fallback for no cell and the one for
-/// a singular cell were unreachable (review 2026-11-06 A4-3). The cell is inverted once, not
-/// per atom; the products are the same, so the result is bit for bit as before.
-pub(crate) fn build_avg_frame(traj: &Trajectory) -> Frame {
-    let ref_f = traj.frames.first().expect("the cube analyses refuse an empty trajectory at their entry");
-    let n = ref_f.n_atoms();
-    let mut out = ref_f.clone();
-    let pc = PeriodicCell::of(ref_f).expect("the cube analyses check every frame's periodic cell");
+/// It serves the cube analyses, which refuse a frame without a 3-D periodic cell: the
+/// Cartesian-mean fallback for no cell and the one for a singular cell were unreachable
+/// (review 2026-11-06 A4-3). The cell is inverted once, not per atom; the products are the
+/// same, so the result is bit for bit as before.
+#[derive(Default)]
+pub(crate) struct AvgFrame {
+    /// The first frame and its cell
+    reference: Option<(Frame, PeriodicCell)>,
+    /// Per-atom sum of the unwrapped fractional coordinates under the reference cell
+    sum: Vec<Vector3<f64>>,
+    /// Each atom's unwrapped fractional coordinates in the last frame summed
+    prev: Vec<Vector3<f64>>,
+    n_summed: usize,
+}
 
-    // ref_f is one of them, so there is at least one
-    let frames: Vec<&Frame> = traj.frames.iter().filter(|f| f.n_atoms() == n).collect();
-    let inv_n = 1.0 / frames.len() as f64;
-    let sum = unwrapped_frac_sum(&frames, n, &pc);
-    for (p, s) in out.positions_mut().iter_mut().zip(sum.iter()) {
-        *p = pc.to_cartesian(s * inv_n);
+impl AvgFrame {
+    /// The average of every frame of `traj`.
+    pub(crate) fn of(traj: &Trajectory) -> Self {
+        let mut avg = Self::default();
+        for frame in &traj.frames {
+            avg.push(frame);
+        }
+        avg
     }
-    out
+
+    pub(crate) fn push(&mut self, frame: &Frame) {
+        let (reference, pc) = self.reference.get_or_insert_with(|| {
+            let pc = PeriodicCell::of(frame).expect("the cube analyses check every frame's periodic cell");
+            (frame.clone(), pc)
+        });
+        let n = reference.n_atoms();
+        if frame.n_atoms() != n {
+            return;
+        }
+        let first = self.n_summed == 0;
+        if first {
+            self.sum = vec![Vector3::<f64>::zeros(); n];
+            self.prev = Vec::with_capacity(n);
+        }
+        for (ai, atom) in frame.atoms().enumerate() {
+            let mut f = pc.to_fractional(atom.position);
+            if first {
+                self.prev.push(f);
+            } else {
+                for k in 0..3 {
+                    f[k] -= (f[k] - self.prev[ai][k]).round();
+                }
+                self.prev[ai] = f;
+            }
+            self.sum[ai] += f;
+        }
+        self.n_summed += 1;
+    }
+
+    /// The first frame with every atom at its mean position.
+    pub(crate) fn frame(self) -> Frame {
+        let (mut out, pc) = self.reference.expect("the cube analyses refuse an empty trajectory");
+        // The first frame is one of the frames summed, so there is at least one
+        let inv_n = 1.0 / self.n_summed as f64;
+        for (p, s) in out.positions_mut().iter_mut().zip(self.sum.iter()) {
+            *p = pc.to_cartesian(s * inv_n);
+        }
+        out
+    }
 }
 
 /// Continuous Cartesian series of atom `i`, written into `out` (`[axis][frame]`, each axis
@@ -233,7 +282,7 @@ pub(crate) fn unwrap_atom(traj: &Trajectory, cells: &[Option<PeriodicCell>], i: 
 /// ([`unwrap_atom`]), which is the correct one under NPT — `map jump` is suspended
 /// (`dev/plan/suspended.md`) and moves with its rewrite.
 ///
-/// [`unwrapped_frac_sum`] applies the same rule frame by frame while summing, so it never
+/// [`AvgFrame::push`] applies the same rule frame by frame while summing, so it never
 /// holds a whole series; it keeps its own loop for that reason.
 pub(crate) fn unwrap_lattice(frac: &mut [[f64; 3]]) {
     for i in 1..frac.len() {
@@ -242,31 +291,6 @@ pub(crate) fn unwrap_lattice(frac: &mut [[f64; 3]]) {
             *c -= (*c - *p).round();
         }
     }
-}
-
-/// Per-atom sum of the unwrapped fractional coordinates under `pc`.
-///
-/// Unwrapping is relative to the *previous* frame, not the first, so an atom that drifts
-/// across several periodic images stays continuous — the same rule as
-/// [`unwrap_lattice`], applied while summing.
-fn unwrapped_frac_sum(frames: &[&Frame], n: usize, pc: &PeriodicCell) -> Vec<Vector3<f64>> {
-    let mut sum = vec![Vector3::<f64>::zeros(); n];
-    let mut prev: Vec<Vector3<f64>> = Vec::with_capacity(n);
-    for (fi, frame) in frames.iter().enumerate() {
-        for (ai, atom) in frame.atoms().enumerate() {
-            let mut f = pc.to_fractional(atom.position);
-            if fi == 0 {
-                prev.push(f);
-            } else {
-                for k in 0..3 {
-                    f[k] -= (f[k] - prev[ai][k]).round();
-                }
-                prev[ai] = f;
-            }
-            sum[ai] += f;
-        }
-    }
-    sum
 }
 
 /// Simple-cubic `n`x`n`x`n` test crystal with lattice constant `a`; the element of site
@@ -336,7 +360,7 @@ mod tests {
         frame.add_atom(Atom::new("O", Vector3::new(9.0, 1.0, 1.0)));
         let mut traj = Trajectory::new();
         traj.frames.push(frame);
-        let cube = cube_from_grid(&traj, &cell, Array3::zeros((2, 4, 5)));
+        let cube = cube_from_grid(AvgFrame::of(&traj), &cell, Array3::zeros((2, 4, 5)));
         assert_eq!(cube.shape, [2, 4, 5]);
         let want = Matrix3::new(4.0, 0.0, 0.0, 0.5, 1.5, 0.0, 0.2, 0.2, 1.0);
         assert!((cube.spacing - want).norm() < 1e-12, "{}", cube.spacing);
@@ -371,7 +395,7 @@ mod tests {
 
     #[test]
     fn an_atom_crossing_the_boundary_does_not_average_to_the_box_centre() {
-        let avg = build_avg_frame(&boundary_crosser());
+        let avg = AvgFrame::of(&boundary_crosser()).frame();
         // 0.5 与 9.5 隔着 x = 0 这个面，最短路径的中点是 0（等价于 10），不是 5。
         // 直接对笛卡尔分量取平均会给出 5.0 —— 原子被放到了盒子正中央。
         let x = avg.positions()[0].x;
@@ -386,7 +410,7 @@ mod tests {
         odd.add_atom(Atom::new("O", Vector3::new(1.0, 1.0, 1.0)));
         odd.add_atom(Atom::new("O", Vector3::new(2.0, 2.0, 2.0)));
         traj.frames.push(odd);
-        let avg = build_avg_frame(&traj);
+        let avg = AvgFrame::of(&traj).frame();
         assert_eq!(avg.n_atoms(), 1);
         let x = avg.positions()[0].x;
         assert!(x.abs() < 1e-10 || (x - 10.0).abs() < 1e-10, "got x = {x}");

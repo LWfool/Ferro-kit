@@ -19,7 +19,7 @@ use ferro_core::{CubeData, Trajectory};
 use nalgebra::{Matrix3, Vector3};
 use ndarray::Array3;
 use rayon::prelude::*;
-use super::util::{cube_from_grid, select_atoms, unwrap_lattice};
+use super::util::{cube_from_grid, select_atoms, unwrap_lattice, AvgFrame};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -210,7 +210,7 @@ pub fn calc_cube_jump(
             |(mut a, ja), (b, jb)| { a += &b; (a, ja + jb) },
         );
 
-    let cube = cube_from_grid(traj, ref_cell, data);
+    let cube = cube_from_grid(AvgFrame::of(traj), ref_cell, data);
 
     Ok(CubeJumpResult { cube, n_frames, n_atoms, n_jumps, params: params.clone() })
 }

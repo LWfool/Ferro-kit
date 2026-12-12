@@ -333,6 +333,10 @@ command line alike; regenerate it rather than migrating it.
   writes them (327 MB for these 400 frames, 375 MB before). Rust library:
   `ferro_analysis::NetworkAccumulator` (`new`, `push`, `finish`); `shell_cutoffs` locates the
   first shells on a g(r) computed with `SHELL_GR_PARAMS`, what `first_shell_cutoffs` does in one call.
+- `ferro map density`, `velocity`, `force` and `radius` read frame by frame as well (same 400
+  frames: density 70 MB → 20 MB, radius 60 MB → 11 MB; the grid itself is still held); the cube
+  files are unchanged to the bit. `map sdf` still reads its input whole. Rust library:
+  `ferro_analysis::CubeDensityAccumulator` and `CubeRadiusAccumulator` (`new`, `push`, `finish`).
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

@@ -11,14 +11,14 @@
 use anyhow::{anyhow, Result};
 use clap::{Args, Subcommand};
 use ferro_analysis::{
-    calc_chg_sdf, calc_cluster_sdf, calc_cube_density, calc_cube_radius, ChgSdfParams,
-    ClusterSdfParams, CubeDensityParams, CubeMode, CubeRadiusParams,
+    calc_chg_sdf, calc_cluster_sdf, ChgSdfParams, ClusterSdfParams, CubeDensityAccumulator,
+    CubeDensityParams, CubeMode, CubeRadiusAccumulator, CubeRadiusParams,
 };
 use ferro_core::Trajectory;
 use ferro_io::{read_cube_as_chg, write_cube};
 use std::path::PathBuf;
 
-use crate::args::common::CommonArgs;
+use crate::args::common::{CommonArgs, Frames};
 use crate::batch;
 
 #[derive(Subcommand, Debug)]
@@ -160,11 +160,24 @@ pub fn run(cmd: &MapCmd) -> Result<usize> {
 /// `map` has no type selection, so its `Output` carries no label; `body` gets the
 /// input's label for the file name. Not called `drive`: it sat beside `batch::drive`,
 /// whose closure and return differ (review 2026-12-09 E6-9).
+///
+/// Only `sdf` (suspended with its rewrite, `dev/plan/suspended.md`) reads its input whole;
+/// the grids read it frame by frame through [`each_input_frames`], its twin.
 fn each_input(
     common: &CommonArgs,
     body: impl Fn(&Trajectory, &str, &batch::Output) -> Result<()>,
 ) -> Result<usize> {
     let (_ok, failures, _) = batch::drive(common, None, |inp, traj, out| body(traj, &inp.label, out))?;
+    Ok(failures.len())
+}
+
+/// [`each_input`] with the input read frame by frame ([`batch::drive_frames`]), for the grids
+/// that sum frame by frame. Two helpers rather than one: they differ only in the line they wrap.
+fn each_input_frames(
+    common: &CommonArgs,
+    body: impl Fn(Frames, &str, &batch::Output) -> Result<()>,
+) -> Result<usize> {
+    let (_ok, failures, _) = batch::drive_frames(common, None, |inp, frames, out| body(frames, &inp.label, out))?;
     Ok(failures.len())
 }
 
@@ -181,8 +194,10 @@ fn run_grid(c: &GridCmd, mode: CubeMode, name: &str) -> Result<usize> {
     params.validate()?;
     // --elements is the selection segment, `all` without it, as in traj msd (review 2026-10-30 A5-M1)
     let selection = batch::set_label(c.grid.elements.as_ref())?;
-    each_input(&c.common, |traj, input, out| {
-        let result = calc_cube_density(traj, &params)?;
+    each_input_frames(&c.common, |mut frames, input, out| {
+        let mut acc = CubeDensityAccumulator::new(&params)?;
+        frames.chunks(|chunk| Ok(acc.push(chunk)?))?;
+        let result = acc.finish()?;
 
         let path = out.join(&batch::product_name(&[name, &selection, input], out.suffix.as_deref(), "cube"));
         crate::outpath::claim(&path);
@@ -206,8 +221,10 @@ fn run_radius(c: &RadiusCmd) -> Result<usize> {
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     params.validate()?;
     let selection = batch::set_label(c.grid.elements.as_ref())?;
-    each_input(&c.common, |traj, input, out| {
-        let result = calc_cube_radius(traj, &params)?;
+    each_input_frames(&c.common, |mut frames, input, out| {
+        let mut acc = CubeRadiusAccumulator::new(&params)?;
+        frames.chunks(|chunk| Ok(acc.push(chunk)?))?;
+        let result = acc.finish()?;
 
         let path = out.join(&batch::product_name(&["radius", &selection, input], out.suffix.as_deref(), "cube"));
         crate::outpath::claim(&path);

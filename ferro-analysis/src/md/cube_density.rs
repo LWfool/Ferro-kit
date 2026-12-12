@@ -21,7 +21,7 @@ use ferro_core::{CubeData, Frame, PeriodicCell, Trajectory};
 use nalgebra::Vector3;
 use ndarray::Array3;
 use std::collections::HashMap;
-use super::util::{cube_from_grid, par_map_in_order, select_atoms};
+use super::util::{cube_from_grid, par_map_in_order, select_atoms, AvgFrame};
 
 // ─── 参数 ────────────────────────────────────────────────────────────────────
 
@@ -142,58 +142,115 @@ pub fn calc_cube_density(
     traj: &Trajectory,
     params: &CubeDensityParams,
 ) -> ferro_core::Result<CubeDensityResult> {
-    params.validate()?;
-    let (nx, ny, nz) = (params.nx, params.ny, params.nz);
+    let mut acc = CubeDensityAccumulator::new(params)?;
+    acc.push(&traj.frames)?;
+    acc.finish()
+}
 
-    // An empty trajectory is refused here too (check.rs)
-    let pcs = check::all_periodic_cells(traj, None)?;
-    let ref_frame = &traj.frames[0];
-    let ref_cell = ref_frame.cell.as_ref().expect("every frame has a cell");
-    let n_atoms = select_atoms(ref_frame, params.elements.as_deref())?.len();
-    // The map is named as `ferro map <mode>` names it, not by the enum variant (review
-    // 2026-11-06 A4-14)
-    let missing = match params.mode {
-        CubeMode::Density => None,
-        CubeMode::Velocity => traj.frames.iter().position(|f| f.velocities().is_none()).map(|k| (k, "velocities", "velocity")),
-        CubeMode::Force => traj.frames.iter().position(|f| f.forces().is_none()).map(|k| (k, "forces", "force")),
-    };
-    if let Some((k, what, map)) = missing {
-        return Err(ChemError(format!(
-            "frame {k} has no {what}; a {map} map needs {what} in every frame"
-        )));
+/// [`calc_cube_density`] for frames that come one chunk at a time, such as a trajectory read
+/// frame by frame: `new`, then `push` every frame in order, then `finish`, which gives
+/// `calc_cube_density`'s result to the bit (review 2026-12-10 F8-1, D2 step 2).
+pub struct CubeDensityAccumulator {
+    params: CubeDensityParams,
+    n_frames: usize,
+    /// Set from the first frame
+    state: Option<DensityState>,
+}
+
+/// What a [`CubeDensityAccumulator`] takes from its first frame, and its sums.
+struct DensityState {
+    ref_cell: ferro_core::Cell,
+    /// Selected atoms of the first frame
+    n_atoms: usize,
+    count: Array3<f64>,
+    /// A density map reads no value_sum, so it holds no grid for one
+    value_sum: Option<Array3<f64>>,
+    avg: AvgFrame,
+}
+
+impl CubeDensityAccumulator {
+    pub fn new(params: &CubeDensityParams) -> ferro_core::Result<Self> {
+        params.validate()?;
+        Ok(Self { params: params.clone(), n_frames: 0, state: None })
     }
 
-    // Parallel over frames, summed in frame order
-    let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&pcs).collect();
-    let mut count = Array3::<f64>::zeros((nx, ny, nz));
-    // A density map reads no value_sum, so it holds no grid for one
-    let mut value_sum = (params.mode != CubeMode::Density).then(|| Array3::<f64>::zeros((nx, ny, nz)));
-    let n_frames = pairs.len();
-    par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params, nx, ny, nz), |voxels| {
-        for (v, (c, s)) in voxels {
-            count[v] += c;
-            if let Some(sum) = &mut value_sum {
-                sum[v] += s;
+    /// Adds `frames`, the next ones in order. Each frame is checked as it comes, its errors
+    /// naming it by its number in the whole stream.
+    /// An error leaves the accumulator part-way through `frames`: drop it, push and finish no more.
+    pub fn push(&mut self, frames: &[Frame]) -> ferro_core::Result<()> {
+        let params = &self.params;
+        let (nx, ny, nz) = (params.nx, params.ny, params.nz);
+        let mut pcs = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let k = self.n_frames;
+            let pc = check::periodic_cell_at(k, frame)?;
+            let st = match &mut self.state {
+                Some(st) => st,
+                None => {
+                    let n_atoms = select_atoms(frame, params.elements.as_deref())?.len();
+                    self.state.insert(DensityState {
+                        ref_cell: frame.cell.clone().expect("periodic_cell_at: the frame has a cell"),
+                        n_atoms,
+                        count: Array3::<f64>::zeros((nx, ny, nz)),
+                        value_sum: (params.mode != CubeMode::Density).then(|| Array3::<f64>::zeros((nx, ny, nz))),
+                        avg: AvgFrame::default(),
+                    })
+                }
+            };
+            // The map is named as `ferro map <mode>` names it, not by the enum variant (review
+            // 2026-11-06 A4-14)
+            let missing = match params.mode {
+                CubeMode::Density => None,
+                CubeMode::Velocity => frame.velocities().is_none().then_some(("velocities", "velocity")),
+                CubeMode::Force => frame.forces().is_none().then_some(("forces", "force")),
+            };
+            if let Some((what, map)) = missing {
+                return Err(ChemError(format!(
+                    "frame {k} has no {what}; a {map} map needs {what} in every frame"
+                )));
             }
+            st.avg.push(frame);
+            pcs.push(pc);
+            self.n_frames += 1;
         }
-    });
+        let Some(st) = &mut self.state else { return Ok(()) };
 
-    let voxel_vol = ref_cell.volume() / (nx * ny * nz) as f64;
+        // Parallel over frames, summed in frame order
+        let pairs: Vec<(&Frame, &PeriodicCell)> = frames.iter().zip(&pcs).collect();
+        par_map_in_order(&pairs, |(f, pc)| process_frame(f, pc, params, nx, ny, nz), |voxels| {
+            for (v, (c, s)) in voxels {
+                st.count[v] += c;
+                if let Some(sum) = &mut st.value_sum {
+                    sum[v] += s;
+                }
+            }
+        });
+        Ok(())
+    }
 
-    // In place: a new grid here was a third one at the peak (review 2026-12-10 F4-G5)
-    let data = match params.mode {
-        CubeMode::Density => count.mapv_into(|c| c / (n_frames as f64 * voxel_vol)),
-        CubeMode::Velocity | CubeMode::Force => {
-            let mut sum = value_sum.expect("held for a velocity / force map");
-            sum.zip_mut_with(&count, |s, &c| *s = if c > 0.0 { *s / c } else { 0.0 });
-            drop(count);
-            sum
-        }
-    };
+    /// The map of the frames pushed.
+    pub fn finish(self) -> ferro_core::Result<CubeDensityResult> {
+        let Some(DensityState { ref_cell, n_atoms, count, value_sum, avg }) = self.state else {
+            return Err(ChemError("trajectory is empty".into()));
+        };
+        let (params, n_frames) = (self.params, self.n_frames);
+        let voxel_vol = ref_cell.volume() / (params.nx * params.ny * params.nz) as f64;
 
-    let cube = cube_from_grid(traj, ref_cell, data);
+        // In place: a new grid here was a third one at the peak (review 2026-12-10 F4-G5)
+        let data = match params.mode {
+            CubeMode::Density => count.mapv_into(|c| c / (n_frames as f64 * voxel_vol)),
+            CubeMode::Velocity | CubeMode::Force => {
+                let mut sum = value_sum.expect("held for a velocity / force map");
+                sum.zip_mut_with(&count, |s, &c| *s = if c > 0.0 { *s / c } else { 0.0 });
+                drop(count);
+                sum
+            }
+        };
 
-    Ok(CubeDensityResult { cube, n_frames, n_atoms, params: params.clone() })
+        let cube = cube_from_grid(avg, &ref_cell, data);
+
+        Ok(CubeDensityResult { cube, n_frames, n_atoms, params })
+    }
 }
 
 // ─── 测试 ────────────────────────────────────────────────────────────────────
@@ -377,6 +434,43 @@ mod tests {
         let params = CubeDensityParams { nx: 2, ny: 2, nz: 2, mode: CubeMode::Force, ..Default::default() };
         let err = calc_cube_density(&traj, &params).err().unwrap().to_string();
         assert!(err.contains("frame 1 has no forces; a force map needs forces in every frame"), "{err}");
+    }
+
+    /// Pushed one frame at a time, an NPT trajectory whose atom crosses a face gives the whole
+    /// call's grid and reference structure to the bit; a frame without forces pushed later is
+    /// named by its number in the stream (review 2026-12-10 D2 step 2)
+    #[test]
+    fn test_stream_matches_the_whole_call() {
+        let mut traj = Trajectory::new();
+        for (k, side) in [10.0, 9.6, 10.3, 9.9].into_iter().enumerate() {
+            let cell = Cell::from_lengths_angles(side, side, side, 90.0, 90.0, 90.0).unwrap();
+            let mut f = Frame::with_cell(cell, [true; 3]);
+            f.add_atom(Atom::new("O", Vector3::new(9.9 + 0.2 * k as f64, 2.5, 2.5)));
+            f.add_atom(Atom::new("Li", Vector3::new(1.0, 7.0 - 0.3 * k as f64, 3.0)));
+            f.set_forces(Some(vec![Vector3::new(0.1 * k as f64, 3.0, 4.0); 2])).unwrap();
+            traj.frames.push(f);
+        }
+        for mode in [CubeMode::Density, CubeMode::Force] {
+            let params = CubeDensityParams { nx: 5, ny: 4, nz: 3, mode, ..Default::default() };
+            let whole = calc_cube_density(&traj, &params).unwrap();
+            let mut acc = CubeDensityAccumulator::new(&params).unwrap();
+            for f in &traj.frames {
+                acc.push(std::slice::from_ref(f)).unwrap();
+            }
+            let got = acc.finish().unwrap();
+            assert_eq!(got.cube.data, whole.cube.data);
+            assert_eq!(got.cube.frame.positions(), whole.cube.frame.positions());
+            assert_eq!((got.n_frames, got.n_atoms), (4, 2));
+        }
+        let params = CubeDensityParams { nx: 2, ny: 2, nz: 2, mode: CubeMode::Force, ..Default::default() };
+        let mut acc = CubeDensityAccumulator::new(&params).unwrap();
+        acc.push(&traj.frames[..2]).unwrap();
+        let mut bare = traj.frames[2].clone();
+        bare.set_forces(None).unwrap();
+        let err = acc.push(&[bare]).unwrap_err().to_string();
+        assert!(err.contains("frame 2 has no forces"), "{err}");
+        let err = CubeDensityAccumulator::new(&params).unwrap().finish().err().unwrap().to_string();
+        assert!(err.contains("trajectory is empty"), "{err}");
     }
 
     #[test]
