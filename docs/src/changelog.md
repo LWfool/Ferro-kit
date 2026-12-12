@@ -247,6 +247,9 @@ command line alike; regenerate it rather than migrating it.
 - Extended XYZ: a run killed inside its last comment line drops that frame, as for a cut atom
   line; it failed the whole file. A bad field before the last one of the file's last line is an
   error, not a cut frame.
+- Extended XYZ: `Properties` columns and comment-line keys ferro does not read (`REF_forces`,
+  `REF_energy`, `weight`, a `force` column beside `forces`, every frame's `config_type` after the first) are
+  named in one note; they were dropped without a word.
 - Writers: a frame without a cell is written to a LAMMPS dump as `ff ff ff`; the CP2K and QE
   writers refuse a singular or non-finite cell; a title or POSCAR comment holding a line break is
   refused before the file is created (XYZ, POSCAR, LAMMPS data, PDB); a LAMMPS dump refuses an

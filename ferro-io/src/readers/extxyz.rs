@@ -1,6 +1,6 @@
 use std::path::Path;
 use crate::Notice;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use ferro_core::{matrix3_row_major, Atom, Cell, Frame, Trajectory};
 use ferro_core::units::ASE_FS;
 use nalgebra::{Matrix3, Vector3};
@@ -61,6 +61,9 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
     let mut lines = lines.enumerate().map(|(i, l)| l.map(|l| (i + 1, l))).peekable();
     let mut traj = Trajectory::new();
     let mut warnings = Vec::new();
+    // Columns and comment-line keys some frame had and this reader does not read, for one note
+    let mut unread_cols: BTreeSet<String> = BTreeSet::new();
+    let mut unread_keys: BTreeSet<String> = BTreeSet::new();
     // A file ending inside its last frame is an MD run cut off: `drop_truncated` drops that frame,
     // keeping the others (as the dump reader does). An incomplete middle frame never gets there: the
     // next frame's count line is read as an atom line and fails its column count
@@ -139,31 +142,38 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
             offset += count;
         }
 
-        let find = |name: &str| col_idx.get(name).copied();
+        // Every column found is read, so what `find` never returned is what this frame drops
+        let mut read_cols: Vec<&str> = Vec::new();
+        let mut find = |name: &'static str| {
+            let k = col_idx.get(name).copied();
+            if k.is_some() { read_cols.push(name); }
+            k
+        };
         // Without these an atom used to land at the origin, or be named X, silently
         let Some(pos_col) = find("pos") else {
             bail!("frame {frame_no}, line {comment_no}: Properties has no pos column (pos:R:3)");
         };
-        if find("species").is_none() && find("z").is_none() {
+        let species = find("species");
+        // ASE's atomic-number column, read only without species (names are lowercased)
+        let z = if species.is_none() { find("z") } else { None };
+        if species.is_none() && z.is_none() {
             bail!("frame {frame_no}, line {comment_no}: Properties has neither a species nor a Z column");
         }
+        // ASE writes the calculator's `charges` as a `charge` column and `initial_charges` under its own
+        // name (ase/io/extxyz.py PROPERTY_NAME_MAP); with several, take the one most like this frame's
+        // charges
+        let charge = ["charges", "charge", "initial_charges"].into_iter()
+            .find_map(|name| find(name).map(|c| (name, c)));
+        let masses = find("masses");
+        let magmoms = find("magmoms");
+        let label = find("label");
+        let forces = find("forces").or_else(|| find("force"));
+        // Velocities (review A-2): velocities (ferro's old spelling), vel (GPUMD) and velo (QUIP)
+        let velocities = find("velocities").or_else(|| find("vel")).or_else(|| find("velo"));
+        let momenta = if velocities.is_none() { find("momenta") } else { None };
+        unread_cols.extend(props.iter().map(|(name, _)| name).filter(|name| !read_cols.contains(&name.as_str())).cloned());
         let columns = Columns {
-            count: ncols,
-            species: find("species"),
-            z: find("z"), // names are lowercased
-            pos: pos_col,
-            // ASE writes the calculator's `charges` as a `charge` column and `initial_charges` under its own
-            // name (ase/io/extxyz.py PROPERTY_NAME_MAP); with several, take the one most like this frame's
-            // charges
-            charge: ["charges", "charge", "initial_charges"].into_iter()
-                .find_map(|name| find(name).map(|c| (name, c))),
-            masses: find("masses"),
-            magmoms: find("magmoms"),
-            label: find("label"),
-            forces: find("forces").or_else(|| find("force")),
-            // Velocities (review A-2): velocities (ferro's old spelling), vel (GPUMD) and velo (QUIP)
-            velocities: find("velocities").or_else(|| find("vel")).or_else(|| find("velo")),
-            momenta: find("momenta"),
+            count: ncols, species, z, pos: pos_col, charge, masses, magmoms, label, forces, velocities, momenta,
         };
 
         let mut frame = match cell {
@@ -209,15 +219,35 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
         if all_forces.len() == n { frame.set_forces(Some(all_forces))?; }
         if all_vels.len() == n { frame.set_velocities(Some(all_vels))?; }
 
-        if traj.n_frames() == 0
-            && let Some(src) = kv.get("config_type").or_else(|| kv.get("comment")) {
-            traj.metadata.title = Some(src.clone());
+        // The first frame's config_type (else comment) is the title; every other frame's is dropped
+        let title_key = (traj.n_frames() == 0)
+            .then(|| ["config_type", "comment"].into_iter().find(|k| kv.contains_key(*k)))
+            .flatten();
+        if let Some(key) = title_key {
+            traj.metadata.title = Some(kv[key].clone());
         }
+        unread_keys.extend(kv.into_keys().filter(|k| !READ_KEYS.contains(&k.as_str()) && Some(k.as_str()) != title_key));
         traj.add_frame(frame);
+    }
+
+    // One note for the file, not one per frame: an ASE / MACE file (REF_energy, REF_forces,
+    // weight) used to come out as species and positions with nothing said (review 2026-12-10 F9-2)
+    let mut unread = Vec::new();
+    if !unread_cols.is_empty() {
+        unread.push(format!("Properties columns {}", unread_cols.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    if !unread_keys.is_empty() {
+        unread.push(format!("comment-line keys {}", unread_keys.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    if !unread.is_empty() {
+        warnings.push(Notice::note(None, format!("not read, and lost if written back: {}", unread.join("; "))));
     }
 
     Ok((traj, warnings))
 }
+
+/// The comment-line keys every frame reads (config_type / comment are read as the title, first frame only).
+const READ_KEYS: [&str; 7] = ["lattice", "pbc", "energy", "temperature", "stress", "virial", "properties"];
 
 /// Where each property an atom line can carry starts among its fields, from the frame's
 /// Properties: looked up once per frame rather than once per atom line.
@@ -1017,6 +1047,37 @@ Si 0.0 0.0 0.0
             Na 0.0 0.0 0.0 0.0 0.8\nCl 2.8 0.0 0.0 0.0 -0.8\n";
         let f = parse_extxyz(calc).unwrap().frames.remove(0);
         assert_eq!(f.atom(1).charge, Some(-0.8));
+    }
+
+    /// A MACE-style file (ASE `REF_*` names) used to lose its reference energy and forces with
+    /// nothing said; `forces` next to `REF_forces` was taken without a word either (review 2026-12-10 F9-2).
+    #[test]
+    fn columns_and_keys_not_read_are_named_in_one_note() {
+        let text = "1\nLattice=\"5.0 0.0 0.0 0.0 5.0 0.0 0.0 0.0 5.0\" \
+            Properties=species:S:1:pos:R:3:forces:R:3:REF_forces:R:3 REF_energy=-1.0 config_type=bulk weight=1.0 pbc=\"T T T\"\n\
+            Fe 0 0 0 0.1 0 0 0.2 0 0\n\
+            1\nLattice=\"5.0 0.0 0.0 0.0 5.0 0.0 0.0 0.0 5.0\" \
+            Properties=species:S:1:Z:I:1:pos:R:3 config_type=slab pbc=\"T T T\"\n\
+            Fe 26 0 0 0\n";
+        let (traj, notes) = read_extxyz(&tmp("mace.xyz", text)).unwrap();
+        assert_eq!(traj.metadata.title.as_deref(), Some("bulk"));
+        assert_eq!(traj.frames[0].forces().unwrap()[0].x, 0.1);
+        let [note] = notes.as_slice() else { panic!("{notes:?}") };
+        assert_eq!(note.level, crate::Level::Note);
+        // The second frame's config_type is no title; Z is not read next to species
+        assert_eq!(note.message, "not read, and lost if written back: Properties columns ref_forces, z; \
+            comment-line keys config_type, ref_energy, weight");
+    }
+
+    /// What the writer puts down, the reader reads: no note on a file ferro wrote.
+    #[test]
+    fn a_file_ferro_wrote_reads_back_without_a_note() {
+        let mut traj = parse_extxyz(ASE_STRESS).unwrap();
+        traj.frames[0].set_velocities(Some(vec![Vector3::new(0.1, 0.0, 0.0); 2])).unwrap();
+        let path = tmp("roundtrip.xyz", "");
+        crate::writers::write_extxyz_with(&traj, &path, crate::writers::StressKey::Stress, false).unwrap();
+        let (_, notes) = read_extxyz(&path).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     /// A bad count used to be taken as 1, shifting every later column onto the wrong field.
