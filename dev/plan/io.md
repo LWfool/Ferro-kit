@@ -123,6 +123,14 @@ mixed type 布局（**先核对 DeePMD-kit 文档与 dpdata 的 `deepmd/npy/mixe
 - 回读校验：写出后用本仓 reader 展开，原子数与坐标应与输入一致（可与 `scripts/crosscheck_spacegroups.py`
   对 ASE 的对拍复用）
 
+### Selective dynamics 固定标志的读写（2026-12-12，审查 2026-12-10 D4，功能，低）
+
+现状：POSCAR 读时只计数被 `F` 固定的原子并告警（F9-1 最小改动），T/F 标志本身不存；extxyz 的
+`move_mask` 列落在 F9-2 的「未读列」note 里。完整做法：`Site` 收 `[bool; 3]` 固定标志，POSCAR 读写
+`Selective dynamics`、extxyz 读写 `move_mask`，并经 `build`（supercell 复制、vacuum / merge 保留）与
+`ferro-py job` 原样带到产物。要先定：标志进 `Site`（拓扑，随位点共享）还是帧私有数组；merge 两侧一侧
+有标志时另一侧怎么补（全 T？）；写 POSCAR 时全 T 是否省略 `Selective dynamics` 行。
+
 ### 深度学习工作流 I/O
 
 MACE/NequIP 兼容格式仍未开始。（DeePMD npy 读写与 GPUMD/NEP 的 `train.xyz` 导出已完成。）

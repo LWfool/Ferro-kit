@@ -267,6 +267,10 @@ Things that trip people up:
 - VASP files often have no extension, so **both the prefix and the extension are recognised**: `POSCAR`,
   `CONTCAR`, `conf.vasp`, `conf.poscar` and `conf.pos` all go through the same reader/writer pair.
   The extension comes first: `POSCAR_left.cif` is a CIF, `POSCAR.data` a LAMMPS data file.
+- **Selective dynamics flags are not kept.**  A POSCAR whose `Selective dynamics` holds atoms fixed (an
+  `F` flag) reads with a warning that counts them: a structure written from it (`ferro build`,
+  `ferro-py job`) lets every atom move, so restore the flags before relaxing a slab. An XDATCAR of more
+  than one frame is an error, not a POSCAR.
 - **A LAMMPS data file needs `--atom-style atomic|charge|full`.**  The layout of the `Atoms` section cannot
   be read off the file: the `Atoms # full` comment is optional, and the column count is ambiguous
   (`charge` and `molecular` both have 6 columns).  Ferro guesses neither, and ignores the comment even

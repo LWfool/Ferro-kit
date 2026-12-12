@@ -22,7 +22,7 @@
 |---|---|---|
 | `plan/io.md` | 高 | 测试缺口（第 8 批，暂缓） |
 | | 中 | 带速度的测试 fixture；VASP ML_FF 的 OUTCAR |
-| | 低 | DeePMD mixed type 读写（10-22 由高降）；`convert` 写 CIF 的空间群；MACE / NequIP 格式；`read_cube` 合并；CP2K EXTXYZ / XMOL（kind 名、Hartree 能量）；dataset 审查余项 |
+| | 低 | DeePMD mixed type 读写（10-22 由高降）；`convert` 写 CIF 的空间群；MACE / NequIP 格式；Selective dynamics 固定标志读写（12-12，D4）；`read_cube` 合并；CP2K EXTXYZ / XMOL（kind 名、Hartree 能量）；dataset 审查余项 |
 | `plan/analysis.md` | 中 | bondlife 手册口径；vanhove `tau` 列（搁置） |
 | | 低 | bondlife 后续、配位态动力学、VDOS（10-22 由中降）；D 的统计误差；filter 多层周期镜像；机器学习集成；S(q) Lorch 窗；分析侧逐帧消费 |
 | `plan/cli-python.md` | 低 | ferro-structure 补充结构操作（10-22 由中降）；code1 / code2 引用扫描；REPL；rustfmt；ferro-py job 的遗留与存疑 |

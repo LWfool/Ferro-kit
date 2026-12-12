@@ -16,8 +16,15 @@ pub fn read_poscar(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
 fn parse_poscar(content: &str) -> Result<(Trajectory, Vec<Notice>)> {
     let mut warnings = Vec::new();
     let mut lines = content.lines();
-    let (comment, mut frame) = parse_poscar_header(&mut lines)?;
+    let (comment, mut frame, fixed) = parse_poscar_header(&mut lines)?;
     let total = frame.n_atoms();
+    // Frame carries no fixed flags: a slab's frozen bottom layers come out free in a POSCAR written
+    // from it (build, ferro-py job), which was said nowhere (review 2026-12-10 F9-1, D4)
+    if fixed > 0 {
+        warnings.push(Notice::warning(None, format!(
+            "Selective dynamics holds {fixed} of {total} atoms fixed; ferro does not keep the T/F flags, \
+             so a structure written from this frame lets every atom move")));
+    }
 
     // 速度块（可选），口径同 VASP 文档与 ASE 的 read_vasp：
     // - 坐标之后一行是**模式行**，无论内容都占一行：空行或首字符 C/c/K/k = Cartesian
@@ -68,11 +75,12 @@ fn parse_poscar(content: &str) -> Result<(Trajectory, Vec<Notice>)> {
 
 /// A POSCAR up to and including the coordinates: comment line, scale, lattice,
 /// element / count lines, `Selective dynamics`, coordinate mode and positions.
-/// Leaves `lines` at the first line after the coordinates.
+/// Leaves `lines` at the first line after the coordinates. Also returns how many atoms
+/// Selective dynamics holds fixed along some axis (an `F` flag), 0 without it.
 ///
 /// A CHGCAR's header is a POSCAR by VASP's own specification, so `chgcar.rs`
 /// reads it through this same function (review D-3).
-pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(String, Frame)> {
+pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(String, Frame, usize)> {
     let mut next = |what: &str| -> Result<&str> {
         lines.next().with_context(|| format!("unexpected EOF before {what}"))
     };
@@ -115,7 +123,8 @@ pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(St
 
     // Optional "Selective dynamics"
     let mut coord_type = next("coordinate type")?;
-    if coord_type.trim().to_lowercase().starts_with('s') {
+    let selective = coord_type.trim().to_lowercase().starts_with('s');
+    if selective {
         coord_type = next("coordinate type after Selective dynamics")?;
     }
     // VASP 的规则：首字符 C/c/K/k 为 Cartesian，其余（含 `Fractional`、空行）一律 Direct。
@@ -124,9 +133,14 @@ pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(St
 
     // Atom positions
     let mut frame = Frame::with_cell(cell.clone(), [true; 3]);
+    let mut fixed = 0;
     for (elem, &count) in elements.iter().zip(counts.iter()) {
         for _ in 0..count {
-            let v = floats(next("coordinate")?, 3).context("invalid coordinate")?;
+            let line = next("coordinate")?;
+            let v = floats(line, 3).context("invalid coordinate")?;
+            if selective && line.split_whitespace().skip(3).take(3).any(|t| t.starts_with(['F', 'f'])) {
+                fixed += 1;
+            }
             let pos = if is_direct {
                 cell.fractional_to_cartesian(Vector3::new(v[0], v[1], v[2]))
             } else {
@@ -135,7 +149,7 @@ pub(super) fn parse_poscar_header(lines: &mut std::str::Lines<'_>) -> Result<(St
             frame.add_atom(Atom::new(elem.as_str(), pos));
         }
     }
-    Ok((comment, frame))
+    Ok((comment, frame, fixed))
 }
 
 /// 元素行的一项 → 元素符号：`Na_pv/6a2f546d` → `Na`，`Na` 原样
@@ -296,6 +310,18 @@ Direct
         // One frame (a snapshot cut out of an XDATCAR) is a POSCAR to VASP, and reads whole
         let one = parse_traj(&format!("{header}{}", frame(500))).unwrap();
         assert_eq!(one.frames[0].positions()[1].x, 1.435);
+    }
+
+    /// Fixed atoms used to read as free with nothing said (review 2026-12-10 F9-1).
+    #[test]
+    fn fixed_atoms_of_selective_dynamics_are_warned_about() {
+        let selective = |flags: &str| BCC_FE.replace("Direct\n", "Selective dynamics\nDirect\n")
+            .replace("0.0000000  0.0000000  0.0000000\n", &format!("0.0000000  0.0000000  0.0000000 {flags}\n"))
+            .replace("0.5000000  0.5000000  0.5000000\n", "0.5000000  0.5000000  0.5000000 T T T\n");
+        let (traj, w) = parse_poscar(&selective("F F T")).unwrap();
+        assert_eq!(traj.frames[0].positions()[1].x, 1.435);
+        assert!(w.len() == 1 && w[0].message.starts_with("Selective dynamics holds 1 of 2 atoms fixed"), "{w:?}");
+        assert!(parse_poscar(&selective("T T T")).unwrap().1.is_empty());
     }
 
     #[test]

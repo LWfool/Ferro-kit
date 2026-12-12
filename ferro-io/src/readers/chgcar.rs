@@ -22,7 +22,7 @@ pub fn read_chgcar(path: &Path) -> Result<(Frame, ChargeGrid)> {
 fn parse_chgcar(content: &str) -> Result<(Frame, ChargeGrid)> {
     let mut lines = content.lines();
     // ── POSCAR-style header ────────────────────────────────────────────────
-    let (_comment, frame) = parse_poscar_header(&mut lines)?;
+    let (_comment, frame, _fixed) = parse_poscar_header(&mut lines)?;
     let cell = frame.cell.clone().expect("parse_poscar_header always sets the cell");
 
     // ── Charge density grid ────────────────────────────────────────────────

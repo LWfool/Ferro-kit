@@ -254,6 +254,9 @@ command line alike; regenerate it rather than migrating it.
   format="vasp/poscar")`) is an error saying it is an XDATCAR (one frame still reads, as VASP takes
   it); one with a header per frame kept only its first frame with exit code 0,
   and a fixed-cell one was refused for a "velocity block in direct coordinates".
+- POSCAR: `Selective dynamics` holding atoms fixed reads with a warning counting them; ferro keeps no
+  T/F flags, and a structure written from the frame (`ferro build`, `ferro-py job`) frees them. It
+  was said nowhere.
 - Writers: a frame without a cell is written to a LAMMPS dump as `ff ff ff`; the CP2K and QE
   writers refuse a singular or non-finite cell; a title or POSCAR comment holding a line break is
   refused before the file is created (XYZ, POSCAR, LAMMPS data, PDB); a LAMMPS dump refuses an
