@@ -205,8 +205,10 @@ impl Frame {
     }
 
     /// Makes this frame use `other`'s site table whatever the two hold; the caller
-    /// knows they describe the same atoms.
-    pub(crate) fn adopt_sites_of(&mut self, other: &Frame) {
+    /// knows they describe the same atoms. Public for ferro-io's frame-by-frame read, which
+    /// hands on one renamed table (a LAMMPS type map) to every frame that shares the raw one.
+    pub fn adopt_sites_of(&mut self, other: &Frame) {
+        assert_eq!(self.n_atoms(), other.n_atoms(), "adopt_sites_of: the two frames hold different atom counts");
         self.sites = Arc::clone(&other.sites);
     }
 

@@ -8,15 +8,16 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use ferro_core::{ChargeGrid, Frame, Trajectory};
+use ferro_core::{ChargeGrid, Frame, Trajectory, TrajectoryMetadata};
 use crate::Notice;
 
 use crate::readers::{
-    apply_type_map, is_extxyz, read_aimd_as, read_chgcar, read_cif, read_cp2k_inp, read_cube_as_chg,
-    read_deepmd_npy, read_extxyz, read_lammps_data, read_lammps_dump,
-    read_pdb, read_poscar, read_qe_input, read_xyz, sniff, AimdFormat, AimdStats,
+    apply_type_map, check_type_map, is_extxyz, map_type, read_aimd_as, read_chgcar, read_cif, read_cp2k_inp,
+    read_cube_as_chg, read_deepmd_npy, read_extxyz_into, read_lammps_data, read_lammps_dump_into,
+    read_pdb, read_poscar, read_qe_input, read_xyz_into, sniff, AimdFormat, AimdStats,
     AtomStyle, LammpsUnits,
 };
+use crate::readers::util::{check_frame_finite, FrameSink};
 use crate::writers::{
     index_width, indexed_path, write_cif, write_extxyz_with, write_lammps_data,
     write_lammps_dump, StressKey,
@@ -315,43 +316,198 @@ pub struct ReadReport {
 /// an incomplete last step); the counts are in the report, and a file with no
 /// usable frame is an error.
 pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
-    const WAY_OUT: &str = "read it as extended XYZ (CLI: --format-in extxyz, Python: format=\"extxyz\")";
     let format = Format::detect(path)?;
-    // A `.xyz` is plain XYZ by its name (user decision 2026-12-09). An extended XYZ inside either
-    // reads with its cell and properties lost, which a note says, or fails outright when its
-    // species column is not the first (OVITO's `pos:R:3:species:S:1`), which the error says
-    match read_as(path, format, opts) {
+    if format != Format::Xyz {
+        return read_as(path, format, opts);
+    }
+    let ((traj, mut report), note) = plain_xyz(path, read_as(path, format, opts))?;
+    report.warnings.extend(note);
+    Ok((traj, report))
+}
+
+/// The outcome of reading a file recognised as `.xyz`, which is plain XYZ by its name (user decision
+/// 2026-12-09), and the note it then takes. An extended XYZ inside either reads with its cell and
+/// properties lost, which the note says, or fails outright when its species column is not the first
+/// (OVITO's `pos:R:3:species:S:1`), which the error says. [`read`] and [`read_each`] both use it.
+fn plain_xyz<T>(path: &Path, result: Result<T>) -> Result<(T, Option<Notice>)> {
+    const WAY_OUT: &str = "read it as extended XYZ (CLI: --format-in extxyz, Python: format=\"extxyz\")";
+    match result {
         // A file that does not open says nothing of line 2: the read's own error stands
-        Err(e) if format == Format::Xyz && is_extxyz(path).unwrap_or(false) => Err(e.context(format!(
+        Err(e) if is_extxyz(path).unwrap_or(false) => Err(e.context(format!(
             "line 2 of {} declares Lattice= or Properties=, but a .xyz is read as plain XYZ; {WAY_OUT}",
             path.display()))),
         Err(e) => Err(e),
-        Ok((traj, mut report)) => {
-            if format == Format::Xyz && is_extxyz(path)? {
-                report.warnings.push(Notice::note(Some(2), format!(
-                    "line 2 declares Lattice= or Properties=, but a .xyz is read as plain XYZ: the \
-                     cell, energy, forces and every other property are dropped; to keep them, {WAY_OUT}")));
-            }
-            Ok((traj, report))
+        Ok(v) => {
+            let note = is_extxyz(path)?.then(|| Notice::note(Some(2), format!(
+                "line 2 declares Lattice= or Properties=, but a .xyz is read as plain XYZ: the \
+                 cell, energy, forces and every other property are dropped; to keep them, {WAY_OUT}")));
+            Ok((v, note))
         }
+    }
+}
+
+/// What [`read_each`] read besides the frames it handed on.
+#[derive(Debug, Clone, Default)]
+pub struct ReadEach {
+    pub n_frames: usize,
+    pub metadata: TrajectoryMetadata,
+    pub report: ReadReport,
+}
+
+/// Reads `path` frame by frame, handing each to `each` with its 0-based number. `format` is the one
+/// named (`--format-in`), or `None` to recognise it as [`read`] does.
+///
+/// XYZ, extended XYZ and LAMMPS dump are read one frame at a time, holding only the frame handed on
+/// last, so the memory is that of a frame whatever the file's length: a whole read holds every frame
+/// (review 2026-12-10 F8-1, D2 step 1). Any other format is read whole and then handed on. Each frame is
+/// the one [`read_as`] gives, with its checks (a position not finite, no frame at all) and type map
+/// applied frame by frame in `Streamed`; `read_as` applies them to the whole trajectory. The two are
+/// held equal by the test `read_each_hands_on_the_frames_read_as_gives`.
+pub fn read_each(
+    path: &Path,
+    format: Option<Format>,
+    opts: &ReadOptions,
+    mut each: impl FnMut(usize, &Frame) -> Result<()>,
+) -> Result<ReadEach> {
+    let detected = match format {
+        Some(f) => f,
+        None => Format::detect(path)?,
+    };
+    if !matches!(detected, Format::Xyz | Format::Extxyz | Format::LammpsDump) {
+        let (traj, report) = match format {
+            Some(f) => read_as(path, f, opts)?,
+            None => read(path, opts)?,
+        };
+        for (k, frame) in traj.frames.iter().enumerate() {
+            each(k, frame)?;
+        }
+        return Ok(ReadEach { n_frames: traj.n_frames(), metadata: traj.metadata, report });
+    }
+    // Every error of the read, its checks included, passes plain_xyz, as in read (review of 80948ce)
+    let streamed = read_streamed(path, detected, opts, &mut each);
+    let ((mut warnings, n_frames, metadata), note) = if format.is_none() && detected == Format::Xyz {
+        plain_xyz(path, streamed)?
+    } else {
+        (streamed?, None)
+    };
+    warnings.extend(note);
+    Ok(ReadEach { n_frames, metadata, report: ReadReport { warnings, aimd: None } })
+}
+
+/// [`read_each`] of a format read frame by frame (xyz, extxyz, LAMMPS dump): its notices, frame
+/// count and metadata, or the first error, from the reader, from `Streamed` or from the checks
+/// read_as makes too (a type map that does not fit, no frame at all).
+fn read_streamed(
+    path: &Path,
+    format: Format,
+    opts: &ReadOptions,
+    each: impl FnMut(usize, &Frame) -> Result<()>,
+) -> Result<(Vec<Notice>, usize, TrajectoryMetadata)> {
+    check_type_map_fits(path, format, opts)?;
+    if let Some(map) = &opts.type_map {
+        check_type_map(map)?;
+    }
+    let mut sink = Streamed {
+        each, path, type_map: opts.type_map.as_deref(),
+        n: 0, last: None, raw_sites: None, metadata: TrajectoryMetadata::default(), failed: None,
+    };
+    let read = match format {
+        Format::Xyz => read_xyz_into(path, &mut sink),
+        Format::Extxyz => read_extxyz_into(path, &mut sink),
+        Format::LammpsDump => read_lammps_dump_into(path, opts.units, &mut sink),
+        _ => unreachable!("read_each reads the other formats whole"),
+    };
+    if let Some(e) = sink.failed.take() {
+        return Err(e);
+    }
+    let warnings = read?;
+    // As read_as: a file that reads as no frame at all is an error
+    if sink.n == 0 {
+        bail!("no frame found in {}", path.display());
+    }
+    Ok((warnings, sink.n, sink.metadata))
+}
+
+/// [`read_each`]'s sink: each frame goes to the callback, then replaces the one held.
+struct Streamed<'a, F> {
+    each: F,
+    path: &'a Path,
+    type_map: Option<&'a [(u32, String)]>,
+    n: usize,
+    /// The frame handed on last, its sites renamed when there is a type map
+    last: Option<Frame>,
+    /// With a type map, a frame on the reader's own site table (`X1`, `X2`): the one the reader
+    /// compares the next frame with, and the one a frame sharing it takes `last`'s renamed table for
+    raw_sites: Option<Frame>,
+    metadata: TrajectoryMetadata,
+    /// An error of the sink's own (a check, or `each`), kept to be returned as it is: through the
+    /// reader it would gain the reader's "parsing <path>", which read_as's checks do not have
+    failed: Option<anyhow::Error>,
+}
+
+impl<F: FnMut(usize, &Frame) -> Result<()>> Streamed<'_, F> {
+    fn hand_on(&mut self, mut frame: Frame) -> Result<()> {
+        if let Some(prev) = FrameSink::last(self) {
+            frame.share_sites_with(prev);
+        }
+        check_frame_finite(&frame, self.n, self.path)?;
+        if let Some(map) = self.type_map {
+            match (&self.raw_sites, &self.last) {
+                (Some(raw), Some(renamed)) if frame.shares_sites_with(raw) => frame.adopt_sites_of(renamed),
+                _ => {
+                    let raw = vec![nalgebra::Vector3::zeros(); frame.n_atoms()];
+                    self.raw_sites = Some(Frame::on_sites_of(&frame, raw)?);
+                    frame.sites_mut().iter_mut().try_for_each(|site| map_type(site, map))?;
+                }
+            }
+        }
+        (self.each)(self.n, &frame)?;
+        self.last = Some(frame);
+        self.n += 1;
+        Ok(())
+    }
+}
+
+impl<F: FnMut(usize, &Frame) -> Result<()>> FrameSink for Streamed<'_, F> {
+    fn n_frames(&self) -> usize {
+        self.n
+    }
+    fn last(&self) -> Option<&Frame> {
+        if self.type_map.is_some() { self.raw_sites.as_ref() } else { self.last.as_ref() }
+    }
+    /// What read_as does to the whole trajectory, for one frame: the table shared with the frame
+    /// before (`Trajectory::add_frame`), positions finite, the type map applied. An error stops the
+    /// reader and is kept in `failed`
+    fn push(&mut self, frame: Frame) -> Result<()> {
+        self.hand_on(frame).map_err(|e| {
+            self.failed = Some(e);
+            anyhow::anyhow!("stopped by read_each")
+        })
+    }
+    fn metadata_mut(&mut self) -> &mut TrajectoryMetadata {
+        &mut self.metadata
     }
 }
 
 /// Reads `path` as the given format.
 pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
-    // NoAtomStyle is the LammpsData arm's below, which takes the style out
-    if ReadOptionMisfit::of(Some(format), opts.type_map.is_some(), opts.atom_style.is_some())
-        == Some(ReadOptionMisfit::TypeMapNotDump) {
-        bail!("a type map applies to LAMMPS dump input only, not {}", path.display());
-    }
+    check_type_map_fits(path, format, opts)?;
     let mut report = ReadReport::default();
     let mut warned = |(traj, w): (Trajectory, Vec<Notice>)| {
         report.warnings.extend(w);
         traj
     };
     let mut traj = match format {
-        Format::Xyz => warned(read_xyz(path)?),
-        Format::Extxyz => warned(read_extxyz(path)?),
+        Format::Xyz => {
+            let mut traj = Trajectory::new();
+            let w = read_xyz_into(path, &mut traj)?;
+            warned((traj, w))
+        }
+        Format::Extxyz => {
+            let mut traj = Trajectory::new();
+            let w = read_extxyz_into(path, &mut traj)?;
+            warned((traj, w))
+        }
         Format::Pdb => warned(read_pdb(path)?),
         Format::Cif => read_cif(path)?,
         Format::Poscar => warned(read_poscar(path)?),
@@ -366,7 +522,9 @@ pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Traje
             warned(read_lammps_data(path, style)?)
         }
         Format::LammpsDump => {
-            let mut traj = warned(read_lammps_dump(path, opts.units)?);
+            let mut traj = Trajectory::new();
+            let w = read_lammps_dump_into(path, opts.units, &mut traj)?;
+            let mut traj = warned((traj, w));
             if let Some(map) = &opts.type_map {
                 apply_type_map(&mut traj, map)?;
             }
@@ -395,6 +553,16 @@ pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Traje
     // Every reader then stores one site table for a run of identical frames (review B15)
     traj.share_sites();
     Ok((traj, report))
+}
+
+/// A type map is for a LAMMPS dump only; [`read_as`] and [`read_each`] refuse it on any other format.
+/// NoAtomStyle is read_as's LammpsData arm's, which takes the style out.
+fn check_type_map_fits(path: &Path, format: Format, opts: &ReadOptions) -> Result<()> {
+    if ReadOptionMisfit::of(Some(format), opts.type_map.is_some(), opts.atom_style.is_some())
+        == Some(ReadOptionMisfit::TypeMapNotDump) {
+        bail!("a type map applies to LAMMPS dump input only, not {}", path.display());
+    }
+    Ok(())
 }
 
 /// The drop counts and version note of a program output, as messages.
@@ -651,6 +819,85 @@ mod tests {
     use super::*;
     use ferro_core::{Atom, Cell, Frame};
     use nalgebra::Vector3;
+
+    use crate::testutil::write_tmp;
+
+    /// What read_each hands on, as clones, with its summary; the frames are compared through
+    /// their Debug text, which holds every field
+    fn each_of(path: &Path, format: Option<Format>, opts: &ReadOptions) -> Result<(Vec<Frame>, ReadEach)> {
+        let mut frames = Vec::new();
+        let summary = read_each(path, format, opts, |k, f| {
+            assert_eq!(k, frames.len(), "frames are numbered in order");
+            frames.push(f.clone());
+            Ok(())
+        })?;
+        Ok((frames, summary))
+    }
+
+    fn whole_of(path: &Path, format: Option<Format>, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
+        match format {
+            Some(f) => read_as(path, f, opts),
+            None => read(path, opts),
+        }
+    }
+
+    /// Review 2026-12-10 D2 step 1: frame by frame or whole, a read gives the same frames,
+    /// metadata, notices and errors; read_each's per-frame checks mirror read_as's whole ones
+    #[test]
+    fn read_each_hands_on_the_frames_read_as_gives() {
+        let fixture = |name: &str| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/")).join(name);
+        let real = ReadOptions { units: Some(LammpsUnits::Real), ..Default::default() };
+        let none = ReadOptions::default();
+        let typed = ReadOptions { type_map: Some(vec![(1, "Zr".into()), (2, "O".into())]), ..Default::default() };
+        let dump_frame = |step: usize, x: f64| format!(
+            "ITEM: TIMESTEP\n{step}\nITEM: NUMBER OF ATOMS\n2\nITEM: BOX BOUNDS pp pp pp\n0 10\n0 10\n0 10\n\
+             ITEM: ATOMS id type x y z\n1 1 {x} 0 0\n2 2 5 5 5\n");
+        let typed_dump = write_tmp("each_typed.lammpstrj", &format!("{}{}{}", dump_frame(0, 1.0), dump_frame(1, 1.5), dump_frame(2, 2.0)));
+        let xyz_cut = write_tmp("each_cut.xyz", "2\nfirst\nC 0 0 0\nC 1.4 0 0\n2\nsecond\nC 0 0 0.1\nC 1.4 0 0.1\n2\nthird\nC 0 0\n");
+        let ext_in_xyz = write_tmp("each_ext.xyz", "1\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3\nFe 0 0 0\n");
+        let mace = write_tmp("each_mace.extxyz", "1\nLattice=\"5 0 0 0 5 0 0 0 5\" \
+            Properties=species:S:1:pos:R:3:REF_forces:R:3 config_type=bulk\nFe 0 0 0 0.1 0 0\n\
+            1\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3 config_type=slab\nFe 0 0 0.5\n");
+        let poscar = write_tmp("POSCAR_each", "Fe\n1.0\n2.87 0 0\n0 2.87 0\n0 0 2.87\nFe\n2\nDirect\n0 0 0\n0.5 0.5 0.5\n");
+        let cases: Vec<(PathBuf, Option<Format>, &ReadOptions)> = vec![
+            (fixture("43Z43P15A_NPT_5.lammpstrj"), None, &real),
+            (fixture("triclinic_2frames.lammpstrj"), None, &none),
+            (typed_dump.clone(), None, &typed),
+            (xyz_cut, None, &none),
+            (ext_in_xyz.clone(), None, &none),
+            (ext_in_xyz, Some(Format::Extxyz), &none),
+            (mace, None, &none),
+            (poscar, None, &none),
+        ];
+        for (path, format, opts) in cases {
+            let (traj, report) = whole_of(&path, format, opts).unwrap();
+            let (frames, each) = each_of(&path, format, opts).unwrap();
+            let name = path.display();
+            assert_eq!(each.n_frames, traj.n_frames(), "{name}");
+            assert_eq!(format!("{frames:?}"), format!("{:?}", traj.frames), "{name}");
+            assert_eq!(format!("{:?}", each.metadata), format!("{:?}", traj.metadata), "{name}");
+            assert_eq!(each.report.warnings, report.warnings, "{name}");
+        }
+
+        // A type map renames every frame, and frames on one raw table share one renamed table
+        let (frames, _) = each_of(&typed_dump, None, &typed).unwrap();
+        assert_eq!(frames[2].atom(0).element, "Zr");
+        assert!(frames[1].shares_sites_with(&frames[0]) && frames[2].shares_sites_with(&frames[1]));
+
+        // The same errors: a position not finite, no frame, a type map off a dump, a bad symbol
+        let nan = write_tmp("each_nan.xyz", "1\na\nC 0 0 0\n1\nb\nC nan 0 0\n");
+        let empty = write_tmp("each_empty.xyz", "");
+        let bad_map = ReadOptions { type_map: Some(vec![(1, "Xx".into())]), ..Default::default() };
+        // An extended XYZ in a .xyz: every error, the checks' too, carries the hint (review of 80948ce)
+        let nan_ext = write_tmp("each_nan_ext.xyz", "1\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3\nFe nan 0 0\n");
+        let cut_ext = write_tmp("each_cut_ext.xyz", "2\nLattice=\"5 0 0 0 5 0 0 0 5\" Properties=species:S:1:pos:R:3\nFe 0 0 0\n");
+        for (path, opts) in [(&nan, &none), (&empty, &none), (&nan, &typed), (&typed_dump, &bad_map),
+                             (&nan_ext, &none), (&nan_ext, &typed), (&cut_ext, &none)] {
+            let whole = format!("{:#}", whole_of(path, None, opts).unwrap_err());
+            let each = format!("{:#}", each_of(path, None, opts).unwrap_err());
+            assert_eq!(each, whole, "{}", path.display());
+        }
+    }
 
     /// Review 2026-12-10 F8-7: the one judgement behind read_as, the CLI and the Python binding
     #[test]

@@ -4,6 +4,20 @@
 
 ## 优先级中
 
+### 分析侧逐帧消费（2026-12-12 由低提到中，审查 2026-12-10 F8-1 / D2，用户批准）
+
+整条轨迹一次读进内存：5003 原子 × 400 帧 `info` 峰值 71.7 MB、`traj gr` 82.3 MB（约 36 B/原子/帧），
+10 万帧外推 18–21 GB。三步：
+
+1. ✅ ferro-io 的按帧读入 `read_each`（2026-12-12）：xyz / extxyz / LAMMPS dump 真流式（reader 写进
+   `FrameSink`，整读是 `Trajectory`、流式只留上一帧），其余格式整读后逐帧交出；`ferro info` 已改用，
+   同规模实测峰值 RSS 59.0 → 7.4 MB。CLI 入口 `io_dispatch::read_frames`
+2. 与帧无关的统计（gr / angle / map / net）逐帧累加，`--last-n` 用环形缓冲。**口径要定**：gr 的 `r_max`
+   要先求全帧最小镜像上界 —— 先扫一遍只读盒子行，或按已读帧截断、遇更小盒子报错（改 NPT 口径）
+3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子
+
+ferro-py 的 `read` 仍整读；要不要给 Python 一个逐帧接口随第 2 步一起定。
+
 ### 搁置项
 
 - **`vanhove` 加 `tau` 列**：现在一次只算一个 τ、写在 `#` 头里。加列后将来支持多 τ 是
@@ -92,5 +106,4 @@ Al6 走 `ferro-core` 的 `classify_frame`，要做多层得动 net 共用的近�
 ### 其他 analysis 待办（2026-10-21 从各审查节归拢）
 
 - **S(q) 的 Lorch 窗**（10-19 用户定 1：归新功能，低；做的时候再查文献）
-- **分析侧逐帧消费**（10-17 第 4 步用户定「这次不做」，记作后续项）：gr / sq / map / net 边读边算、内存与帧数无关
 - **bondlife 手册口径**（10-03 物理 / 口径，未改）：$S_C$ 是「比值的和」（Luzar–Chandler / gmx 同构），MDA `autocorrelation` 是「比值的平均」，lag 1 差 3e-4。手册 `bondlife.md` 应改说「与 MDA 只差平均顺序」

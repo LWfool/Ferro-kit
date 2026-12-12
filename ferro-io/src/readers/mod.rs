@@ -22,14 +22,22 @@ pub mod cube;
 pub(crate) mod util;
 mod spacegroup;
 
+#[cfg(test)]
 pub use xyz::read_xyz;
+pub(crate) use xyz::read_xyz_into;
 pub use pdb::read_pdb;
 pub use cif::read_cif;
 pub use vasp::read_poscar;
 pub use chgcar::read_chgcar;
-pub use extxyz::{is_extxyz, read_extxyz};
+pub use extxyz::is_extxyz;
+#[cfg(test)]
+pub use extxyz::read_extxyz;
+pub(crate) use extxyz::read_extxyz_into;
 pub use lammps_data::{read_lammps_data, AtomStyle};
-pub use lammps_dump::{read_lammps_dump, apply_type_map, LammpsUnits};
+pub use lammps_dump::{apply_type_map, LammpsUnits};
+#[cfg(test)]
+pub use lammps_dump::read_lammps_dump;
+pub(crate) use lammps_dump::{check_type_map, map_type, read_lammps_dump_into};
 pub use cp2k::read_cp2k_inp;
 pub use aimd::{read_aimd_as, read_aimd, sniff, AimdFormat, AimdStats};
 pub use deepmd::read_deepmd_npy;

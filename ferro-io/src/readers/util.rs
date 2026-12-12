@@ -42,14 +42,44 @@ pub(crate) fn check_finite<'a>(
     frames: impl IntoIterator<Item = &'a ferro_core::Frame>,
     path: &Path,
 ) -> Result<()> {
-    for (k, f) in frames.into_iter().enumerate() {
-        if let Some(i) = first_non_finite(f) {
-            let p = f.positions()[i];
-            anyhow::bail!("{}: frame {k}, atom {i} (both 0-based): position ({}, {}, {}) is not finite",
-                path.display(), p.x, p.y, p.z);
-        }
+    frames.into_iter().enumerate().try_for_each(|(k, f)| check_frame_finite(f, k, path))
+}
+
+/// [`check_finite`] for frame `k` alone, as `read_each` checks each frame it hands on.
+pub(crate) fn check_frame_finite(frame: &ferro_core::Frame, k: usize, path: &Path) -> Result<()> {
+    if let Some(i) = first_non_finite(frame) {
+        let p = frame.positions()[i];
+        anyhow::bail!("{}: frame {k}, atom {i} (both 0-based): position ({}, {}, {}) is not finite",
+            path.display(), p.x, p.y, p.z);
     }
     Ok(())
+}
+
+/// Where a multi-frame text reader (xyz, extxyz, LAMMPS dump) puts its frames: a
+/// [`ferro_core::Trajectory`] for a whole read, or `read_each`'s sink, which keeps one frame.
+pub(crate) trait FrameSink {
+    /// Frames taken so far
+    fn n_frames(&self) -> usize;
+    /// The frame read before, whose site table the next one may share
+    fn last(&self) -> Option<&ferro_core::Frame>;
+    fn push(&mut self, frame: ferro_core::Frame) -> Result<()>;
+    fn metadata_mut(&mut self) -> &mut ferro_core::TrajectoryMetadata;
+}
+
+impl FrameSink for ferro_core::Trajectory {
+    fn n_frames(&self) -> usize {
+        ferro_core::Trajectory::n_frames(self)
+    }
+    fn last(&self) -> Option<&ferro_core::Frame> {
+        self.frames.last()
+    }
+    fn push(&mut self, frame: ferro_core::Frame) -> Result<()> {
+        self.add_frame(frame);
+        Ok(())
+    }
+    fn metadata_mut(&mut self) -> &mut ferro_core::TrajectoryMetadata {
+        &mut self.metadata
+    }
 }
 
 /// The leading floats of `line`, stopping at the first token that is not a number.

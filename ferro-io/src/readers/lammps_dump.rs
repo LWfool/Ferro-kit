@@ -6,6 +6,7 @@ use ferro_core::{Cell, Frame, Trajectory};
 use ferro_core::units::{convert_energy, convert_time, EnergyUnit, TimeUnit};
 use nalgebra::{Matrix3, Vector3};
 use anyhow::{bail, Context, Result};
+use super::util::FrameSink;
 
 /// One atom line, kept until the frame's lines are sorted by id. The name is borrowed from
 /// the line; its element is looked up in the site map when the frame is assembled.
@@ -200,12 +201,24 @@ impl std::str::FromStr for LammpsUnits {
 /// With `units` `None`, a dump carrying velocity or force columns (`vx`, `fx`, ...) is an
 /// error unless the file carries `ITEM: UNITS`: their dimensions depend on LAMMPS's `units`
 /// command, which a dump records only with `dump_modify units yes`.
+#[cfg(test)]
 pub fn read_lammps_dump(
     path: &Path,
     units: Option<LammpsUnits>,
 ) -> Result<(Trajectory, Vec<Notice>)> {
+    let mut traj = Trajectory::new();
+    let warnings = read_lammps_dump_into(path, units, &mut traj)?;
+    Ok((traj, warnings))
+}
+
+/// Reads a LAMMPS dump into `traj` one frame at a time, returning what the reader noticed.
+pub(crate) fn read_lammps_dump_into(
+    path: &Path,
+    units: Option<LammpsUnits>,
+    traj: &mut impl FrameSink,
+) -> Result<Vec<Notice>> {
     let path_ = path.display();
-    parse_dump_lines(super::util::text_lines(path)?, units).with_context(|| format!("parsing {path_}"))
+    parse_dump_lines(super::util::text_lines(path)?, units, traj).with_context(|| format!("parsing {path_}"))
 }
 
 /// Replaces the placeholder `X<type>` that a dump with no element column reads as, by `map`
@@ -216,25 +229,36 @@ pub fn read_lammps_dump(
 /// map leaves out and a symbol that is no element. The messages name no option: the CLI's
 /// `--type-map` and Python's `type_map=` reach this alike (`dev/issues.md`, scan B-7)
 pub fn apply_type_map(traj: &mut Trajectory, map: &[(u32, String)]) -> Result<()> {
+    check_type_map(map)?;
+    traj.try_map_sites(|atom| map_type(atom, map))
+}
+
+/// Every symbol of `map` is an element; [`apply_type_map`] and `read_each` check it before any site.
+pub(crate) fn check_type_map(map: &[(u32, String)]) -> Result<()> {
     for (_, sym) in map {
         anyhow::ensure!(ferro_core::data::elements::by_symbol(sym).is_some(),
                         "type map: unknown element symbol {sym:?}");
     }
-    traj.try_map_sites(|atom| {
-        let tp: u32 = atom.element.strip_prefix('X').and_then(|n| n.parse().ok())
-            .with_context(|| format!(
-                "a type map was given, but the dump already names elements ({:?}) in its element or typelabel column",
-                atom.element))?;
-        let (_, sym) = map.iter().find(|(t, _)| *t == tp)
-            .with_context(|| format!("atom type {tp} is missing from the type map"))?;
-        atom.element = sym.clone();
-        Ok(())
-    })
+    Ok(())
+}
+
+/// One site's `X<type>` replaced by its symbol in `map`; see [`apply_type_map`].
+pub(crate) fn map_type(atom: &mut ferro_core::Site, map: &[(u32, String)]) -> Result<()> {
+    let tp: u32 = atom.element.strip_prefix('X').and_then(|n| n.parse().ok())
+        .with_context(|| format!(
+            "a type map was given, but the dump already names elements ({:?}) in its element or typelabel column",
+            atom.element))?;
+    let (_, sym) = map.iter().find(|(t, _)| *t == tp)
+        .with_context(|| format!("atom type {tp} is missing from the type map"))?;
+    atom.element = sym.clone();
+    Ok(())
 }
 
 #[cfg(test)]
 fn parse_lammps_dump(content: &str, units: Option<LammpsUnits>) -> Result<(Trajectory, Vec<Notice>)> {
-    parse_dump_lines(content.lines().map(|l| Ok(l.to_string())), units)
+    let mut traj = Trajectory::new();
+    let warnings = parse_dump_lines(content.lines().map(|l| Ok(l.to_string())), units, &mut traj)?;
+    Ok((traj, warnings))
 }
 
 /// The units after an `ITEM: UNITS` line naming `style`, given the units in force.
@@ -263,9 +287,9 @@ fn units_item(style: &str, units: Option<LammpsUnits>) -> Result<Option<LammpsUn
 fn parse_dump_lines(
     mut lines: impl Iterator<Item = Result<String>>,
     units: Option<LammpsUnits>,
-) -> Result<(Trajectory, Vec<Notice>)> {
+    traj: &mut impl FrameSink,
+) -> Result<Vec<Notice>> {
     let is_step = |l: &str| l.trim().starts_with("ITEM: TIMESTEP");
-    let mut traj = Trajectory::new();
     let mut warnings = Vec::new();
     // Raw element column -> split element symbol; returned once as a Notice at the end of the read
     let mut site_map: BTreeMap<String, String> = BTreeMap::new();
@@ -279,7 +303,7 @@ fn parse_dump_lines(
     let mut start = 0usize;
     let mut next = loop {
         match lines.next().transpose()? {
-            None => return Ok((traj, warnings)),
+            None => return Ok(warnings),
             Some(l) if is_step(&l) => break Some(l),
             Some(l) => {
                 if after_units_item {
@@ -307,8 +331,8 @@ fn parse_dump_lines(
             units = units_item(frame_lines.get(k + 1).map_or("", |l| l.trim()), units)?;
         }
         let view: Vec<&str> = frame_lines.iter().map(|l| l.as_str()).collect();
-        match parse_frame(&view, traj.frames.last(), next.is_none(), units, &mut site_map, &mut unknown_prefixes) {
-            Ok(frame) => traj.add_frame(frame),
+        match parse_frame(&view, traj.last(), next.is_none(), units, &mut site_map, &mut unknown_prefixes) {
+            Ok(frame) => traj.push(frame)?,
             Err(FrameError::Invalid(why)) => bail!("frame {} (line {}): {why}", traj.n_frames(), start + 1),
             Err(FrameError::Incomplete(why)) => {
                 let k = traj.n_frames();
@@ -325,7 +349,7 @@ fn parse_dump_lines(
     }
 
     warnings.extend(site_map_warnings(&site_map, &unknown_prefixes));
-    Ok((traj, warnings))
+    Ok(warnings)
 }
 
 /// 一帧读不成的两种原因，调用者对它们的处置不同。

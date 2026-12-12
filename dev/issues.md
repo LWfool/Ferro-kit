@@ -5,6 +5,7 @@
 | 位置 | 陷阱 | 正确做法 |
 |---|---|---|
 | `cell.rs` | 浮点误差约 1e-15 | 断言用 `< 1e-10`，不能用 `assert_eq!` |
+| `ferro-io/src/format.rs` 读后检查 | 读完之后的检查（位置有限、零帧报错、type map、位点表共享）`read_as` 对整条轨迹做一遍，`read_each` 的 `Streamed::hand_on` 逐帧做一遍：只改一处，逐帧读与整读就分岔，而 `info` 走的是逐帧那条（2026-12-12 D2 第 1 步） | 两处一起改；`read_each_hands_on_the_frames_read_as_gives` 对同一批输入比对帧、元数据、告警与报错文字，新检查给它加一例。sink 自己的错误存进 `failed` 原样返回，不经 reader 包上 "parsing <path>" |
 | CLI 新子命令的输入 | 照旧声明 `Vec<PathBuf>` 不加 `required`，再在 run 里查空：clap 放行「给了选项没给 `-i`」，报错落到 ferro 自己的退出码 1（2026-12-12 D7 前的做法） | `-i` 一律 `required = true`；「只敲命令名打页面」由 `main.rs::bare_shows_page` 统一做，新子命令只要在 `help::PAGES` 登记页面。`doc` 例外（裸敲列主题） |
 | `msd.rs` FFT | `S1 − 2·S2` 是两个 ~\|r\|² 的大数相减，解包裹坐标离原点越远越吃有效位 | 每条序列先减均值（MSD 平移不变） |
 | TOR 单测 | 原子从未跨边界时 TOR 与格点视图结果**相同**，这种测试什么也证明不了 | 先跨一次边界、再让盒子伸缩（`test_tor_does_not_follow_lattice_scaling`） |

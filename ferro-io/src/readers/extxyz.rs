@@ -1,20 +1,30 @@
 use std::path::Path;
 use crate::Notice;
 use std::collections::{BTreeSet, HashMap};
-use ferro_core::{matrix3_row_major, Atom, Cell, Frame, Trajectory};
+use ferro_core::{matrix3_row_major, Atom, Cell, Frame};
+#[cfg(test)]
+use ferro_core::Trajectory;
 use ferro_core::units::ASE_FS;
 use nalgebra::{Matrix3, Vector3};
 use anyhow::{bail, ensure, Context, Result};
-use super::util::{drop_truncated, species_element};
+use super::util::{drop_truncated, species_element, FrameSink};
 
 /// One parsed atom line: the atom, and its force and velocity when the file has them.
 type AtomLine = (Atom, Option<Vector3<f64>>, Option<Vector3<f64>>);
 
 /// Reads extended XYZ, returning what the reader noticed alongside the frames: an
 /// incomplete last frame is dropped and named, as the LAMMPS dump reader does.
+#[cfg(test)]
 pub fn read_extxyz(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
+    let mut traj = Trajectory::new();
+    let warnings = read_extxyz_into(path, &mut traj)?;
+    Ok((traj, warnings))
+}
+
+/// Reads extended XYZ into `traj` one frame at a time, returning what the reader noticed.
+pub(crate) fn read_extxyz_into(path: &Path, traj: &mut impl FrameSink) -> Result<Vec<Notice>> {
     let path_ = path.display();
-    parse_frames(super::util::text_lines(path)?).with_context(|| format!("parsing {path_}"))
+    parse_frames(super::util::text_lines(path)?, traj).with_context(|| format!("parsing {path_}"))
 }
 
 /// Whether a `.xyz` file is really extended XYZ: its first comment line (line 2)
@@ -47,7 +57,9 @@ pub fn is_extxyz(path: &Path) -> Result<bool> {
 
 #[cfg(test)]
 fn parse_extxyz(content: &str) -> Result<Trajectory> {
-    Ok(parse_frames(content.lines().map(|l| Ok(l.to_string())))?.0)
+    let mut traj = Trajectory::new();
+    parse_frames(content.lines().map(|l| Ok(l.to_string())), &mut traj)?;
+    Ok(traj)
 }
 
 /// Parses extended XYZ from its lines, one frame at a time (review C-1: the whole
@@ -56,10 +68,9 @@ fn parse_extxyz(content: &str) -> Result<Trajectory> {
 /// A read error is returned where the line is taken, as in the other streaming readers
 /// (review 2026-12-09 E2-7): it never reaches the parse as a shortened file, where a
 /// "missing atom line" would name the wrong problem.
-fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajectory, Vec<Notice>)> {
+fn parse_frames(lines: impl Iterator<Item = Result<String>>, traj: &mut impl FrameSink) -> Result<Vec<Notice>> {
     // Line numbers from 1, so a parse error names the file's line
     let mut lines = lines.enumerate().map(|(i, l)| l.map(|l| (i + 1, l))).peekable();
-    let mut traj = Trajectory::new();
     let mut warnings = Vec::new();
     // Columns and comment-line keys some frame had and this reader does not read, for one note
     let mut unread_cols: BTreeSet<String> = BTreeSet::new();
@@ -224,10 +235,10 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
             .then(|| ["config_type", "comment"].into_iter().find(|k| kv.contains_key(*k)))
             .flatten();
         if let Some(key) = title_key {
-            traj.metadata.title = Some(kv[key].clone());
+            traj.metadata_mut().title = Some(kv[key].clone());
         }
         unread_keys.extend(kv.into_keys().filter(|k| !READ_KEYS.contains(&k.as_str()) && Some(k.as_str()) != title_key));
-        traj.add_frame(frame);
+        traj.push(frame)?;
     }
 
     // One note for the file, not one per frame: an ASE / MACE file (REF_energy, REF_forces,
@@ -243,7 +254,7 @@ fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajecto
         warnings.push(Notice::note(None, format!("not read, and lost if written back: {}", unread.join("; "))));
     }
 
-    Ok((traj, warnings))
+    Ok(warnings)
 }
 
 /// The comment-line keys every frame reads (config_type / comment are read as the title, first frame only).
@@ -581,6 +592,13 @@ fn parse_properties(spec: &str) -> Result<Vec<(String, usize)>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole-read form the tests below were written against; shadows the glob import.
+    fn parse_frames(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajectory, Vec<Notice>)> {
+        let mut traj = Trajectory::new();
+        let warnings = super::parse_frames(lines, &mut traj)?;
+        Ok((traj, warnings))
+    }
 
     const SINGLE: &str = r#"2
 Lattice="2.87 0.0 0.0 0.0 2.87 0.0 0.0 0.0 2.87" Properties=species:S:1:pos:R:3 pbc="T T T" energy=-17.43

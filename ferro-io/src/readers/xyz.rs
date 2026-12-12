@@ -1,19 +1,28 @@
 use std::path::Path;
 use crate::Notice;
-use ferro_core::{Atom, Frame, Trajectory};
+use ferro_core::{Atom, Frame};
+#[cfg(test)]
+use ferro_core::Trajectory;
 use nalgebra::Vector3;
 use anyhow::{anyhow, bail, Context, Result};
-use super::util::{drop_truncated, species_element};
+use super::util::{drop_truncated, species_element, FrameSink};
 
 /// Reads an XYZ file, multi-frame (consecutive blocks), returning what the reader
 /// noticed: an incomplete last frame is dropped and named, as the LAMMPS dump reader does.
+#[cfg(test)]
 pub fn read_xyz(path: &Path) -> Result<(Trajectory, Vec<Notice>)> {
-    parse_xyz_lines(super::util::text_lines(path)?).with_context(|| format!("parsing {}", path.display()))
+    let mut traj = Trajectory::new();
+    let warnings = read_xyz_into(path, &mut traj)?;
+    Ok((traj, warnings))
 }
 
-fn parse_xyz_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Trajectory, Vec<Notice>)> {
+/// Reads plain XYZ into `traj` one frame at a time, returning what the reader noticed.
+pub(crate) fn read_xyz_into(path: &Path, traj: &mut impl FrameSink) -> Result<Vec<Notice>> {
+    parse_xyz_lines(super::util::text_lines(path)?, traj).with_context(|| format!("parsing {}", path.display()))
+}
+
+fn parse_xyz_lines(lines: impl Iterator<Item = Result<String>>, traj: &mut impl FrameSink) -> Result<Vec<Notice>> {
     let mut lines = lines.enumerate().map(|(i, l)| (i + 1, l)).peekable();
-    let mut traj = Trajectory::new();
     let mut warnings = Vec::new();
 
     'frames: loop {
@@ -60,13 +69,13 @@ fn parse_xyz_lines(lines: impl Iterator<Item = Result<String>>) -> Result<(Traje
         if traj.n_frames() == 0 {
             let s = comment.trim();
             if !s.is_empty() {
-                traj.metadata.title = Some(s.to_string());
+                traj.metadata_mut().title = Some(s.to_string());
             }
         }
 
-        traj.add_frame(frame);
+        traj.push(frame)?;
     }
-    Ok((traj, warnings))
+    Ok(warnings)
 }
 
 /// One atom line: element (or atomic number) and three coordinates.

@@ -310,6 +310,11 @@ command line alike; regenerate it rather than migrating it.
   its atom style). `ferro_io::read_lammps_dump`, `read_qe_out`, `write_lammps_data`,
   `write_lammps_dump` and `dump_name` are no longer exported: read with `read_as(path,
   Format::LammpsDump, &opts)` / `read_aimd_as(path, AimdFormat::QeOut)`, write with `write`.
+- `ferro info` reads an XYZ, extended XYZ or LAMMPS dump trajectory frame by frame and holds two
+  frames, whatever the length of the file (5003 atoms × 400 frames: peak memory 59 MB → 7 MB); the
+  output is unchanged. Rust library: `ferro_io::read_each(path, format, &opts, |k, frame| ...)`
+  hands each frame to a callback, with the checks and type map of `read_as`, and returns a
+  `ReadEach` (frame count, metadata, notices).
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

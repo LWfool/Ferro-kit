@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Args;
 use crate::args::common::ReadArgs;
-use crate::io_dispatch::read_trajectory;
+use crate::io_dispatch::read_frames;
 use ferro_core::units::AMU_ANG3_TO_G_CM3;
 use ferro_core::Frame;
 use std::collections::BTreeMap;
@@ -23,16 +23,22 @@ pub fn run(args: &InfoCmd) -> Result<usize> {
     // clap requires -i; the command alone prints its page (main)
     let input = &crate::batch::exact_inputs("info", &args.input, 1)?[0];
 
-    let traj = read_trajectory(input, &args.read)?;
-    let n = traj.frames.len();
+    // Frame by frame, holding the first and the last only: a whole read held every frame to
+    // print two (review 2026-12-10 F8-1, D2 step 1)
+    let (mut first, mut last) = (None, None);
+    let summary = read_frames(input, &args.read, |k, frame| {
+        if k == 0 { first = Some(frame.clone()) } else { last = Some(frame.clone()) }
+        Ok(())
+    })?;
+    let n = summary.n_frames;
 
     outln!("File:   {}", input.display());
     outln!("Frames: {n}");
 
-    // n >= 1: ferro_io::read_as refuses a file with no frame
-    let mut ok = print_frame_info(&traj.frames[0], 0, input);
-    if n > 1 {
-        ok &= print_frame_info(&traj.frames[n - 1], n - 1, input);
+    // n >= 1: ferro_io::read_each refuses a file with no frame
+    let mut ok = print_frame_info(first.as_ref().expect("n >= 1"), 0, input);
+    if let Some(last) = &last {
+        ok &= print_frame_info(last, n - 1, input);
     }
 
     Ok(usize::from(!ok))

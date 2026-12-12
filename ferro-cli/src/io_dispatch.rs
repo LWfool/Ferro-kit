@@ -4,8 +4,8 @@
 
 use std::path::Path;
 use anyhow::{bail, Context, Result};
-use ferro_core::Trajectory;
-use ferro_io::{Format, ReadOptionMisfit, ReadOptions};
+use ferro_core::{Frame, Trajectory};
+use ferro_io::{Format, ReadEach, ReadOptionMisfit, ReadOptions};
 
 use crate::args::common::ReadArgs;
 
@@ -41,17 +41,30 @@ pub fn check_read_args(path: &Path, opts: &ReadArgs) -> Result<()> {
 /// Reads any supported file or DeePMD directory, printing what the reader noticed.
 pub fn read_trajectory(path: &Path, opts: &ReadArgs) -> Result<Trajectory> {
     check_read_args(path, opts)?;
-    let options = ReadOptions {
-        units: opts.units,
-        atom_style: opts.atom_style,
-        type_map: opts.type_map.as_ref().map(|m| m.0.clone()),
-    };
+    let options = read_options(opts);
     let (traj, report) = match opts.format_in {
         Some(f) => ferro_io::read_as(path, f, &options)?,
         None => ferro_io::read(path, &options)?,
     };
     crate::report::notices(path, &report.warnings);
     Ok(traj)
+}
+
+/// [`read_trajectory`] frame by frame: each frame goes to `each` and is not kept
+/// (`ferro_io::read_each`), and what the reader noticed is printed after the last.
+pub fn read_frames(path: &Path, opts: &ReadArgs, each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
+    check_read_args(path, opts)?;
+    let summary = ferro_io::read_each(path, opts.format_in, &read_options(opts), each)?;
+    crate::report::notices(path, &summary.report.warnings);
+    Ok(summary)
+}
+
+fn read_options(opts: &ReadArgs) -> ReadOptions {
+    ReadOptions {
+        units: opts.units,
+        atom_style: opts.atom_style,
+        type_map: opts.type_map.as_ref().map(|m| m.0.clone()),
+    }
 }
 
 /// Returns the format matrix of `ferro convert`'s page: how each format is
