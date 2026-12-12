@@ -327,6 +327,12 @@ command line alike; regenerate it rather than migrating it.
   are unchanged to the bit. A label that holds a `-` or a frame without a cell is reported when
   its frame is read, so a file with both reports whichever comes first. Rust library:
   `ferro_analysis::AngleAccumulator` (`new`, `push`, `finish`); `calc_angle` is unchanged.
+- `ferro net` reads frame by frame as well (same 400 frames: 85 MB → 42 MB, and 42 MB at 800
+  frames); the products are unchanged to the bit. An `auto` cutoff reads the file once for its
+  g(r) and once more for the network. `--export-traj` still holds the labelled frames until it
+  writes them (327 MB for these 400 frames, 375 MB before). Rust library:
+  `ferro_analysis::NetworkAccumulator` (`new`, `push`, `finish`); `shell_cutoffs` locates the
+  first shells on a g(r) computed with `SHELL_GR_PARAMS`, what `first_shell_cutoffs` does in one call.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

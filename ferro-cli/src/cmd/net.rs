@@ -16,16 +16,17 @@
 
 use anyhow::{anyhow, bail, Result};
 use clap::{Args, ValueEnum};
-use ferro_analysis::{first_shell_cutoffs, ShellCutoff};
-use ferro_analysis::{calc_network, calc_network_typed, AtomType, NetworkResult, TypeParams};
+use ferro_analysis::{shell_cutoffs, GrResult, ShellCutoff, SHELL_GR_PARAMS};
+use ferro_analysis::{AtomType, NetworkAccumulator, NetworkResult, TypeParams};
 use ferro_core::{Frame, Trajectory};
 use std::ffi::OsString;
 use std::path::Path;
 use ferro_io::{write_numbered, Format, LammpsUnits, WriteOptions};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::args::common::CommonArgs;
 use crate::batch::{self, Summary};
+use crate::cmd::traj::gr_of;
 
 #[derive(Args, Debug)]
 pub struct NetCmd {
@@ -102,27 +103,37 @@ pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {
         .flat_map(|(a, b)| [a, b])
         .collect();
     // net 没有类型选择,故无 label 段
-    let (results, failures, out) = batch::drive(&cmd.common, None, |inp, traj, out| {
-        // Analysed as usual (an Al-free sample in a composition scan is common), but said:
-        // a cutoff naming an absent element (or a misspelt one) counts nothing in this input
-        let present = traj.frames[0].unique_elements(); // read_as refuses a file with no frame
-        for e in named.iter().filter(|e| !present.contains(e)) {
-            crate::report::warn(inp.path.display(), format!(
-                "{e} is named in a cutoff but absent from this input; its pairs count nothing"));
-        }
-        let (params, shells) = resolve_auto(&params, &auto, traj, &present, &inp.path)?;
-        let result = match cmd.export_traj {
-            // One classification feeds both the statistics and the labelled trajectory; each
-            // frame is labelled as its types arrive (review 2026-12-10 F5-1)
-            Some(fmt) => {
-                let mut frames = Vec::with_capacity(traj.n_frames());
-                let result = calc_network_typed(traj, &params, |frame, types| frames.push(labelled(frame, types)))?;
-                let labelled_traj = Trajectory { frames, metadata: traj.metadata.clone() };
-                export_labelled(&labelled_traj, &inp.label, out, fmt, cmd.common.read.units)?;
-                result
-            }
-            None => calc_network(traj, &params)?,
+    let (results, failures, out) = batch::drive_frames(&cmd.common, None, |inp, mut frames, out| {
+        // Frame 0's elements, taken with the first frame of the first read: the g(r) of an
+        // `auto` cutoff, else the classification
+        let mut present = None;
+        let (params, shells) = if auto.is_empty() {
+            (params.clone(), Vec::new())
+        } else {
+            let gr = gr_of(&mut frames, &SHELL_GR_PARAMS, |first| {
+                present = Some(say_absent(first, &named, &inp.path));
+                Ok(())
+            })?;
+            resolve_auto(&params, &auto, &gr, present.as_deref().expect("gr_of saw frame 0"), &inp.path)?
         };
+        // One classification feeds both the statistics and the labelled trajectory; each
+        // frame is labelled as its types arrive (review 2026-12-10 F5-1). The labelled frames
+        // are still held until they are written
+        let mut acc = NetworkAccumulator::new(&params)?;
+        let mut labelled_frames = Vec::new();
+        let metadata = frames.chunks(|chunk| {
+            if present.is_none() {
+                present = Some(say_absent(&chunk[0], &named, &inp.path));
+            }
+            Ok(acc.push(chunk, |frame, types| if cmd.export_traj.is_some() {
+                labelled_frames.push(labelled(frame, types));
+            })?)
+        })?;
+        let result = acc.finish()?;
+        if let Some(fmt) = cmd.export_traj {
+            let labelled_traj = Trajectory { frames: labelled_frames, metadata };
+            export_labelled(&labelled_traj, &inp.label, out, fmt, cmd.common.read.units)?;
+        }
         Ok((result, shells))
     })?;
 
@@ -405,6 +416,18 @@ fn build_params(
     Ok((params, auto))
 }
 
+/// Warns of each element named in a cutoff but absent from `first`, an input's frame 0, and
+/// returns its elements. Analysed as usual (an Al-free sample in a composition scan is common),
+/// but said: a cutoff naming an absent element (or a misspelt one) counts nothing in this input
+fn say_absent(first: &Frame, named: &BTreeSet<&String>, source: &Path) -> Vec<String> {
+    let present = first.unique_elements();
+    for e in named.iter().filter(|e| !present.contains(e)) {
+        crate::report::warn(source.display(), format!(
+            "{e} is named in a cutoff but absent from this input; its pairs count nothing"));
+    }
+    present
+}
+
 /// Fills the `auto` cutoffs from this input's own g(r) and prints what it chose.
 ///
 /// Each input gets its own value: the first-shell edge moves with composition, so one
@@ -412,15 +435,12 @@ fn build_params(
 fn resolve_auto(
     template: &TypeParams,
     auto: &[(String, String)],
-    traj: &Trajectory,
+    gr: &GrResult,
     present: &[String],
     source: &Path,
 ) -> Result<(TypeParams, Vec<Option<ShellCutoff>>)> {
-    if auto.is_empty() {
-        return Ok((template.clone(), Vec::new()));
-    }
     let pairs: Vec<(&str, &str)> = auto.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
-    let found = first_shell_cutoffs(traj, &pairs)?;
+    let found = shell_cutoffs(gr, &pairs);
 
     let mut params = template.clone();
     let mut shells = Vec::with_capacity(auto.len());
@@ -508,6 +528,7 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferro_analysis::{calc_gr, calc_network, calc_network_typed};
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -710,7 +731,7 @@ mod tests {
     #[test]
     fn test_resolve_auto_fills_the_cutoff_from_the_gap_behind_the_first_shell() {
         let (p, auto) = build_params(&args(&["--P-O=auto"]), None, None).unwrap();
-        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
+        let (p, shells) = resolve_auto(&p, &auto, &calc_gr(&phosphate_box(), &SHELL_GR_PARAMS).unwrap(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
         let rc = p.cutoffs[&("P".to_string(), "O".to_string())];
         assert!(rc > 1.6 && rc < 4.6, "截断应落在 1.5 Å 壳层之后的空隙里，得到 {rc}");
         let s = shells[0].expect("P-O 有第一壳层");
@@ -722,7 +743,7 @@ mod tests {
     fn test_resolve_auto_skips_a_pair_absent_from_the_input() {
         // A sample without Al is analysed, as with a numeric cutoff, rather than failing the file
         let (p, auto) = build_params(&args(&["--P-O=auto", "--Al-O=auto"]), None, None).unwrap();
-        let (p, shells) = resolve_auto(&p, &auto, &phosphate_box(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
+        let (p, shells) = resolve_auto(&p, &auto, &calc_gr(&phosphate_box(), &SHELL_GR_PARAMS).unwrap(), &phosphate_box().frames[0].unique_elements(), Path::new("box")).unwrap();
         assert!(shells[0].is_none(), "Al-O is absent, so its shell is None");
         assert_eq!(p.cutoffs[&("Al".to_string(), "O".to_string())], f64::MIN_POSITIVE);
         assert!(p.cutoffs.values().all(|c| c.is_finite()), "no NaN may reach calc_network");

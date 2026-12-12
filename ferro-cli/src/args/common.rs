@@ -6,8 +6,8 @@ use anyhow::{anyhow, Result};
 use clap::builder::TypedValueParser;
 use clap::Args;
 use ferro_analysis::GroupBy;
-use ferro_core::{Frame, Trajectory};
-use ferro_io::{AtomStyle, Format, LammpsUnits};
+use ferro_core::{Frame, Trajectory, TrajectoryMetadata};
+use ferro_io::{AtomStyle, Format, LammpsUnits, ReadEach};
 use std::path::{Path, PathBuf};
 
 use crate::batch;
@@ -191,16 +191,18 @@ impl Frames<'_> {
     /// read of its own beforehand: holding the last N to drop the rest held N frames, which a
     /// `--last-n` of half a long trajectory makes as large as the whole read. A format read
     /// whole anyway is parsed once and held for every later read.
-    pub fn chunks(&mut self, mut each: impl FnMut(&[Frame]) -> Result<()>) -> Result<()> {
+    ///
+    /// Returns the trajectory's metadata, as the whole read gives it.
+    pub fn chunks(&mut self, mut each: impl FnMut(&[Frame]) -> Result<()>) -> Result<TrajectoryMetadata> {
         let skip = match (self.skip, self.last_n) {
             (Some(s), _) => s,
             (None, None) => 0,
-            (None, Some(n)) => self.read_through(|_, _| Ok(()))?.saturating_sub(n),
+            (None, Some(n)) => self.read_through(|_, _| Ok(()))?.n_frames.saturating_sub(n),
         };
         self.skip = Some(skip);
         let batch = 2 * rayon::current_num_threads();
         let mut chunk = Vec::with_capacity(batch);
-        self.read_through(|k, frame| {
+        let read = self.read_through(|k, frame| {
             if k >= skip {
                 chunk.push(frame.clone());
                 if chunk.len() == batch {
@@ -213,11 +215,11 @@ impl Frames<'_> {
         if !chunk.is_empty() {
             each(&chunk)?;
         }
-        Ok(())
+        Ok(read.metadata)
     }
 
-    /// One read of the file, its frames handed to `each`: the frame count.
-    fn read_through(&mut self, mut each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<usize> {
+    /// One read of the file, its frames handed to `each`.
+    fn read_through(&mut self, mut each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
         if !self.noticed && !self.read.format_in.map_or_else(|| Format::detect(self.path), Ok)?.streamed() {
             self.held = Some(read_trajectory(self.path, self.read)?);
             self.noticed = true;
@@ -226,14 +228,14 @@ impl Frames<'_> {
             for (k, frame) in traj.frames.iter().enumerate() {
                 each(k, frame)?;
             }
-            return Ok(traj.n_frames());
+            return Ok(ReadEach { n_frames: traj.n_frames(), metadata: traj.metadata.clone(), ..Default::default() });
         }
         let summary = read_frames_quietly(self.path, self.read, each)?;
         if !self.noticed {
             crate::report::notices(self.path, &summary.report.warnings);
             self.noticed = true;
         }
-        Ok(summary.n_frames)
+        Ok(summary)
     }
 }
 

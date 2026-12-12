@@ -685,7 +685,7 @@ struct FrameData {
 /// An error for an empty trajectory, no former-ligand cutoff, a frame without a
 /// cell, or a cutoff past the minimum-image bound.
 pub fn calc_network(traj: &Trajectory, params: &TypeParams) -> ferro_core::Result<NetworkResult> {
-    network(traj, params, false, |_, _| {})
+    calc_network_typed(traj, params, |_, _| {})
 }
 
 /// [`calc_network`], also handing every frame with its atom types to `on_types`, in
@@ -698,65 +698,121 @@ pub fn calc_network_typed(
     params: &TypeParams,
     on_types: impl FnMut(&Frame, Vec<AtomType>),
 ) -> ferro_core::Result<NetworkResult> {
-    network(traj, params, true, on_types)
+    // Named first, as before the statistics were summed frame by frame
+    if traj.frames.is_empty() { return Err(ChemError("trajectory is empty".into())); }
+    let mut acc = NetworkAccumulator::new(params)?;
+    acc.push(&traj.frames, on_types)?;
+    acc.finish()
 }
 
-fn network(
-    traj: &Trajectory,
-    params: &TypeParams,
-    keep_types: bool,
-    mut on_types: impl FnMut(&Frame, Vec<AtomType>),
-) -> ferro_core::Result<NetworkResult> {
-    if traj.frames.is_empty() { return Err(ChemError("trajectory is empty".into())); }
-    if params.cutoffs.is_empty() { return Err(ChemError("no former-ligand cutoff given".into())); }
-    params.validate()?;
+/// [`calc_network_typed`] for frames that come one chunk at a time, such as a trajectory
+/// read frame by frame: `new`, then `push` every frame in order, then `finish`, which gives
+/// `calc_network`'s result to the bit (review 2026-12-10 F8-1, D2 step 2).
+pub struct NetworkAccumulator {
+    params: TypeParams,
+    n_frames: usize,
+    /// Frame 0's composition, which every frame must have; its atom count is `n_atoms`
+    first: Option<BTreeMap<String, usize>>,
+    n_atoms: usize,
+    /// The largest cutoff of a pair present in frame 0, with its name
+    bound: Option<(String, f64)>,
+    /// The tightest frame and its bound, once a frame's minimum-image bound is below the
+    /// largest cutoff: the classification stops, and `finish` names it
+    exceeded: Option<(usize, f64)>,
+    acc: Accumulator,
+}
 
-    // Fractions average over every frame, an absent element counting 0, and n_atoms comes
-    // from frame 0: a frame of another composition would dilute both silently
-    fn composition(f: &Frame) -> BTreeMap<&str, usize> {
-        let mut c = BTreeMap::new();
-        for a in f.atoms() { *c.entry(a.element).or_default() += 1; }
-        c
+impl NetworkAccumulator {
+    pub fn new(params: &TypeParams) -> ferro_core::Result<Self> {
+        if params.cutoffs.is_empty() { return Err(ChemError("no former-ligand cutoff given".into())); }
+        params.validate()?;
+        Ok(Self {
+            params: params.clone(), n_frames: 0, first: None, n_atoms: 0, bound: None, exceeded: None,
+            acc: Accumulator::default(),
+        })
     }
-    let first = composition(&traj.frames[0]);
-    if let Some(k) = traj.frames.iter().position(|f| composition(f) != first) {
-        return Err(ChemError(format!(
-            "frame {k} has another composition than frame 0; network statistics need a fixed one"
-        )));
-    }
 
-    // Coordination goes by the minimum image: past the bound of the largest cutoff,
-    // ligands in farther images are missed. A frame without a cell is an error, as
-    // in every other analysis, not skipped (review A-6). Only pairs present in the
-    // composition count, as in classify_with_cell: an absent pair's cutoff is never used
-    // (review 2026-12-10 F5-G2)
-    let bound = params.cutoffs.iter().chain(&params.modifier_cutoffs)
-        .filter(|((a, b), _)| first.contains_key(a.as_str()) && first.contains_key(b.as_str()))
-        .max_by(|x, y| x.1.total_cmp(y.1))
-        .map(|((a, b), &rcut)| (format!("{a}-{b} cutoff"), rcut));
-    let cells = check::all_periodic_cells(traj, bound.as_ref().map(|(name, rcut)| (name.as_str(), *rcut)))?;
-
-    let n_frames = traj.frames.len();
-    let n_atoms = traj.frames[0].n_atoms();
-
-    // Frames are classified in parallel but pushed in frame order, so the Welford moments
-    // are bit-identical whatever the thread count; a rayon fold/reduce merged them in an
-    // order set by the schedule (review 2026-10-30 A2-M1, as R3-1 did for md)
-    let mut acc = Accumulator::default();
-    let pairs: Vec<(&Frame, &PeriodicCell)> = traj.frames.iter().zip(&cells).collect();
-    crate::md::util::par_map_in_order(&pairs, |&(frame, cell)| {
-        let ft = classify::classify_with_cell(frame, cell, params)
-            .expect("checked at the entry by validate and check::all_periodic_cells");
-        let fd = compute_frame(&ft, frame);
-        (fd, frame, keep_types.then_some(ft.types))
-    }, |(fd, frame, types)| {
-        acc.push(&fd);
-        if let Some(types) = types {
-            on_types(frame, types);
+    /// Classifies `frames`, the next ones in order, handing each frame with its atom types to
+    /// `on_types` as [`calc_network_typed`] does. Each frame is checked as it comes, its errors
+    /// naming it by its number in the whole stream.
+    /// An error leaves the accumulator part-way through `frames`: drop it, push and finish no more.
+    /// Unlike [`calc_network_typed`], an error in a later push or in `finish` comes after
+    /// `on_types` has had the frames of the earlier pushes: a caller writing them out holds
+    /// them until `finish` succeeds.
+    pub fn push(&mut self, frames: &[Frame], mut on_types: impl FnMut(&Frame, Vec<AtomType>)) -> ferro_core::Result<()> {
+        // Fractions average over every frame, an absent element counting 0, and n_atoms comes
+        // from frame 0: a frame of another composition would dilute both silently
+        fn composition(f: &Frame) -> BTreeMap<String, usize> {
+            let mut c = BTreeMap::new();
+            for a in f.atoms() { *c.entry(a.element.to_string()).or_default() += 1; }
+            c
         }
-    });
+        let mut cells = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let k = self.n_frames;
+            let comp = composition(frame);
+            match &self.first {
+                None => {
+                    // Coordination goes by the minimum image: past the bound of the largest cutoff,
+                    // ligands in farther images are missed. A frame without a cell is an error, as
+                    // in every other analysis, not skipped (review A-6). Only pairs present in the
+                    // composition count, as in classify_with_cell: an absent pair's cutoff is never
+                    // used (review 2026-12-10 F5-G2)
+                    self.bound = self.params.cutoffs.iter().chain(&self.params.modifier_cutoffs)
+                        .filter(|((a, b), _)| comp.contains_key(a.as_str()) && comp.contains_key(b.as_str()))
+                        .max_by(|x, y| x.1.total_cmp(y.1))
+                        .map(|((a, b), &rcut)| (format!("{a}-{b} cutoff"), rcut));
+                    self.n_atoms = frame.n_atoms();
+                    self.first = Some(comp);
+                }
+                Some(first) if *first != comp => return Err(ChemError(format!(
+                    "frame {k} has another composition than frame 0; network statistics need a fixed one"
+                ))),
+                Some(_) => {}
+            }
+            let pc = check::periodic_cell_at(k, frame)?;
+            let tight = pc.mic_bound();
+            if let Some((_, rcut)) = &self.bound
+                && *rcut > tight && self.exceeded.is_none_or(|(_, b)| tight < b) {
+                self.exceeded = Some((k, tight));
+            }
+            cells.push(pc);
+            self.n_frames += 1;
+        }
+        // Past the bound the classification is wrong, and finish refuses it
+        if self.exceeded.is_some() {
+            return Ok(());
+        }
 
-    Ok(acc.finalize(n_frames, n_atoms, params.clone()))
+        // Frames are classified in parallel but pushed in frame order, so the Welford moments
+        // are bit-identical whatever the thread count; a rayon fold/reduce merged them in an
+        // order set by the schedule (review 2026-10-30 A2-M1, as R3-1 did for md)
+        let params = &self.params;
+        let acc = &mut self.acc;
+        let pairs: Vec<(&Frame, &PeriodicCell)> = frames.iter().zip(&cells).collect();
+        crate::md::util::par_map_in_order(&pairs, |&(frame, cell)| {
+            let ft = classify::classify_with_cell(frame, cell, params)
+                .expect("checked at the entry by validate and above against the minimum-image bound");
+            let fd = compute_frame(&ft, frame);
+            (fd, frame, ft.types)
+        }, |(fd, frame, types)| {
+            acc.push(&fd);
+            on_types(frame, types);
+        });
+        Ok(())
+    }
+
+    /// The statistics of the frames pushed.
+    pub fn finish(self) -> ferro_core::Result<NetworkResult> {
+        if self.n_frames == 0 { return Err(ChemError("trajectory is empty".into())); }
+        if let (Some((i, bound)), Some((name, rcut))) = (self.exceeded, &self.bound) {
+            // check::within_mic_bound's words, for the tightest frame as it names it
+            return Err(ChemError(format!(
+                "{name} {rcut:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell (frame {i})"
+            )));
+        }
+        Ok(self.acc.finalize(self.n_frames, self.n_atoms, self.params))
+    }
 }
 
 // ─── 单帧计算 ─────────────────────────────────────────────────────────────────
@@ -1075,6 +1131,42 @@ mod tests {
         for _ in 0..5 {
             assert_eq!(bits(&run(8)), one);
         }
+        // Pushed in chunks of 3, the frames' order the only one kept (review 2026-12-10 D2 step 2)
+        let mut acc = NetworkAccumulator::new(&make_params(1.8)).unwrap();
+        let mut order = Vec::new();
+        for chunk in traj.frames.chunks(3) {
+            acc.push(chunk, |f, _| order.push(f as *const Frame)).unwrap();
+        }
+        assert_eq!(bits(&acc.finish().unwrap()), one);
+        assert_eq!(order, traj.frames.iter().map(|f| f as *const Frame).collect::<Vec<_>>());
+    }
+
+    /// Pushed frame by frame, a frame's errors name it by its number in the stream, and a cutoff
+    /// past the bound names the tightest frame
+    #[test]
+    fn stream_errors_name_the_frame_in_the_stream() {
+        let a = cube(vec![atom("P", 0.0, 0.0, 0.0), atom("O", 1.6, 0.0, 0.0)]);
+        let b = cube(vec![atom("P", 0.0, 0.0, 0.0), atom("Si", 1.6, 0.0, 0.0)]);
+        let mut acc = NetworkAccumulator::new(&make_params(2.3)).unwrap();
+        acc.push(std::slice::from_ref(&a), |_, _| {}).unwrap();
+        let err = acc.push(&[b], |_, _| {}).unwrap_err().to_string();
+        assert!(err.contains("frame 1 has another composition"), "{err}");
+
+        let sized = |side: f64| {
+            let mut f = a.clone();
+            f.cell = Some(Cell::from_matrix(Matrix3::from_diagonal(&Vector3::new(side, side, side))));
+            f
+        };
+        let mut acc = NetworkAccumulator::new(&make_params(2.3)).unwrap();
+        let mut handed_on = 0;
+        for side in [20.0, 4.4, 4.0, 4.2] {
+            acc.push(&[sized(side)], |_, _| handed_on += 1).unwrap();
+        }
+        assert_eq!(handed_on, 1, "no frame is classified from the first one past the bound on");
+        let err = acc.finish().unwrap_err().to_string();
+        assert!(err.contains("P-O cutoff 2.300 Å exceeds the minimum-image bound 2.000 Å of the cell (frame 2)"), "{err}");
+        let err = NetworkAccumulator::new(&make_params(2.3)).unwrap().finish().unwrap_err().to_string();
+        assert!(err.contains("trajectory is empty"), "{err}");
     }
 
     /// 取配体类型的 label → count 映射

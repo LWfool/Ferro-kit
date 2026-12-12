@@ -4,7 +4,7 @@
 //! same answer for the same trajectory, so there is one definition of "the edge of the
 //! first shell" in the project.
 
-use crate::md::gr::{calc_gr, GrParams};
+use crate::md::gr::{calc_gr, GrParams, GrResult, GroupBy};
 
 /// The first minimum of g(r) past its first peak, i.e. the edge of the first
 /// coordination shell.
@@ -51,12 +51,19 @@ pub fn first_shell_cutoffs(
     traj: &ferro_core::Trajectory,
     pairs: &[(&str, &str)],
 ) -> ferro_core::Result<Vec<Option<ShellCutoff>>> {
-    let params = GrParams { r_min: 0.001, r_max: 6.0, dr: 0.02, ..Default::default() };
-    let res = calc_gr(traj, &params)?;
-    Ok(pairs
+    Ok(shell_cutoffs(&calc_gr(traj, &SHELL_GR_PARAMS)?, pairs))
+}
+
+/// The g(r) grid [`first_shell_cutoffs`] locates the shells on (its documentation says why
+/// so coarse), for a caller that computes the g(r) itself, frame by frame.
+pub const SHELL_GR_PARAMS: GrParams = GrParams { r_min: 0.001, r_max: 6.0, dr: 0.02, group_by: GroupBy::Element };
+
+/// [`first_shell_cutoffs`] on a g(r) already computed with [`SHELL_GR_PARAMS`].
+pub fn shell_cutoffs(gr: &GrResult, pairs: &[(&str, &str)]) -> Vec<Option<ShellCutoff>> {
+    pairs
         .iter()
-        .map(|(a, b)| res.gr.get(&format!("{a}-{b}")).and_then(|g| shell_from_curve(&res.r, g)))
-        .collect())
+        .map(|(a, b)| gr.gr.get(&format!("{a}-{b}")).and_then(|g| shell_from_curve(&gr.r, g)))
+        .collect()
 }
 
 /// The peak/trough search itself, split out so it can be tested on a synthetic curve.

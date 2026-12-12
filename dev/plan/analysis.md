@@ -17,7 +17,8 @@
    - ✅ gr / sq：`GrAccumulator`，5003 原子 × 400 帧峰值 RSS 73 → 27 MB（800 帧仍 27 MB）
    - ✅ angle：`AngleAccumulator`，类型按出现序编号、低端按规范序的 `rank` 判（编号序 ≠ 规范序，Gemini
      审查指出），峰值 RSS 73 → 17 MB
-   - net：组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；`--export-traj` 仍收集
+   - ✅ net：`NetworkAccumulator`，组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；峰值 RSS 85 → 42 MB。
+     **遗留**：`--export-traj` 仍把带标注的帧收齐再写（400 帧 327 MB），要改须给 ferro-io 一个逐帧追加的 writer
    - map density / velocity / force / radius：`build_avg_frame` 改按帧序累加
 3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子
 

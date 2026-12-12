@@ -347,7 +347,7 @@ fn run_gr(c: &GrCmd) -> Result<usize> {
 /// The g(r) of one input read frame by frame, `first` checking frame 0 before it is counted.
 /// One pass, and a second when a frame's box falls below the bound frame 0 clamped `r_max` to
 /// (`GrAccumulator`): the second knows the tightest frame's bound, so it cannot fall again.
-fn gr_of(frames: &mut Frames, params: &GrParams, mut first: impl FnMut(&Frame) -> Result<()>) -> Result<GrResult> {
+pub(crate) fn gr_of(frames: &mut Frames, params: &GrParams, mut first: impl FnMut(&Frame) -> Result<()>) -> Result<GrResult> {
     let mut checked = false;
     let mut bound = None;
     loop {
