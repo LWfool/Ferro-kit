@@ -275,8 +275,20 @@ Full documentation:  ferro doc cli-reference"#,
     );
 }
 
+/// A group's commands, one line each with its clap `///` line: the group overview kept its own
+/// copy, which had drifted from `-h` (review 2026-12-10 F6-12).
+pub(crate) fn command_list<S: clap::Subcommand>() -> String {
+    let group = S::augment_subcommands(clap::Command::new("group"));
+    let width = group.get_subcommands().map(|c| c.get_name().len()).max().unwrap_or(0) + 2;
+    group.get_subcommands()
+        .map(|c| format!("  {:<width$}{}", c.get_name(), c.get_about().map(|a| a.to_string()).unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// `ferro traj` with no subcommand.
 pub fn print_traj_overview() {
+    let commands = command_list::<crate::cmd::traj::TrajCmd>();
     outln!(
         r#"ferro traj — Trajectory analysis
 
@@ -285,14 +297,7 @@ Usage:
   ferro traj <COMMAND>             show that command's parameters
 
 Commands:
-  gr        Radial distribution function g(r) and coordination number CN(r)
-  sq        Structure factor S(q) via Fourier transform of g(r)
-  msd       Mean square displacement MSD(t), time-shift averaged
-  angle     Bond angle distribution P(theta) for A-B-C triplets
-  vacf      Velocity autocorrelation function + Green-Kubo diffusion
-  rotcorr   Rotational correlation C2(t) / C1(t) for molecular bond vectors
-  vanhove   Van Hove self-correlation Gs(r, tau)
-  bondlife  Bond lifetimes + bond formation / breaking per frame
+{commands}
 
 Common options:
 {COMMON_OPTS}
@@ -310,6 +315,7 @@ Selecting types (gr / angle only):
 
 /// `ferro map` with no subcommand.
 pub fn print_map_overview() {
+    let commands = command_list::<crate::cmd::map::MapCmd>();
     outln!(
         r#"ferro map — Spatial distribution maps
 
@@ -318,12 +324,7 @@ Usage:
   ferro map <COMMAND>              show that command's parameters
 
 Commands:
-  density   Time-averaged number density [atoms/A^3] per voxel
-  velocity  Time-averaged speed |v| per voxel  (needs frame velocities)
-  force     Time-averaged force magnitude |f| per voxel  (needs frame forces)
-  radius    Hard-sphere spatial occupancy map
-  sdf       Cluster spatial distribution function (Qn-type, Kabsch alignment)
-  chg-sdf   Charge-density cluster SDF from QE pp.x cubes (--cubes, not -i)
+{commands}
 
 Common options:
 {COMMON_OPTS}
@@ -824,15 +825,14 @@ Full documentation:  ferro doc net"#
 // ─── ferro dataset ──────────────────────────────────────────────────────────
 
 pub fn print_dataset_overview() {
+    let commands = command_list::<crate::cmd::dataset::DatasetCmd>();
     outln!(
         r#"ferro dataset — Machine-learning training sets
 
   Three steps kept as separate commands, because the first one is expensive and
   its output is the copy you back up:
 
-  collect    AIMD output -> DeePMD system directories
-  filter     quality selection on an existing dataset
-  merge      combine same-composition datasets, resize sets
+{commands}
 
 Run a subcommand with no -i for its full page:
   ferro dataset collect"#
@@ -969,16 +969,15 @@ Full documentation:  ferro doc dataset merge"#
 
 /// `ferro build` with no subcommand.
 pub fn print_build_overview() {
+    let commands = command_list::<crate::cmd::build::BuildCmd>();
     outln!(
         r#"ferro build — Make structures
 
-  One product per command, <-o dir>/<op>_<input>[_<suffix>].<ext>, in the
-  input's format unless --format-out names another:
+  One product per command, <-o dir>/<op>_<input>[_<suffix>].<ext> (merge:
+  merge_<A>_<B>[_<suffix>], box: box[_<suffix>]), in the input's format (box:
+  vasp) unless --format-out names another:
 
-  supercell  replicate a cell nx x ny x nz times
-  vacuum     add a vacuum layer along one lattice vector
-  merge      stack two structures, merge_<A>_<B>[_<suffix>].<ext>
-  box        pack molecules into a cubic box, box[_<suffix>].vasp
+{commands}
 
 Run a subcommand with no -i (box: no -c) for its full page:
   ferro build supercell"#

@@ -20,11 +20,11 @@ use ferro_structure::{
 
 #[derive(Subcommand, Debug)]
 pub enum BuildCmd {
-    /// Replicate a cell nx × ny × nz times, given or sized from --min-atoms / --min-length
+    /// Replicate a cell, given or sized by --min-atoms / --min-length
     Supercell(SupercellCmd),
     /// Add a vacuum layer along one lattice vector
     Vacuum(VacuumCmd),
-    /// Stack two structures along one lattice vector, with a gap between them
+    /// Stack two structures along one lattice vector with a gap
     Merge(MergeCmd),
     /// Pack molecules at random into a cubic box of a given density
     Box(BoxCmd),

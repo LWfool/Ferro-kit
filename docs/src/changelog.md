@@ -27,6 +27,9 @@ command line alike; regenerate it rather than migrating it.
   arguments were not provided: --input", with exit code 2; it was exit code 1 and ferro's own
   message. The command typed alone still prints its page, and `-h` its short table, whose usage
   line now shows `--input <FILE>...` as required.
+- `ferro traj` / `map` / `build` / `dataset` alone list their commands with the one-line
+  descriptions `-h` shows (`P(θ)`, `Å³` rather than `P(theta)`, `A^3`); they kept a copy of their
+  own, which had drifted.
 
 ### Renamed: `--r-cut` is `--rcut`
 

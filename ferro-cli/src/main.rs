@@ -324,7 +324,16 @@ mod help_sync {
             .unwrap_or_else(|| panic!("help.rs has no `{name}`; the PAGES table is stale"));
         let rest = &HELP_SRC[at..];
         let end = rest.find("\n}\n").unwrap_or(rest.len());
+        // A group overview's command list is generated from clap; checked here as printed
+        let commands = match name {
+            "print_traj_overview" => crate::help::command_list::<crate::cmd::traj::TrajCmd>(),
+            "print_map_overview" => crate::help::command_list::<crate::cmd::map::MapCmd>(),
+            "print_dataset_overview" => crate::help::command_list::<crate::cmd::dataset::DatasetCmd>(),
+            "print_build_overview" => crate::help::command_list::<crate::cmd::build::BuildCmd>(),
+            _ => String::new(),
+        };
         rest[..end]
+            .replace("{commands}", &commands)
             .replace("{COMMON_OPTS}", crate::help::COMMON_OPTS)
             .replace("{READ_OPTS}", crate::help::READ_OPTS)
             .replace("{OUT_OPTS}", crate::help::OUT_OPTS)

@@ -16,8 +16,9 @@ description: 给 Ferro 新增一种分析方法（ferro traj / map / net / datas
    否则第一个文件的组成会摆在全局参数区冒充全局事实
 3. `ferro-cli/src/cmd/<group>.rs`（dataset 是 `cmd/dataset/<sub>.rs`）加分支：构造参数
    （**在读第一个文件前**校验）→ traj / map / net 走 `batch::drive`
-4. `ferro-cli/src/help.rs` 加帮助，并在 `print_overview` **和分组总览**（`print_traj_overview` 等）
-   列出 —— 「traj 总览漏 bondlife」就是漏了后者。帮助页照同一模板，
+4. `ferro-cli/src/help.rs` 加帮助，并在 `print_overview` 列出。**分组总览**（`print_traj_overview` 等）的
+   命令列表由 `help::command_list` 从子命令的 `///` 生成，不手写（2026-12-12 F6-12）：`///` 写一行，
+   连缩进与命令名在 79 列内（`every_page_line_fits_79_columns` 守着）。帮助页照同一模板，
    **五段，且只有五段**：一句话用途 + `Parameters:`（完整，含值域枚举与默认值）
    + `Output:`（≤4 行：产物叫什么、落在哪）+ `Examples:`（2~3 条）+
    `Full documentation:  ferro doc <topic>`。目标 ≤30 行，**参数表与命令列表

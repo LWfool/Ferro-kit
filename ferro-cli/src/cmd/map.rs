@@ -33,7 +33,7 @@ pub enum MapCmd {
     Radius(RadiusCmd),
     /// Cluster spatial distribution function (Qn-type, Kabsch alignment)
     Sdf(SdfCmd),
-    /// Charge-density cluster SDF from QE pp.x cube files
+    /// Charge-density cluster SDF from QE pp.x cubes (--cubes, not -i)
     ChgSdf(ChgSdfCmd),
 }
 

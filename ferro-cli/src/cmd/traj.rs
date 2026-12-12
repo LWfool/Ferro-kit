@@ -39,7 +39,7 @@ pub enum TrajCmd {
     Rotcorr(RotcorrCmd),
     /// Van Hove self-correlation Gs(r, τ)
     Vanhove(VanhoveCmd),
-    /// Bond lifetimes (intermittent / continuous) and bond formation / breaking events
+    /// Bond lifetimes and bond formation / breaking events per frame
     Bondlife(BondlifeCmd),
 }
 
