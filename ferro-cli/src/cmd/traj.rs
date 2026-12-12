@@ -269,27 +269,12 @@ pub fn run(cmd: &TrajCmd) -> Result<usize> {
     }
 }
 
-/// Whether a subcommand was invoked bare (no `-i`), meaning "show me the help".
-pub fn wants_help(cmd: &TrajCmd) -> bool {
-    let common = match cmd {
-        TrajCmd::Gr(c)      => &c.common,
-        TrajCmd::Sq(c)      => &c.common,
-        TrajCmd::Msd(c)     => &c.common,
-        TrajCmd::Angle(c)   => &c.common,
-        TrajCmd::Vacf(c)    => &c.common,
-        TrajCmd::Rotcorr(c) => &c.common,
-        TrajCmd::Vanhove(c) => &c.common,
-        TrajCmd::Bondlife(c) => &c.common,
-    };
-    common.input.is_empty()
-}
-
 // ─── 各分析 ──────────────────────────────────────────────────────────────────
 
 /// An option `analysis` needs and clap leaves optional: `--dt` (the other analyses share
 /// its flag group), `--center` / `--neighbor` (one error for all four, review 2026-12-09 E6-5).
 fn required<T>(value: Option<T>, flag: &str, analysis: &str) -> Result<T> {
-    value.ok_or_else(|| anyhow!("{flag} is required for {analysis} (run without -i to see help)"))
+    value.ok_or_else(|| anyhow!("{flag} is required for {analysis} (run `ferro traj {analysis}` alone to see help)"))
 }
 
 /// What `-a/-b/-c` (elements) or `-x/-y/-z` (labels) name, for the missing-pair messages.
@@ -769,17 +754,6 @@ mod tests {
             let err = format!("{:#}", run(&w.cmd).expect_err(args));
             assert!(err.contains(want), "{args}：应报「{want}」，实际 {err}");
             assert!(!out.exists(), "{args}：参数错误时不该建 -o 目录");
-        }
-    }
-
-    /// 不带 -i 显示帮助页的前提是 clap 先放行：任何必填参数都会让 clap 在
-    /// `wants_help` 之前报错退出，帮助页就永远到不了。必填项一律在 run 里查
-    #[test]
-    fn test_bare_subcommand_reaches_help_page() {
-        for sub in ["gr", "sq", "msd", "angle", "vacf", "rotcorr", "vanhove", "bondlife"] {
-            let w = Wrap::try_parse_from(["traj", sub])
-                .unwrap_or_else(|e| panic!("traj {sub}：不带参数应能解析以显示帮助页，实际 {e}"));
-            assert!(wants_help(&w.cmd), "traj {sub}：不带 -i 应显示帮助页");
         }
     }
 }

@@ -121,7 +121,7 @@ pub struct ChgSdfCmd {
     #[command(flatten)]
     pub cluster: ClusterKnobs,
     /// QE pp.x cube files (one per MD frame)
-    #[arg(long = "cubes", num_args = 1..)]
+    #[arg(long = "cubes", required = true, num_args = 1..)]
     pub cube_files: Vec<PathBuf>,
     /// Directory to write the cubes into (default: current dir)
     #[arg(short, long, value_name = "DIR")]
@@ -143,15 +143,6 @@ pub struct ChgSdfCmd {
 }
 
 // ─── 分派 ────────────────────────────────────────────────────────────────────
-
-pub fn wants_help(cmd: &MapCmd) -> bool {
-    match cmd {
-        MapCmd::Density(c) | MapCmd::Velocity(c) | MapCmd::Force(c) => c.common.input.is_empty(),
-        MapCmd::Radius(c) => c.common.input.is_empty(),
-        MapCmd::Sdf(c) => c.common.input.is_empty(),
-        MapCmd::ChgSdf(c) => c.cube_files.is_empty(),
-    }
-}
 
 pub fn run(cmd: &MapCmd) -> Result<usize> {
     match cmd {

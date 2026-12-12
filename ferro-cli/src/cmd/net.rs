@@ -82,10 +82,6 @@ impl ExportFormat {
 /// One input's result and the `auto` shells it was classified with (`None`: pair absent).
 type Resolved = (NetworkResult, Vec<Option<ShellCutoff>>);
 
-pub fn wants_help(cmd: &NetCmd) -> bool {
-    cmd.common.input.is_empty()
-}
-
 /// Runs the network analysis. `pair_args` are the `--P-O=2.3`-style cutoffs `main`
 /// pulled out of argv.
 pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {

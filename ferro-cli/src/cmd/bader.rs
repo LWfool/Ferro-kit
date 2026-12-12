@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 #[derive(Args, Debug)]
 pub struct BaderCmd {
     /// Input file: CHGCAR (VASP) or .cube (Gaussian / QE pp.x)
-    /// (omit to show the methods and output files)
-    #[arg(short, long, num_args = 1.., value_name = "FILE")]
+    /// (`ferro bader` alone shows the methods and output files)
+    #[arg(short, long, required = true, num_args = 1.., value_name = "FILE")]
     pub input: Vec<PathBuf>,
 
     /// Bader method
@@ -47,12 +47,6 @@ pub enum MethodArg {
     Weight,
 }
 
-/// True when `ferro bader` was typed with no input: print the help page rather
-/// than clap's bare "required argument" error.
-pub fn wants_help(args: &BaderCmd) -> bool {
-    args.input.is_empty()
-}
-
 /// Where the three reports go: `<-o dir>/bader_ACF_<input stem>[_<suffix>].dat`.
 ///
 /// `-o` defaults to the **input's own directory**, the one exception to "default is the
@@ -70,7 +64,7 @@ fn report_paths(args: &BaderCmd, input: &Path) -> [PathBuf; 3] {
 }
 
 pub fn run(args: &BaderCmd) -> Result<()> {
-    // main sends a missing -i to the help page
+    // clap requires -i; the command alone prints its page (main)
     let input = &crate::batch::exact_inputs("bader", &args.input, 1)?[0];
     // 参数校验在读文件之前：CHGCAR 动辄几百 MB，读完再报「方法名打错了」是白等
     crate::batch::check_suffix(args.suffix.as_deref())?;
@@ -136,12 +130,6 @@ mod tests {
             suffix: None,
             mkdir: false,
         }
-    }
-
-    #[test]
-    fn test_wants_help_only_without_input() {
-        assert!(wants_help(&cmd(None)));
-        assert!(!wants_help(&cmd(Some("CHGCAR"))));
     }
 
     /// 产物落在输入旁边:两个体系的 CHGCAR 同名,写当前目录会互相覆盖。

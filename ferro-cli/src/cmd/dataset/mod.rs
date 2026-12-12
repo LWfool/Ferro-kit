@@ -378,16 +378,6 @@ fn refuse_writing_over_inputs(targets: &[PathBuf], inputs: &[PathBuf]) -> Result
     Ok(())
 }
 
-/// True when a `ferro dataset` subcommand (collect, filter or merge) was typed with no
-/// input, so its help page is shown instead of running.
-pub fn wants_help(cmd: &DatasetCmd) -> bool {
-    match cmd {
-        DatasetCmd::Collect(c) => c.input.is_empty(),
-        DatasetCmd::Filter(c) => c.input.is_empty(),
-        DatasetCmd::Merge(c) => c.input.is_empty(),
-    }
-}
-
 /// Returns the number of inputs that failed, for the process exit code.
 pub fn run(cmd: &DatasetCmd) -> Result<usize> {
     match cmd {

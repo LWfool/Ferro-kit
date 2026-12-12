@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Args, Debug)]
 pub struct ConvertCmd {
-    /// Input file (format auto-detected; omit to list the supported formats)
-    #[arg(short, long, num_args = 1.., value_name = "FILE")]
+    /// Input file (format auto-detected; `ferro convert` alone lists the supported formats)
+    #[arg(short, long, required = true, num_args = 1.., value_name = "FILE")]
     pub input: Vec<PathBuf>,
 
     /// Output directory, created if missing; products are named after the input
@@ -47,12 +47,6 @@ pub struct ConvertCmd {
     pub read: ReadArgs,
 }
 
-/// True when `ferro convert` was typed with no input: print the format matrix
-/// rather than clap's bare "required argument" error.
-pub fn wants_help(args: &ConvertCmd) -> bool {
-    args.input.is_empty()
-}
-
 /// What a convert run checks before it reads the input: one input, -o and --format-out
 /// given, the frame selection and -s, and an -o that can be a directory. Parameter errors
 /// fail before the first file is read, a trajectory can be several GB (review 2026-12-10
@@ -68,7 +62,7 @@ struct Checked<'a> {
 }
 
 fn checked(args: &ConvertCmd) -> Result<Checked<'_>> {
-    // main sends a missing -i to the help page
+    // clap requires -i; the command alone prints its page (main)
     let input = &crate::batch::exact_inputs("convert", &args.input, 1)?[0];
     let Some(dir) = &args.output else {
         bail!("convert needs an output directory: -o <DIR>  (run `ferro convert` for the format list)");
@@ -533,13 +527,6 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_wants_help_only_without_input() {
-        assert!(wants_help(&cmd(None, None)));
-        assert!(wants_help(&cmd(None, Some("out.xyz"))));
-        assert!(!wants_help(&cmd(Some("in.xyz"), None)));
     }
 
     /// 有输入却没有输出是**用法错误**，不是求助：报错而不是把帮助页当成功输出，

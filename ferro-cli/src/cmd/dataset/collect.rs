@@ -5,8 +5,8 @@ use super::*;
 #[derive(Args, Debug)]
 pub struct CollectCmd {
     /// AIMD output files (glob patterns allowed; PJM job logs x0-<job>.<id>.out are
-    /// skipped; omit to print the full help)
-    #[arg(short, long, num_args = 1..)]
+    /// skipped; `ferro dataset collect` alone prints the full help)
+    #[arg(short, long, required = true, num_args = 1..)]
     pub input: Vec<PathBuf>,
 
     /// Output root; default is beside each input, as <AIMD dir>.db

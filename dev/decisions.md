@@ -11,6 +11,26 @@
 - **提交后自动 code-review（high）**（2026-11-14 用户定）。2026-12-09 起审出问题的修复 amend 进原提交，
   不再单独提交（此前是 `fix(...): … (review of <hash>)` 单独一个提交）。
 
+## 2026-12-10 审查批 7 拍板项的判据（2026-12-12）
+
+- **D7 帮助页由 clap 原生拦截**：`main.rs::bare_shows_page` 给除 `doc` 外的每个子命令设
+  `arg_required_else_help`，clap 在「只敲命令名」时返回 `DisplayHelpOnMissingArgumentOrSubcommand`，
+  main 拦下后按 argv 路径查 `help::PAGES`（组名走四个 overview）。没用 `override_help`：它会让 `-h`
+  也变成富帮助页，而 `-h` 要留作 clap 短表。输入随之改 `required = true`，删 9 个 `wants_help` 与
+  `page_or_fail`；「给了选项没给 `-i`」从 ferro 自己的报错、退出码 1 变为 clap 的缺参报错、退出码 2
+  （用户批准）。页面路径只取 argv 开头 clap 认得的子命令名；其后还有任何东西即报 clap 的
+  `MissingRequiredArgument`、退出码 2：`net --P-O=2.3` 的对子在 clap 之前被剥离（clap 看到裸 `net`），
+  裸 `--` 被 clap 当作没给参数，两者都会触发拦截（`--` 初版直接拿 argv 当路径，查不到页面而 panic，
+  提交后审查发现，用户定「按认识的子命令走，其余报错」）。`--dt` / `--center` / `--neighbor` /
+  `--r-bond` 仍是 `Option` + `traj.rs::required()`（计划批准的范围），现在已可改 clap 必填，未改。
+  试验先在 scratchpad 的最小 crate 里做，各情形实测后才动本仓
+- **D5 删化合物库而非修匹配**：`build box` 逐原子随机放置，不用分子几何，库只给「名字 → 化学式」与
+  标定分子量；25 条的标定分子量与按元素表求和最大相对差 1.9e-16。库没有化学式之外的信息，名字匹配
+  却造出 `ThF` → 四氢呋喃的静默错，用户定整库删除（原三个修法都不采用）
+- **F9-3 认 XDATCAR 的依据是第二个 `configuration=` 行**，不是「坐标后还有内容」：MD 的 CONTCAR 在速度块
+  后合法地带预测校正块。初版只看首帧模式行，提交后审查指出误拒单帧（截出的 `Direct configuration=   500`
+  快照，VASP 照读），改为坐标之后再出现该行才报错
+
 ## Python 侧的 `Trajectory` 不做原地修改（2026-12-11，用户定；审查 2026-12-10 F7-4）
 
 `PyTrajectory` 标 `#[pyclass(frozen)]`：Python 拿到的轨迹只读，每个操作返回新对象，不提供原地改动原始数据的方法（用户：「修改原始数据是不对的」）。`frozen` 让编译器守住这一点：谁加 `&mut self` 方法即编译失败，同时去掉 pyo3 的运行时借用标记。Python 侧本就不能给它加属性（pyclass 无 `__dict__`），故行为不变。以后若真要原地改，先回到这里重议，不要直接去掉 `frozen`。

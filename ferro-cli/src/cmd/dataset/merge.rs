@@ -13,7 +13,7 @@ pub enum MergeMode {
 #[derive(Args, Debug)]
 pub struct MergeCmd {
     /// System directories to combine (glob patterns allowed)
-    #[arg(short, long, num_args = 1..)]
+    #[arg(short, long, required = true, num_args = 1..)]
     pub input: Vec<PathBuf>,
 
     /// Output root; one directory per composition is created under it

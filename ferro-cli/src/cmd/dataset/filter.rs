@@ -5,7 +5,7 @@ use super::*;
 #[derive(Args, Debug)]
 pub struct FilterCmd {
     /// System directories, or a directory holding them (searched recursively)
-    #[arg(short, long, num_args = 1..)]
+    #[arg(short, long, required = true, num_args = 1..)]
     pub input: Vec<PathBuf>,
 
     /// Output root; each system is rebuilt under its path relative to -i (several -i: their common parent).

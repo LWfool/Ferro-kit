@@ -92,8 +92,8 @@ mod io_dispatch;
 mod outpath;
 mod report;
 
-use anyhow::{bail, Result};
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use anyhow::Result;
+use clap::{error::ErrorKind, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 
 #[derive(Parser)]
@@ -124,12 +124,12 @@ enum Command {
     /// Trajectory analyses — one stacked CSV per run (gr, sq, msd, angle, vacf, ...)
     Traj {
         #[command(subcommand)]
-        cmd: Option<cmd::traj::TrajCmd>,
+        cmd: cmd::traj::TrajCmd,
     },
     /// Spatial maps — one .cube grid file per input (density, sdf, ...)
     Map {
         #[command(subcommand)]
-        cmd: Option<cmd::map::MapCmd>,
+        cmd: cmd::map::MapCmd,
     },
     /// Glass network topology — Qn speciation, ligand types, coordination numbers
     Net(cmd::net::NetCmd),
@@ -142,12 +142,12 @@ enum Command {
     /// Make structures: supercells, vacuum layers, stacked pairs, mixed boxes
     Build {
         #[command(subcommand)]
-        cmd: Option<cmd::build::BuildCmd>,
+        cmd: cmd::build::BuildCmd,
     },
     /// Build machine-learning training sets from AIMD output
     Dataset {
         #[command(subcommand)]
-        cmd: Option<cmd::dataset::DatasetCmd>,
+        cmd: cmd::dataset::DatasetCmd,
     },
     /// Read the user manual (`ferro doc` lists the topics)
     Doc {
@@ -199,6 +199,14 @@ fn allow_negative_values(cmd: clap::Command) -> clap::Command {
     .mut_subcommands(allow_negative_values)
 }
 
+/// Every subcommand but `doc` (which lists its topics bare) stops at its name alone, for the
+/// page main prints instead of running it.
+fn bare_shows_page(cmd: clap::Command) -> clap::Command {
+    cmd.mut_subcommands(|sub| {
+        if sub.get_name() == "doc" { sub } else { bare_shows_page(sub.arg_required_else_help(true)) }
+    })
+}
+
 /// The number of inputs that failed. `suffix` is set once the command is known: whether it
 /// takes `-s`, for the overwrite note main prints whether or not the run fails (review
 /// 2026-12-10 F6-7: main read argv again for it).
@@ -209,8 +217,44 @@ fn run(suffix: &mut bool) -> Result<usize> {
     let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let (pair_args, clap_argv) = cmd::net::split_pair_args(&argv);
 
-    let mut clap_cmd = allow_negative_values(Cli::command());
-    let matches = clap_cmd.try_get_matches_from_mut(clap_argv).unwrap_or_else(|e| e.exit());
+    let mut clap_cmd = bare_shows_page(allow_negative_values(Cli::command()));
+    let matches = match clap_cmd.try_get_matches_from_mut(clap_argv) {
+        Ok(m) => m,
+        // The command name alone asks for its page (`ferro traj gr`, `ferro traj`): clap's
+        // arg_required_else_help (set by bare_shows_page) stops it there, so the argv after the
+        // program name is the subcommand path. Options without an input are clap's missing
+        // `--input` error, exit code 2 (review 2026-12-10 F6-3, D7)
+        Err(e) if e.kind() == ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
+            // The path is the subcommand names clap knows, walked from the front of argv. Anything
+            // after them (a stray `--`, which clap counts as no argument, or the `--P-O=2.3`
+            // pairs taken out before clap) is options without an input: an error, not a page
+            let mut path: Vec<String> = Vec::new();
+            let mut at = &clap_cmd;
+            for arg in &argv[1..] {
+                let Some(sub) = arg.to_str().and_then(|name| at.find_subcommand(name)) else { break };
+                path.push(sub.get_name().to_string());
+                at = sub;
+            }
+            if argv.len() - 1 > path.len() {
+                let mut at = &mut clap_cmd;
+                for name in &path {
+                    at = at.find_subcommand_mut(name).expect("walked above");
+                }
+                at.error(ErrorKind::MissingRequiredArgument, "options were given but no input").exit();
+            }
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            match path.as_slice() {
+                ["traj"] => help::print_traj_overview(),
+                ["map"] => help::print_map_overview(),
+                ["build"] => help::print_build_overview(),
+                ["dataset"] => help::print_dataset_overview(),
+                // The one table of pages (review 2026-12-10 F6-4)
+                leaf => help::show_page(leaf),
+            }
+            return Ok(0);
+        }
+        Err(e) => e.exit(),
+    };
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.format(&mut clap_cmd).exit());
 
     let Some(command) = cli.command else {
@@ -219,112 +263,24 @@ fn run(suffix: &mut bool) -> Result<usize> {
     };
     *suffix = !matches!(command, Command::Dataset { .. });
 
-    // The command name alone asks for its page. Options without an input are a
-    // typo, and exit 0 would let `ferro traj gr --dr 0.1 && next` carry on.
-    // `argv` still holds the `--P-O=2.3` pairs, so `ferro net --P-O=2.3` counts too.
-    // The page belongs to the subcommand path clap matched (`traj gr`), looked up in
-    // help::PAGES, the one table of pages (review 2026-12-10 F6-4)
-    let mut path: Vec<&str> = Vec::new();
-    let mut at = &matches;
-    while let Some((name, sub)) = at.subcommand() {
-        path.push(name);
-        at = sub;
-    }
-    let page_or_fail = || -> Result<()> {
-        if argv.len() > 1 + path.len() {
-            let path = path.join(" ");
-            bail!("`ferro {path}` was given options but no input; run `ferro {path}` alone for its help page");
-        }
-        help::show_page(&path);
-        Ok(())
-    };
-
     let failures = match &command {
-        Command::Traj { cmd: None } => {
-            help::print_traj_overview();
-            0
-        }
-        Command::Traj { cmd: Some(c) } => {
-            if cmd::traj::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::traj::run(c)?
-            }
-        }
-        Command::Map { cmd: None } => {
-            help::print_map_overview();
-            0
-        }
-        Command::Map { cmd: Some(c) } => {
-            if cmd::map::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::map::run(c)?
-            }
-        }
-        Command::Net(c) => {
-            if cmd::net::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::net::run(c, &pair_args)?
-            }
-        }
-        // A bare command (no -i) prints the rich help page, as traj / map / net do; `-h` stays
-        // clap's parameter table. Every "help or run" arm has one shape (review 2026-12-09 E6-6)
+        Command::Traj { cmd } => cmd::traj::run(cmd)?,
+        Command::Map { cmd } => cmd::map::run(cmd)?,
+        Command::Net(c) => cmd::net::run(c, &pair_args)?,
         Command::Bader(c) => {
-            if cmd::bader::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::bader::run(c)?;
-                0
-            }
+            cmd::bader::run(c)?;
+            0
         }
         Command::Convert(c) => {
-            if cmd::convert::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::convert::run(c)?;
-                0
-            }
-        }
-        Command::Info(c) => {
-            if cmd::info::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::info::run(c)?
-            }
-        }
-        Command::Build { cmd: None } => {
-            help::print_build_overview();
+            cmd::convert::run(c)?;
             0
         }
-        Command::Build { cmd: Some(c) } => {
-            if cmd::build::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::build::run(c)?;
-                0
-            }
-        }
-        Command::Dataset { cmd: None } => {
-            help::print_dataset_overview();
+        Command::Info(c) => cmd::info::run(c)?,
+        Command::Build { cmd } => {
+            cmd::build::run(cmd)?;
             0
         }
-        Command::Dataset { cmd: Some(c) } => {
-            if cmd::dataset::wants_help(c) {
-                page_or_fail()?;
-                0
-            } else {
-                cmd::dataset::run(c)?
-            }
-        }
+        Command::Dataset { cmd } => cmd::dataset::run(cmd)?,
         Command::Doc { topic } => {
             doc::run(topic)?;
             0

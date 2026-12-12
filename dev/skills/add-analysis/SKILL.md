@@ -22,6 +22,8 @@ description: 给 Ferro 新增一种分析方法（ferro traj / map / net / datas
    + `Output:`（≤4 行：产物叫什么、落在哪）+ `Examples:`（2~3 条）+
    `Full documentation:  ferro doc <topic>`。目标 ≤30 行，**参数表与命令列表
    不为凑行数砍** —— 不知道收哪些值就没法敲命令。
+   页面在 `help::PAGES` 用 `page!` 登记一条即可：「只敲命令名打页面」由 `main.rs::bare_shows_page`
+   统一拦截，不写 `wants_help`；`-i` 来自 `CommonArgs`，已是 clap 必填（2026-12-12 D7）
 
    判据、口径、为什么这么设计**一律进手册**：帮助页答「怎么敲」，手册答
    「为什么」。2026-09-22 按这条把 25 页推平了一遍（collect 96 → 28 行）

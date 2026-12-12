@@ -84,7 +84,7 @@ fn parse_type_map(s: &str) -> Result<TypeMap> {
 #[derive(Args, Clone, Debug)]
 pub struct CommonArgs {
     /// Input file(s); glob patterns allowed — quote them so the shell leaves them alone
-    #[arg(short, long, num_args = 1.., value_name = "FILE")]
+    #[arg(short, long, required = true, num_args = 1.., value_name = "FILE")]
     pub input: Vec<PathBuf>,
 
     /// Directory to write every product into (default: current dir)

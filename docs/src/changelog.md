@@ -20,6 +20,14 @@ command line alike; regenerate it rather than migrating it.
   $C_4H_8O$. A box built from a formula the table knew (`H2O`) may differ in the last bit of its
   side, and so in every position, from one built before with the same seed.
 
+### Options without an input: exit code 2
+
+- **Check your scripts:** a command given options but no input (`ferro traj gr --dr 0.1`,
+  `ferro net --P-O=2.3`, `ferro convert -o out`) is clap's usage error, "the following required
+  arguments were not provided: --input", with exit code 2; it was exit code 1 and ferro's own
+  message. The command typed alone still prints its page, and `-h` its short table, whose usage
+  line now shows `--input <FILE>...` as required.
+
 ### Renamed: `--r-cut` is `--rcut`
 
 - **Edit your command lines:** `ferro traj rotcorr --r-cut` is `--rcut`, and `ferro traj angle

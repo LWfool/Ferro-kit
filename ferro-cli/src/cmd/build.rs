@@ -91,7 +91,7 @@ impl OutArgs {
 pub struct SupercellCmd {
     /// Input structure file, one frame
     // Any count reaches exact_inputs, which names the files when a shell glob gave several
-    #[arg(short, long, num_args = 1.., value_name = "FILE")]
+    #[arg(short, long, required = true, num_args = 1.., value_name = "FILE")]
     pub input: Vec<PathBuf>,
 
     /// Replicas along a, b, c
@@ -123,7 +123,7 @@ pub struct SupercellCmd {
 pub struct VacuumCmd {
     /// Input structure file, one frame
     // Any count reaches exact_inputs, which names the files when a shell glob gave several
-    #[arg(short, long, num_args = 1.., value_name = "FILE")]
+    #[arg(short, long, required = true, num_args = 1.., value_name = "FILE")]
     pub input: Vec<PathBuf>,
 
     /// Lattice vector to lengthen: x = a, y = b, z = c
@@ -144,7 +144,7 @@ pub struct VacuumCmd {
 #[derive(Args, Debug)]
 pub struct MergeCmd {
     /// The two structures, bottom first
-    #[arg(short, long, num_args = 1.., value_names = ["A", "B"])]
+    #[arg(short, long, required = true, num_args = 1.., value_names = ["A", "B"])]
     pub input: Vec<PathBuf>,
 
     /// Lattice vector to stack along: x = a, y = b, z = c
@@ -166,7 +166,7 @@ pub struct MergeCmd {
 #[derive(Args, Debug)]
 pub struct BoxCmd {
     /// One component, FORMULA:COUNT (H2O:100, 'Ca3(PO4)2:10'); repeat for more
-    #[arg(short, long, value_name = "SPEC", value_parser = parse_component)]
+    #[arg(short, long, required = true, value_name = "SPEC", value_parser = parse_component)]
     pub component: Vec<Component>,
 
     /// Mass density [g/cm³]; sets the cubic box length
@@ -197,15 +197,6 @@ fn parse_component(s: &str) -> std::result::Result<Component, String> {
         return Err(format!("'{s}' needs a name and a count of at least 1"));
     }
     Ok(Component { compound: name.to_string(), n_molecules })
-}
-
-pub fn wants_help(cmd: &BuildCmd) -> bool {
-    match cmd {
-        BuildCmd::Supercell(c) => c.input.is_empty(),
-        BuildCmd::Vacuum(c) => c.input.is_empty(),
-        BuildCmd::Merge(c) => c.input.is_empty(),
-        BuildCmd::Box(c) => c.component.is_empty(),
-    }
 }
 
 pub fn run(cmd: &BuildCmd) -> Result<()> {
@@ -334,7 +325,7 @@ fn run_vacuum(c: &VacuumCmd) -> Result<()> {
 
 /// Not a batch: two inputs make one product, so a failure fails the run.
 fn run_merge(c: &MergeCmd) -> Result<()> {
-    // None goes to the help page (review 2026-10-30 A5-L7); any count but two is refused here
+    // clap requires -i (review 2026-10-30 A5-L7); any count but two is refused here
     let inputs = batch::exact_inputs("build merge", &c.input, 2)?;
     let (a, b) = (&inputs[0], &inputs[1]);
     let Some(gap) = c.gap else { bail!("give the gap between the two blocks: --gap LEN (0 allowed)") };
