@@ -57,16 +57,25 @@ pub fn write_cif(trajectory: &Trajectory, path: &Path) -> Result<()> {
 
     // `_atom_site_label` is unique (review R2-7): an automatic label skips every name an
     // explicit label holds, anywhere in the frame, and a repeated explicit label gets
-    // `_2`, `_3`, ...
-    let explicit: HashSet<&str> = frame.atoms().filter_map(|a| a.label).collect();
+    // `_2`, `_3`, ... An empty label is no label: written, it was an empty token and the
+    // loop's columns shifted (review 2026-12-10 F3-G5)
+    fn label_of(a: ferro_core::AtomRef<'_>) -> Option<&str> { a.label.filter(|l| !l.is_empty()) }
+    let explicit: HashSet<&str> = frame.atoms().filter_map(label_of).collect();
     let mut used: HashSet<String> = HashSet::new();
     let mut counters: HashMap<&str, usize> = HashMap::new();
+    // Per explicit label, the suffix its search stopped at. A name passed over is used or
+    // held for good, so the next search resumes there: from `_2` each time, N repeats of
+    // one label cost N² (review 2026-12-10 F3-G5)
+    let mut next_suffix: HashMap<&str, usize> = HashMap::new();
     let to_frac = cell.to_fractional_matrix()?;
     for atom in frame.atoms() {
-        let label = if let Some(l) = atom.label {
-            (1..).map(|k| if k == 1 { l.to_string() } else { format!("{l}_{k}") })
-                .find(|c| !used.contains(c) && (c == l || !explicit.contains(c.as_str())))
-                .expect("an unbounded range finds a free name")
+        let label = if let Some(l) = label_of(atom) {
+            let k0 = next_suffix.entry(l).or_insert(1);
+            let (k, c) = (*k0..).map(|k| (k, if k == 1 { l.to_string() } else { format!("{l}_{k}") }))
+                .find(|(_, c)| !used.contains(c) && (c == l || !explicit.contains(c.as_str())))
+                .expect("an unbounded range finds a free name");
+            *k0 = k + 1;
+            c
         } else {
             let n = counters.entry(atom.element).or_insert(0);
             loop {
@@ -151,6 +160,23 @@ mod tests {
         let back = read_cif(&path).unwrap();
         let labels: Vec<_> = back.frames[0].atoms().map(|a| a.label.map(str::to_string)).collect();
         assert_eq!(labels, [Some("Fe2"), Some("Fe1"), Some("O a"), Some("O a_2")].map(|l| l.map(Into::into)));
+    }
+
+    /// Review 2026-12-10 F3-G5: an empty label is no label, not an empty token that shifts
+    /// the loop's columns; a label repeated many times still gets `_2`, `_3`, ... in order
+    #[test]
+    fn an_empty_label_is_none_and_repeats_number_in_order() {
+        let cell = ferro_core::Cell::from_lengths_angles(5.0, 5.0, 5.0, 90.0, 90.0, 90.0).unwrap();
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        for (k, label) in ["", "O", "O", "O_3", "O"].into_iter().enumerate() {
+            let mut a = Atom::new("O", Vector3::new(k as f64 * 0.5, 0.0, 0.0));
+            a.label = Some(label.to_string());
+            frame.add_atom(a);
+        }
+        let path = crate::testutil::tmp_path("ferro_cif_empty_label.cif");
+        write_cif(&Trajectory::from_frame(frame), &path).unwrap();
+        let labels: Vec<_> = read_cif(&path).unwrap().frames[0].atoms().map(|a| a.label.unwrap().to_string()).collect();
+        assert_eq!(labels, ["O1", "O", "O_2", "O_3", "O_4"]);
     }
 
     /// Cell and fractional coordinates go out with 10 decimals, as in the other writers:

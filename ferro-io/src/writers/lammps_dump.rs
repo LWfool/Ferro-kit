@@ -14,7 +14,8 @@ use crate::lammps_box::{frame_box, lammps_cell, reduce_tilts, BoxParams};
 fn write_box(w: &mut impl Write, pbc: [bool; 3], lo: [f64; 3], params: BoxParams) -> std::io::Result<()> {
     let (lx, ly, lz, xy, xz, yz) = params;
     // The boundary flags follow pbc (the reader takes them), so a slab does not come back
-    // periodic in z; a frame without a cell has pbc all false, hence ff
+    // periodic in z; a frame without a cell is ff, whatever its pbc says: the padded box is
+    // no period (review 2026-12-10 F3-G2)
     let flags = pbc.map(|p| if p { "pp" } else { "ff" }).join(" ");
 
     let (bxy, bxz, byz) = reduce_tilts(lx, ly, xy, xz, yz);
@@ -92,6 +93,11 @@ pub fn write_lammps_dump(
         if let Some(c) = &f.cell {
             c.check(&format!("frame {k}: the cell"))?;
         }
+        // The element column is one whitespace-separated word: a name with a blank in it (or
+        // none at all) would shift every column after it (review 2026-12-10 F3-G5)
+        if let Some(a) = f.atoms().find(|a| dump_name(*a).is_empty() || dump_name(*a).contains(char::is_whitespace)) {
+            bail!("{path_}: frame {k}: atom name {:?} is not one word, as the dump's element column needs", dump_name(a));
+        }
         // An atom with no mass of its own and none in the table would fail the mass column
         // halfway through the file
         if f.atoms().any(|a| a.mass.is_some()) {
@@ -143,7 +149,8 @@ pub fn write_lammps_dump(
         writeln!(w, "{n}")?;
 
         let (lo, (lx, ly, lz, xy, xz, yz)) = frame_box(frame);
-        write_box(&mut w, frame.pbc, lo, (lx, ly, lz, xy, xz, yz))?;
+        let pbc = if frame.cell.is_some() { frame.pbc } else { [false; 3] };
+        write_box(&mut w, pbc, lo, (lx, ly, lz, xy, xz, yz))?;
 
         // ATOMS header
         // A frame's velocity / force arrays have one entry per atom (`set_velocities` checks)
@@ -454,6 +461,39 @@ mod tests {
         for (x, y) in f.atoms().zip(water().atoms()) {
             assert!((x.position - y.position).norm() < 1e-9, "坐标应原样写出");
         }
+    }
+
+    /// Review 2026-12-10 F3-G5: a name that is not one word is refused before the file is
+    /// created; written, it shifted every column after the element
+    #[test]
+    fn an_atom_name_that_is_not_one_word_is_refused() {
+        let frame = |element: &str, label: Option<&str>| {
+            let mut f = Frame::new();
+            let mut a = Atom::new(element, Vector3::zeros());
+            a.label = label.map(str::to_string);
+            f.add_atom(a);
+            f.add_atom(Atom::new("H", Vector3::new(1.0, 0.0, 0.0)));
+            f
+        };
+        let path = crate::testutil::tmp_path("ferro_dump_two_words.lammpstrj");
+        for (element, label) in [("O", Some("O_b c")), ("O b", None), ("", None)] {
+            let _ = std::fs::remove_file(&path);
+            let err = write_lammps_dump(&Trajectory::from_frame(frame(element, label)), &path, None, false).unwrap_err();
+            assert!(format!("{err:#}").contains("not one word") && !path.exists(), "{element:?} {label:?}: {err:#}");
+        }
+        write_lammps_dump(&Trajectory::from_frame(frame("O", Some("O_b"))), &path, None, false).unwrap();
+    }
+
+    /// Review 2026-12-10 F3-G2: a frame with no cell but pbc set (built by hand, as from
+    /// Python) is still written `ff`: the padded box is no period, and `pp` read back as one
+    #[test]
+    fn a_cellless_frame_is_ff_whatever_its_pbc() {
+        let mut f = water();
+        f.pbc = [true; 3];
+        let path = crate::testutil::tmp_path("ferro_dump_cellless_pbc.lammpstrj");
+        write_lammps_dump(&Trajectory::from_frame(f), &path, None, false).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("ITEM: BOX BOUNDS ff ff ff\n"), "{text}");
     }
 
     // 审查 A14：90° 的 cos 残留 1e-17 量级，以前让正交盒写成三斜

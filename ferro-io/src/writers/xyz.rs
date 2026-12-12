@@ -8,16 +8,13 @@ use crate::readers::util::symbol_case;
 /// 将轨迹写入 XYZ 文件。多帧轨迹写为连续的多个 XYZ block。
 pub fn write_xyz(trajectory: &Trajectory, path: &Path) -> Result<()> {
     let path_ = path.display();
+    let title = super::header_line("the title", trajectory.metadata.title.as_deref().unwrap_or(""))?;
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
     let mut writer = BufWriter::new(file);
 
     for (i, frame) in trajectory.frames.iter().enumerate() {
         writeln!(writer, "{}", frame.n_atoms())?;
-        let comment = if i == 0 {
-            trajectory.metadata.title.as_deref().unwrap_or("")
-        } else {
-            ""
-        };
+        let comment = if i == 0 { title } else { "" };
         writeln!(writer, "{comment}")?;
         for atom in frame.atoms() {
             writeln!(

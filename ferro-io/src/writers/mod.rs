@@ -89,6 +89,15 @@ pub(crate) fn one_mass(elem: &str, masses: &[f64], why: &str) -> anyhow::Result<
     Ok(masses[0])
 }
 
+/// `text` for a header line of its own (an xyz comment, a POSCAR comment, a LAMMPS data
+/// title, a PDB HEADER): a line break in it would end the line early and shift every fixed
+/// line after it. Only a title set by hand (Python) can hold one: a reader takes a title from
+/// one line. Shared by those four writers (review 2026-12-10 F3-G4).
+pub(crate) fn header_line<'a>(what: &str, text: &'a str) -> anyhow::Result<&'a str> {
+    anyhow::ensure!(!text.contains(['\n', '\r']), "{what} {text:?} holds a line break; it is written as one line");
+    Ok(text)
+}
+
 /// Zero-padded width for frame indices, at least 4 so `ls` sorts the products in
 /// frame order.
 pub(crate) fn index_width(max_index: usize) -> usize {
@@ -137,6 +146,33 @@ mod tests {
             let err = format!("{:#}", write(&traj, &path).unwrap_err());
             assert!(err.contains("singular"), "{name}: {err}");
             assert!(!path.exists(), "{name}: file left behind");
+        }
+    }
+
+    /// Review 2026-12-10 F3-G4: a title holding a line break is refused before the file is
+    /// created; written, it split the comment / header line and shifted every line after it
+    #[test]
+    fn a_title_with_a_line_break_is_refused_before_the_file_is_created() {
+        let cell = Cell::from_lengths_angles(3.0, 3.0, 3.0, 90.0, 90.0, 90.0).unwrap();
+        let mut frame = Frame::with_cell(cell, [true; 3]);
+        frame.add_atom(Atom::new("Fe", Vector3::zeros()));
+        let dir = crate::testutil::fresh_dir("ferro_title_break");
+        type Writer = fn(&Trajectory, &std::path::Path) -> anyhow::Result<()>;
+        let writers: [(&str, Writer); 4] = [
+            ("x.xyz", write_xyz),
+            ("POSCAR", write_poscar),
+            ("x.data", |t, p| write_lammps_data(t, p, false)),
+            ("x.pdb", write_pdb),
+        ];
+        for title in ["two\nlines", "two\rlines"] {
+            let mut traj = Trajectory::from_frame(frame.clone());
+            traj.metadata.title = Some(title.to_string());
+            for (name, write) in writers {
+                let path = dir.join(name);
+                let err = format!("{:#}", write(&traj, &path).unwrap_err());
+                assert!(err.contains("line break"), "{name}: {err}");
+                assert!(!path.exists(), "{name}: file left behind");
+            }
         }
     }
 

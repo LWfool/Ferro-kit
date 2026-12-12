@@ -48,10 +48,11 @@ pub fn write_lammps_data(trajectory: &Trajectory, path: &Path, drop_partial: boo
         super::one_mass(elem, &masses, "LAMMPS data gives one mass per atom type")
     }).collect::<Result<Vec<f64>>>()?;
 
+    let comment = super::header_line("the title",
+        trajectory.metadata.title.as_deref().unwrap_or("LAMMPS data file written by ferro"))?;
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
     let mut w = BufWriter::new(file);
 
-    let comment = trajectory.metadata.title.as_deref().unwrap_or("LAMMPS data file written by ferro");
     writeln!(w, "{comment}")?;
     writeln!(w)?;
 

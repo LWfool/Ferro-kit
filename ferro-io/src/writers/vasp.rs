@@ -24,7 +24,7 @@ pub fn poscar_string(frame: &Frame, comment: &str) -> Result<String> {
     let mut w = String::new();
 
     // Comment
-    writeln!(w, "{comment}")?;
+    writeln!(w, "{}", super::header_line("the comment", comment)?)?;
     // Scale
     writeln!(w, "  1.00000000000000")?;
     // Lattice vectors (row = lattice vector)

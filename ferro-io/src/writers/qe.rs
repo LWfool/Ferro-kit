@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 pub fn qe_structure_cards(frame: &Frame, pseudos: &[(String, String)]) -> Result<Vec<(String, String)>> {
     // 无胞时 pw.x 拒收 ibrav = 0 的输入（审查 D-M9），宁可在写之前报错
     let cell = frame.cell.as_ref().context("QE input needs a periodic cell (CELL_PARAMETERS)")?;
+    // A singular or non-finite cell, as the other structure writers refuse (review 2026-12-10 F3-G3)
+    cell.check("the cell")?;
 
     let mut w = String::new();
     writeln!(w, "ATOMIC_SPECIES")?;
@@ -57,6 +59,17 @@ mod tests {
     use crate::testutil::write_tmp as tmp;
     use ferro_core::Atom;
     use nalgebra::Vector3;
+
+    /// Review 2026-12-10 F3-G3: a singular or non-finite cell is refused, as the POSCAR, CIF,
+    /// PDB and LAMMPS writers do
+    #[test]
+    fn a_cell_refused_by_check_is_an_error() {
+        for m in [nalgebra::Matrix3::<f64>::zeros(), nalgebra::Matrix3::from_diagonal_element(f64::NAN)] {
+            let mut frame = ferro_core::Frame::with_cell(ferro_core::Cell::from_matrix(m), [true; 3]);
+            frame.add_atom(ferro_core::Atom::new("Fe", nalgebra::Vector3::zeros()));
+            assert!(qe_structure_cards(&frame, &[("Fe".into(), "Fe.upf".into())]).is_err(), "{m}");
+        }
+    }
 
     #[test]
     fn test_cards_round_trip() {

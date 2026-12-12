@@ -35,8 +35,10 @@ pub fn write_pdb(trajectory: &Trajectory, path: &Path) -> Result<()> {
         for (i, atom) in frame.atoms().enumerate() {
             let p = to_std * atom.position;
             // The coordinate fields are 8 wide with 3 decimals: outside -999.999..9999.999 a value pushes
-            // into the next field and the whole line reads back shifted
-            if let Some(v) = p.iter().find(|v| !(-999.9995..9999.9995).contains(*v)) {
+            // into the next field and the whole line reads back shifted. The field as formatted is
+            // measured, not a range: -999.9995 was inside the range and rounds to `-1000.000`
+            // (review 2026-12-10 F3-G5)
+            if let Some(v) = p.iter().find(|v| !v.is_finite() || format!("{v:.3}").len() > 8) {
                 bail!("frame {k}, atom {}: coordinate {v:.3} Å does not fit PDB's 8-column field \
                        (-999.999 to 9999.999)", i + 1);
             }
@@ -44,11 +46,12 @@ pub fn write_pdb(trajectory: &Trajectory, path: &Path) -> Result<()> {
         to_std_all.push(to_std);
     }
 
+    let title = trajectory.metadata.title.as_deref().map(|t| super::header_line("the title", t)).transpose()?;
     let path_ = path.display();
     let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
     let mut writer = BufWriter::new(file);
 
-    if let Some(source) = &trajectory.metadata.title {
+    if let Some(source) = title {
         writeln!(writer, "HEADER    {source}")?;
     }
 
@@ -196,6 +199,10 @@ mod tests {
         let err = one(12345.0).unwrap_err().to_string();
         assert!(err.contains("atom 1") && err.contains("12345.000"), "{err}");
         assert!(one(-1000.0).is_err());
+        // Rounds to -1000.000, nine columns (review 2026-12-10 F3-G5)
+        assert!(one(-999.9995).is_err());
+        one(-999.9994).unwrap();
+        assert!(one(f64::NAN).is_err());
     }
 
     /// A refusal used to come after File::create and leave a half-written file; the frame number

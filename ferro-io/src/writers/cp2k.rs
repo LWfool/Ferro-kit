@@ -9,6 +9,8 @@ use anyhow::{Context, Result};
 /// with origin 0
 pub fn cp2k_structure_sections(frame: &Frame) -> Result<String> {
     let cell = frame.cell.as_ref().context("CP2K input needs a cell (&CELL)")?;
+    // A singular or non-finite cell, as the other structure writers refuse (review 2026-12-10 F3-G3)
+    cell.check("the cell")?;
     // PERIODIC values from input_cp2k_subsys.F: X Y Z XY XZ YZ XYZ NONE
     let axes: String = ['X', 'Y', 'Z'].iter().zip(frame.pbc).filter(|(_, p)| *p).map(|(c, _)| *c).collect();
     let periodic = if axes.is_empty() { "NONE".to_string() } else { axes };
@@ -40,6 +42,17 @@ mod tests {
     use crate::testutil::write_tmp as tmp;
     use ferro_core::{Atom, Cell};
     use nalgebra::{Matrix3, Vector3};
+
+    /// Review 2026-12-10 F3-G3: a singular or non-finite cell is refused, as the POSCAR, CIF,
+    /// PDB and LAMMPS writers do
+    #[test]
+    fn a_cell_refused_by_check_is_an_error() {
+        for m in [nalgebra::Matrix3::<f64>::zeros(), nalgebra::Matrix3::from_diagonal_element(f64::NAN)] {
+            let mut frame = ferro_core::Frame::with_cell(ferro_core::Cell::from_matrix(m), [true; 3]);
+            frame.add_atom(ferro_core::Atom::new("Fe", nalgebra::Vector3::zeros()));
+            assert!(cp2k_structure_sections(&frame).is_err(), "{m}");
+        }
+    }
 
     #[test]
     fn test_round_trip_triclinic() {
