@@ -28,8 +28,6 @@ pub use readers::{
     read_deepmd_npy,
     read_chgcar,
     read_cube_as_chg,
-    read_lammps_dump,
-    read_qe_out,
     parse_qe_input_parts, write_namelists, Namelist, QeInputParts,
     AtomStyle, LammpsUnits,
 };
@@ -37,7 +35,6 @@ pub use writers::{
     set_bounds, write_deepmd_npy, write_deepmd_npy_bounds, write_deepmd_npy_sets,
     poscar_string,
     write_extxyz_with, StressKey,
-    write_lammps_data, write_lammps_dump, dump_name,
     qe_structure_cards, cp2k_structure_sections,
     write_cube,
     write_table, TableFormat,

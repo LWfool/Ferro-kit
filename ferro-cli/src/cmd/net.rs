@@ -702,7 +702,8 @@ mod tests {
 
         export_labelled(&traj, "box", &out, ExportFormat::Lammpstrj, Some(LammpsUnits::Metal)).unwrap();
         let path = dir.join("network_types_box.lammpstrj");
-        let back = ferro_io::read_lammps_dump(&path, Some(LammpsUnits::Metal)).unwrap().0;
+        let opts = ferro_io::ReadOptions { units: Some(LammpsUnits::Metal), ..Default::default() };
+        let back = ferro_io::read_as(&path, ferro_io::Format::LammpsDump, &opts).unwrap().0;
         let got = back.frames[0].velocities().unwrap()[0];
         assert!((got - v).norm() < 1e-12, "按 metal 写出再按 metal 读回应不变，得到 {got:?}");
 

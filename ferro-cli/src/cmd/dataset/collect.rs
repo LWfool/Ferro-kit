@@ -770,7 +770,7 @@ mod tests {
         let (dir, read) = collect_dir("ferro_collect_qe_md", &[("pw.out", fixture("qe75_md.out"))]);
         let md = read.unwrap();
         assert_eq!(md.n_frames(), 5);
-        let direct = ferro_io::read_qe_out(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/qe75_md.out"))).unwrap().0;
+        let direct = ferro_io::read_aimd_as(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/qe75_md.out")), ferro_io::AimdFormat::QeOut).unwrap().0;
         for (a, b) in md.frames.iter().zip(&direct.frames) {
             assert!((a.energy.unwrap() - b.energy.unwrap()).abs() < 1e-9);
             let ds = (a.stress.unwrap() - b.stress.unwrap()).abs().max();

@@ -285,7 +285,9 @@ command line alike; regenerate it rather than migrating it.
   callback and returns only the `NetworkResult`; `ferro_io::write_numbered` takes its numbers as
   `Option<&[usize]>`, `None` numbering the files by position. `ferro_io::ReadOptionMisfit` names a read
   option that does not fit the format (a type map off a LAMMPS dump, a LAMMPS data file without
-  its atom style).
+  its atom style). `ferro_io::read_lammps_dump`, `read_qe_out`, `write_lammps_data`,
+  `write_lammps_dump` and `dump_name` are no longer exported: read with `read_as(path,
+  Format::LammpsDump, &opts)` / `read_aimd_as(path, AimdFormat::QeOut)`, write with `write`.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

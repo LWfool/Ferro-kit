@@ -33,6 +33,5 @@ pub use lammps_dump::{read_lammps_dump, apply_type_map, LammpsUnits};
 pub use cp2k::read_cp2k_inp;
 pub use aimd::{read_aimd_as, read_aimd, sniff, AimdFormat, AimdStats};
 pub use deepmd::read_deepmd_npy;
-pub use qe_out::read_qe_out;
 pub use qe::{read_qe_input, parse_qe_input_parts, write_namelists, Namelist, QeInputParts};
 pub use cube::read_cube_as_chg;

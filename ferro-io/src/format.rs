@@ -598,7 +598,7 @@ fn write_notes(traj: &Trajectory, format: Format) -> Vec<Notice> {
         let mut seen = std::collections::HashSet::new();
         for l in traj.frames.iter()
             .flat_map(|f| f.atoms())
-            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::dump_name(a) == a.element))
+            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::writers::dump_name(a) == a.element))
         {
             if seen.insert(l) {
                 lost.push(l);

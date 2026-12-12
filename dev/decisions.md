@@ -504,6 +504,9 @@ convert 的四条 CIF 并成一条）。原文照搬，以便查当时的理由�
 - **根上只导出仓外真有调用的项**。按格式的 reader（xyz、pdb、poscar…）一律经 `read` / `read_as`
   走，告警在 `ReadReport` 里；仓外在用的 `read_lammps_dump`、`read_deepmd_npy`、`read_qe_out`、
   `read_aimd` 保留。`ReadReport` 出现在 `read` 的返回类型里，保留导出。
+  **2026-12-12 撤 `read_lammps_dump` / `read_qe_out`**（审查 2026-12-10 D6，用户定撤）：仓外只剩测试在调，
+  改走 `read_as(…, Format::LammpsDump, …)` / `read_aimd_as(…, AimdFormat::QeOut)`；同批撤零调用的
+  `write_lammps_data` / `write_lammps_dump` / `dump_name`（F3-1）。
 - **撤回 B-13**：当时为让库调用方拿到 xyz / extxyz / pdb / lammps_data 的告警而导出了四个
   `_with_warnings`；`read` 同样带出这些告警，两条路并存只会让 dead_code 失效。用户在 A（撤回）/
   B（保留四个导出）之间选 A，`ferro-io/tests/warnings_export.rs` 改为经 `read` 断言。
