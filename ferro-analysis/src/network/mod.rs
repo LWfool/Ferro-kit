@@ -727,11 +727,14 @@ fn network(
 
     // Coordination goes by the minimum image: past the bound of the largest cutoff,
     // ligands in farther images are missed. A frame without a cell is an error, as
-    // in every other analysis, not skipped (review A-6)
-    let ((a, b), rcut) = params.cutoffs.iter().chain(&params.modifier_cutoffs)
+    // in every other analysis, not skipped (review A-6). Only pairs present in the
+    // composition count, as in classify_with_cell: an absent pair's cutoff is never used
+    // (review 2026-12-10 F5-G2)
+    let bound = params.cutoffs.iter().chain(&params.modifier_cutoffs)
+        .filter(|((a, b), _)| first.contains_key(a.as_str()) && first.contains_key(b.as_str()))
         .max_by(|x, y| x.1.total_cmp(y.1))
-        .expect("cutoffs are not empty");
-    let cells = check::all_periodic_cells(traj, Some((&format!("{a}-{b} cutoff"), *rcut)))?;
+        .map(|((a, b), &rcut)| (format!("{a}-{b} cutoff"), rcut));
+    let cells = check::all_periodic_cells(traj, bound.as_ref().map(|(name, rcut)| (name.as_str(), *rcut)))?;
 
     let n_frames = traj.frames.len();
     let n_atoms = traj.frames[0].n_atoms();
@@ -1135,6 +1138,18 @@ mod tests {
         let mut b = a.clone();
         b.cell = None;
         assert!(calc_network(&traj_of(vec![a, b]), &make_params(2.3)).is_err());
+    }
+
+    /// Review 2026-12-10 F5-G2: the minimum-image bound (10 Å in the 20 Å box) holds the cutoffs
+    /// of the pairs present, not one of an element the input does not have
+    #[test]
+    fn an_absent_pairs_cutoff_is_not_held_to_the_bound() {
+        let frame = cube(vec![atom("P", 0.0, 0.0, 0.0), atom("O", 1.6, 0.0, 0.0)]);
+        let mut p = make_params(2.3);
+        p.modifier_cutoffs.insert(("Zn".into(), "O".into()), 12.0);
+        calc_network(&traj_of(vec![frame.clone()]), &p).unwrap();
+        let err = calc_network(&traj_of(vec![frame]), &make_params(12.0)).unwrap_err().to_string();
+        assert!(err.contains("P-O cutoff"), "{err}");
     }
 
     /// A bad cutoff is a validation error at the entry, not a panic inside the parallel loop.

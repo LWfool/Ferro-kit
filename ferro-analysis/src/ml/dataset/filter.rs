@@ -39,9 +39,25 @@ use super::geometry::{count_with_coordination, min_pair_distance};
 use super::merge::shuffle_order;
 use crate::check;
 
-/// A quality criterion; the bit position is its slot in [`FrameVerdict::flags`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Criterion {
+/// Declares [`Criterion`] and its `ALL` from one list. A variant left out of a hand-written
+/// ALL was judged per frame but never enabled, so it silently dropped nothing (review
+/// 2026-12-10 F5-2); `name` and `enabled` are exhaustive matches the compiler checks
+macro_rules! criteria {
+    ($($(#[$doc:meta])* $variant:ident,)+) => {
+        /// A quality criterion; the bit position is its slot in [`FrameVerdict::flags`].
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Criterion {
+            $($(#[$doc])* $variant,)+
+        }
+
+        impl Criterion {
+            /// Every criterion, in declaration (funnel) order
+            pub const ALL: [Criterion; [$(Criterion::$variant),+].len()] = [$(Criterion::$variant),+];
+        }
+    };
+}
+
+criteria! {
     /// Largest force VECTOR magnitude over the atoms of the frame
     Force,
     /// Largest absolute value among the 9 stress components
@@ -53,9 +69,6 @@ pub enum Criterion {
 }
 
 impl Criterion {
-    pub const ALL: [Criterion; 4] =
-        [Criterion::Force, Criterion::Stress, Criterion::OoMin, Criterion::Al6];
-
     pub fn name(self) -> &'static str {
         match self {
             Criterion::Force => "force",

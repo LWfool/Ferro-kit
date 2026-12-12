@@ -64,12 +64,21 @@ pub(super) fn run_collect(args: &CollectCmd) -> Result<usize> {
     // that is its parent. A parameter error: the whole batch fails before anything is read,
     // rather than that group being skipped as a failed input
     if !inspect {
+        // `foo/` and `foo.db/` both go to `foo.db`: the later group overwrote the earlier one
+        // under --overwrite (review 2026-12-10 F5-G5). Compared case-folded: on a
+        // case-insensitive filesystem (macOS by default) `Foo.db` and `foo.db` are one directory
+        let mut taken: BTreeMap<String, &Path> = BTreeMap::new();
         for group in &groups {
             let dest = collect_dest(args.output.as_deref(), group);
             if dest.canonicalize().ok().is_some_and(|d| group.dir.canonicalize().ok() == Some(d)) {
                 let fix = if args.output.is_some() { "give another -o" } else { "give -o" };
                 bail!("{} would be written into itself, the directory of its own outputs; {fix}",
                       dest.display());
+            }
+            if let Some(other) = taken.insert(dest.to_string_lossy().to_lowercase(), &group.dir) {
+                bail!("{} and {} would both be written to {} (names that differ only in case \
+                       land in one directory on a case-insensitive filesystem); rename one of them",
+                      other.display(), group.dir.display(), dest.display());
             }
         }
     }
@@ -687,6 +696,37 @@ mod tests {
         let args = CollectCmd { output: Some(root.clone()), ..args };
         let err = run_collect(&args).unwrap_err().to_string();
         assert!(err.contains("would be written into itself") && err.contains("give another -o"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review 2026-12-10 F5-G5: `foo/` and `foo.db/` under one -o map to the same system;
+    /// refused before anything is written, rather than the later one overwriting the earlier
+    #[test]
+    fn two_groups_with_one_destination_are_refused() {
+        let root = std::env::temp_dir().join(format!("ferro_collect_one_dest_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let inputs: Vec<PathBuf> = ["foo", "foo.db", "Bar", "bar.db"].iter().map(|d| {
+            std::fs::create_dir_all(root.join(d)).unwrap();
+            std::fs::write(root.join(d).join("sp.out"), sp_text(true)).unwrap();
+            root.join(d).join("sp.out")
+        }).collect();
+        let out = root.join("out");
+        let args = CollectCmd {
+            input: inputs,
+            output: Some(out.clone()),
+            mkdir: true,
+            overwrite: true,
+            out_type: CollectType::Deepmd,
+            format_in: None,
+        };
+        let err = run_collect(&args).unwrap_err().to_string();
+        assert!(err.contains("would both be written to"), "{err}");
+        assert!(!out.join("foo.db").exists(), "a system was written");
+        // Only in case: one directory on a case-insensitive filesystem
+        let args = CollectCmd { input: args.input[2..].to_vec(), ..args };
+        let err = run_collect(&args).unwrap_err().to_string();
+        assert!(err.contains("would both be written to") && err.contains("differ only in case"), "{err}");
+        assert!(!out.join("bar.db").exists(), "a system was written");
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -286,9 +286,16 @@ pub fn frame_table(traj: &Trajectory, sources: &[String]) -> (Table, Vec<String>
             // The volume is |det|, not the product of the diagonal: that holds for
             // an orthogonal cell only and gives a silently wrong density otherwise
             // No mass, no density: NaN, an empty field, rather than a number posing as measured
+            // A singular cell has no density either, by the one test Cell::check makes: a zero
+            // volume gave m / 0 = inf, a coplanar one a huge finite number in the summary
+            // (review 2026-12-10 F5-G3)
             Some(c) => {
                 let v = c.volume();
-                (v, f.total_mass().map_or(f64::NAN, |m| m / v * AMU_ANG3_TO_G_CM3))
+                let d = match (f.total_mass(), c.check("the cell")) {
+                    (Ok(m), Ok(_)) => m / v * AMU_ANG3_TO_G_CM3,
+                    _ => f64::NAN,
+                };
+                (v, d)
             }
             None => (f64::NAN, f64::NAN),
         };
@@ -470,6 +477,22 @@ mod tests {
             panic!("no density column")
         };
         assert!(d[0].is_nan(), "{d:?}");
+    }
+
+    /// Review 2026-12-10 F5-G3: the volume of a singular cell is measured, its density is not:
+    /// a zero cell, and a coplanar one whose volume is rounding noise
+    #[test]
+    fn a_singular_cell_leaves_the_density_empty() {
+        let coplanar = nalgebra::Matrix3::new(10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 5.0, 5.0, 1e-7);
+        let mut traj = run_of(&[Some(300.0), Some(300.0)], &[Some(1), Some(2)]);
+        traj.frames[0].cell = Some(ferro_core::Cell::from_matrix(nalgebra::Matrix3::zeros()));
+        traj.frames[1].cell = Some(ferro_core::Cell::from_matrix(coplanar));
+        let (table, _) = frame_table(&traj, &["a.out".into(), "a.out".into()]);
+        let volume = table.column("volume").unwrap();
+        assert_eq!(volume.cell(0).parse::<f64>().unwrap(), 0.0);
+        assert!(volume.cell(1).parse::<f64>().unwrap() > 0.0);
+        let density = table.column("density").unwrap();
+        assert_eq!((density.cell(0), density.cell(1)), (String::new(), String::new()));
     }
 
     #[test]
