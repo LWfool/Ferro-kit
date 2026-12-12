@@ -15,9 +15,9 @@
 use crate::check;
 use ferro_core::data::elements::canonical_cmp;
 use crate::neighbor::NeighborList;
-use ferro_core::{Table, Trajectory};
+use ferro_core::{Frame, PeriodicCell, Table, Trajectory};
 use ferro_core::ChemError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use super::util::par_map_in_order;
 
 // ─── 内部辅助 ────────────────────────────────────────────────────────────────
@@ -170,7 +170,7 @@ pub struct GrResult {
 
 // ─── 计算函数 ────────────────────────────────────────────────────────────────
 
-/// The two histograms [`calc_gr`] sums over frames.
+/// The two histograms [`GrAccumulator`] sums over frames.
 struct Acc {
     /// `Σ_f count` — volume-free counts, feeding CN(r) and `⟨ρ_f·g_f⟩`
     plain: Vec<Vec<f64>>,
@@ -185,88 +185,125 @@ struct Acc {
 /// empty, a frame has no cell or is not periodic on all three axes, the r range clamped to the
 /// minimum-image bound holds less than one bin, a site label holds a `-`, or the atom count
 /// or the per-type counts change between frames (review 2026-12-09 E4-17).
+///
+/// The whole trajectory is at hand, so the tightest frame's bound is known before the first
+/// frame is counted and [`GrAccumulator`] makes one pass.
 pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrResult> {
     params.validate()?;
-
-    // The minimum-image bound is half the smallest interplanar spacing over all frames.
-    // Beyond it the minimum image no longer finds every neighbour and the g(r) tail is
-    // pushed towards 0. Use spacings, not edge lengths: d < L in a non-orthogonal cell,
-    // so edge lengths would overstate the usable cutoff.
-    let mut mic_max = f64::INFINITY;
-    let mut volumes: Vec<f64> = Vec::with_capacity(traj.frames.len());
     // An empty trajectory is refused here too (check.rs)
     let cells = check::all_periodic_cells(traj, None)?;
-    for (frame, pc) in traj.frames.iter().zip(&cells) {
-        mic_max = mic_max.min(pc.mic_bound());
-        volumes.push(frame.cell.as_ref().expect("all_periodic_cells: every frame has a cell").volume());
+    let bound = cells.iter().map(PeriodicCell::mic_bound).fold(f64::INFINITY, f64::min);
+    let mut acc = GrAccumulator::new(params, Some(bound))?;
+    acc.push(&traj.frames)?;
+    acc.finish()
+}
+
+/// [`calc_gr`] for frames that come one chunk at a time, such as a trajectory read frame by
+/// frame: `new`, then `push` every frame in order, then `finish`. Each chunk is counted in
+/// parallel, so a chunk of a few frames per thread keeps every thread busy.
+///
+/// `r_max` is the request clamped to the minimum-image bound of the tightest frame, which a
+/// stream only knows at its end. Given `bound`, the tightest frame's bound found beforehand, it
+/// clamps with that. Without, it clamps with frame 0's bound; a later frame below the `r_max` so
+/// clamped stops the counting, and [`Self::shrunk_to`] gives the tightest bound of all the
+/// frames pushed, for a second pass that passes it as `bound`. The result is that of
+/// [`calc_gr`] to the bit either way: when no frame falls below it, frame 0's clamp is the one
+/// the tightest frame gives (review 2026-12-10 F8-1, D2 step 2).
+pub struct GrAccumulator {
+    params: GrParams,
+    bound: Option<f64>,
+    /// Frames pushed so far: the number the next frame's errors name
+    n_frames: usize,
+    /// Every frame's box volume, for the two-pass `volume_std` (8 bytes a frame)
+    volumes: Vec<f64>,
+    shrunk_to: Option<f64>,
+    /// Set from the first frame
+    state: Option<GrState>,
+}
+
+/// What a [`GrAccumulator`] takes from its first frame, and its sums.
+struct GrState {
+    layout: GrLayout,
+    acc: Acc,
+}
+
+/// The bins and types of a [`GrAccumulator`], fixed by its first frame.
+struct GrLayout {
+    r_max: f64,
+    n_bins: usize,
+    dr: f64,
+    types: Vec<String>,
+    type_idx: HashMap<String, usize>,
+    /// Atoms of each type in frame 0, the same in every frame
+    counts: Vec<usize>,
+    key_element: BTreeMap<String, String>,
+    n_atoms: usize,
+    pair_lookup: Vec<Vec<usize>>,
+}
+
+impl GrAccumulator {
+    /// `bound`: the minimum-image bound of the tightest frame, when it is known before the
+    /// first frame is pushed (see the type's documentation).
+    pub fn new(params: &GrParams, bound: Option<f64>) -> ferro_core::Result<Self> {
+        params.validate()?;
+        Ok(Self { params: params.clone(), bound, n_frames: 0, volumes: Vec::new(), shrunk_to: None, state: None })
     }
-    let r_max = params.r_max.min(mic_max);
-    // validate checked the requested range; the clamp can leave less than one bin, which
-    // `bins` would turn into a single bin narrower than asked
-    if r_max < params.r_max {
-        check::holds_a_bin(
-            "r range (r-max clamped to the minimum-image bound)", params.r_min, r_max, "dr", params.dr,
-        )?;
-    }
 
-    // At least one bin: validate (and holds_a_bin above, after the clamp) as in vanhove
-    let (n_bins, dr) = super::util::bins(params.r_min, r_max, params.dr);
-    // Everything downstream (histogram, normalisation, the S(q) integral) uses `dr`, the
-    // width actually used, never `params.dr`, the request
+    /// Counts `frames`, the next ones in order. Each frame is checked as [`calc_gr`] checks
+    /// it, with its number in the whole stream.
+    /// An error leaves the accumulator part-way through `frames`: drop it, push and finish no more.
+    pub fn push(&mut self, frames: &[Frame]) -> ferro_core::Result<()> {
+        // Nothing to count, and before the first frame no layout to count into
+        if frames.is_empty() {
+            return Ok(());
+        }
+        let first = self.n_frames;
+        let mut cells = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let k = self.n_frames;
+            let pc = check::periodic_cell_at(k, frame)?;
+            let bound = pc.mic_bound();
+            let layout = match &mut self.state {
+                Some(st) => &st.layout,
+                None => {
+                    let layout = GrLayout::new(&self.params, frame, self.bound.unwrap_or(bound))?;
+                    let n_upairs = layout.types.len() * (layout.types.len() + 1) / 2;
+                    let acc = Acc {
+                        plain: vec![vec![0.0f64; layout.n_bins]; n_upairs],
+                        vol_w: vec![vec![0.0f64; layout.n_bins]; n_upairs],
+                    };
+                    &self.state.insert(GrState { layout, acc }).layout
+                }
+            };
+            layout.check_counts(k, frame, self.params.group_by)?;
+            if bound < layout.r_max {
+                self.shrunk_to = Some(self.shrunk_to.map_or(bound, |s| s.min(bound)));
+            }
+            self.volumes.push(frame.cell.as_ref().expect("periodic_cell_at: the frame has a cell").volume());
+            cells.push(pc);
+            self.n_frames += 1;
+        }
+        // A pass that has shrunk is redone whole: what it would count now is thrown away
+        if self.shrunk_to.is_some() {
+            return Ok(());
+        }
+        let GrState { layout, acc } = self.state.as_mut().expect("set by the first frame");
+        let (r_min, by) = (self.params.r_min, self.params.group_by);
+        let (n_bins, dr) = (layout.n_bins, layout.dr);
+        let n_upairs = acc.plain.len();
 
-    // ── 分组类型列表（元素或位点标签），按 (Z, 字符串) 升序 ──────────────
-    let first_frame = &traj.frames[0]; // not empty: all_periodic_cells refuses that
-    let by = params.group_by;
-    let types = sorted_types(first_frame, by)?;
-    let n_types = types.len();
-
-    let type_idx: std::collections::HashMap<&str, usize> = types
-        .iter().enumerate().map(|(i, e)| (e.as_str(), i)).collect();
-
-    // ── 无序对列表 (ti ≤ tj)，直方图按无序对累加，输出时展开为 n² 个有序对 ──
-    let mut upairs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..n_types {
-        for j in i..n_types { upairs.push((i, j)); }
-    }
-    let n_upairs = upairs.len();
-
-    // O(1) 无序对索引查表
-    let mut pair_lookup = vec![vec![0usize; n_types]; n_types];
-    for (pidx, &(i, j)) in upairs.iter().enumerate() {
-        pair_lookup[i][j] = pidx;
-        pair_lookup[j][i] = pidx;
-    }
-
-    // The normalisation takes N_A / N_B / N out of the sum as constants, which holds only
-    // when the particle numbers are the same in every frame
-    let first_counts = type_counts_per_frame(traj, &type_idx, by)?;
-    let element_counts: BTreeMap<String, usize> = types
-        .iter().cloned().zip(first_counts.iter().copied())
-        .collect(); // every type comes from the first frame, so each count is at least 1
-    let mut key_element: BTreeMap<String, String> = BTreeMap::new();
-    for atom in first_frame.atoms() {
-        let e = key_element.entry(group_key(atom, by).to_string())
-            .or_insert_with(|| atom.element.to_string());
-        if e != atom.element { e.clear(); }
-    }
-    let n_total = first_frame.n_atoms() as f64;
-
-    // Frames are counted in parallel and summed in frame order (`par_map_in_order`): a
-    // rayon fold kept one accumulator per split task, three pair x bin tables each, and
-    // its reduce grouped the volume-weighted sums by the thread schedule.
-    // The linked-cell list takes the in-frame pair loop from O(N^2) to O(N)
-    //
-    // 为什么是两份直方图：g(r) 要的是 ⟨hist·V_f⟩（逐帧归一化后再时间平均，见 code1/gr.c
-    // 的「1ステップ毎にgrの計算」），而 CN(r) 与 ⟨ρ_f·g_f⟩ 要的是不带体积权重的纯计数。
-    // NVT 下两者互为常数倍，NPT 下则相差一个 Cov(hist, V) 项。
-    let mut acc = Acc {
-        plain: vec![vec![0.0f64; n_bins]; n_upairs],
-        vol_w: vec![vec![0.0f64; n_bins]; n_upairs],
-    };
-    let frames: Vec<_> = traj.frames.iter().zip(&cells).zip(&volumes).collect();
-    par_map_in_order(&frames, |&((frame, pc), &vol)| {
+        // Frames are counted in parallel and summed in frame order (`par_map_in_order`): a
+        // rayon fold kept one accumulator per split task, three pair x bin tables each, and
+        // its reduce grouped the volume-weighted sums by the thread schedule.
+        // The linked-cell list takes the in-frame pair loop from O(N^2) to O(N)
+        //
+        // 为什么是两份直方图：g(r) 要的是 ⟨hist·V_f⟩（逐帧归一化后再时间平均，见 code1/gr.c
+        // 的「1ステップ毎にgrの計算」），而 CN(r) 与 ⟨ρ_f·g_f⟩ 要的是不带体积权重的纯计数。
+        // NVT 下两者互为常数倍，NPT 下则相差一个 Cov(hist, V) 项。
+        let items: Vec<_> = frames.iter().zip(&cells).zip(&self.volumes[first..]).collect();
+        par_map_in_order(&items, |&((frame, pc), &vol)| {
             let n_atoms = frame.n_atoms();
-            let cl = NeighborList::build(frame.positions(), pc, r_max)
+            let cl = NeighborList::build(frame.positions(), pc, layout.r_max)
                 .expect("r_max is clamped to every frame's minimum-image bound");
             // One frame's plain counts (code1's cr / code2's cn_), weighted and merged once
             // per frame — far cheaper than adding to two histograms at every hit (hits >> bins)
@@ -274,16 +311,16 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
             // Each atom's type index, once per frame rather than a string lookup per pair (as
             // angle, review R3-4). Every type is the first frame's: the composition check above
             // saw the same atom count and per-type counts in every frame (review 2026-11-06 A4-2)
-            let ti: Vec<usize> = frame.atoms().map(|a| type_idx[group_key(a, by)]).collect();
+            let ti: Vec<usize> = frame.atoms().map(|a| layout.type_idx[group_key(a, by)]).collect();
             let mut found = Vec::new();
             for i in 0..n_atoms {
                 cl.neighbors_into(i, &mut found);
                 for &(j, r_val, _) in &found {
                     if j <= i { continue; }
-                    if r_val < params.r_min { continue; }
-                    let bin = ((r_val - params.r_min) / dr) as usize;
+                    if r_val < r_min { continue; }
+                    let bin = ((r_val - r_min) / dr) as usize;
                     if bin >= n_bins { continue; }
-                    frame_counts[pair_lookup[ti[i]][ti[j]]][bin] += 1.0;
+                    frame_counts[layout.pair_lookup[ti[i]][ti[j]]][bin] += 1.0;
                 }
             }
             (frame_counts, vol)
@@ -297,85 +334,158 @@ pub fn calc_gr(traj: &Trajectory, params: &GrParams) -> ferro_core::Result<GrRes
                 }
             }
         });
+        Ok(())
+    }
 
-    // ── normalisation ───────────────────────────────────────────────────────
-    let n_frames = traj.frames.len();
-    let nf = n_frames as f64;
-    // Positive: PeriodicCell::new (Cell::check) refused any volume below 1e-12
-    let avg_volume = volumes.iter().sum::<f64>() / nf;
-    // 两遍算法：⟨V²⟩−⟨V⟩² 在 V≈6e4 时抵消误差会放大到 1e-3 量级，定容轨迹也报不出 0
-    let volume_std = (volumes.iter().map(|v| (v - avg_volume).powi(2)).sum::<f64>() / nf).sqrt();
-    // ⟨ρ_f⟩ = N·⟨1/V⟩ —— 逐帧密度的平均，不是 N/⟨V⟩
-    let rho = n_total * volumes.iter().map(|v| 1.0 / v).sum::<f64>() / nf;
+    /// The tightest minimum-image bound of the frames pushed, when one of them fell below the
+    /// `r_max` the first frame clamped to: push every frame again into a `new(params,
+    /// Some(bound))` with it. `None`: the counts stand, `finish`.
+    pub fn shrunk_to(&self) -> Option<f64> {
+        self.shrunk_to
+    }
 
-    let r_centers: Vec<f64> = (0..n_bins)
-        .map(|i| params.r_min + (i as f64 + 0.5) * dr)
-        .collect();
+    /// The g(r) of the frames pushed. Panics when [`Self::shrunk_to`] says they must be pushed
+    /// again.
+    pub fn finish(self) -> ferro_core::Result<GrResult> {
+        assert!(self.shrunk_to.is_none(), "a frame fell below the clamped r_max: push the frames again with shrunk_to()");
+        let Some(GrState { layout, acc }) = self.state else {
+            return Err(ChemError("trajectory is empty".into()));
+        };
+        let GrLayout { r_max, n_bins, dr, types, counts, key_element, n_atoms, pair_lookup, .. } = layout;
+        let volumes = self.volumes;
 
-    let [gr_map, cn_map, rho_g_map] = normalise(&acc, &types, &first_counts, &pair_lookup, &r_centers, dr, n_frames);
+        // ── normalisation ───────────────────────────────────────────────────────
+        let n_frames = self.n_frames;
+        let nf = n_frames as f64;
+        // Positive: PeriodicCell::new (Cell::check) refused any volume below 1e-12
+        let avg_volume = volumes.iter().sum::<f64>() / nf;
+        // 两遍算法：⟨V²⟩−⟨V⟩² 在 V≈6e4 时抵消误差会放大到 1e-3 量级，定容轨迹也报不出 0
+        let volume_std = (volumes.iter().map(|v| (v - avg_volume).powi(2)).sum::<f64>() / nf).sqrt();
+        // ⟨ρ_f⟩ = N·⟨1/V⟩ —— 逐帧密度的平均，不是 N/⟨V⟩
+        let rho = n_atoms as f64 * volumes.iter().map(|v| 1.0 / v).sum::<f64>() / nf;
 
-    Ok(GrResult {
-        r: r_centers,
-        gr: gr_map,
-        cn: cn_map,
-        rho_g: rho_g_map,
-        elements: types,
-        element_counts,
-        key_element,
-        group_by: by,
-        n_frames,
-        avg_volume,
-        volume_std,
-        rho,
-        r_max_used: r_max,
-        dr_used: dr,
-        params: params.clone(),
-    })
+        let r_centers: Vec<f64> = (0..n_bins)
+            .map(|i| self.params.r_min + (i as f64 + 0.5) * dr)
+            .collect();
+
+        let [gr_map, cn_map, rho_g_map] = normalise(&acc, &types, &counts, &pair_lookup, &r_centers, dr, n_frames);
+        let element_counts: BTreeMap<String, usize> = types
+            .iter().cloned().zip(counts.iter().copied())
+            .collect(); // every type comes from the first frame, so each count is at least 1
+
+        Ok(GrResult {
+            r: r_centers,
+            gr: gr_map,
+            cn: cn_map,
+            rho_g: rho_g_map,
+            elements: types,
+            element_counts,
+            key_element,
+            group_by: self.params.group_by,
+            n_frames,
+            avg_volume,
+            volume_std,
+            rho,
+            r_max_used: r_max,
+            dr_used: dr,
+            params: self.params,
+        })
+    }
 }
 
-/// Each type's atom count, the same in every frame, or an error naming the frame that
-/// changes it.
-///
-/// The normalisation takes N_A / N_B / N out of the sum as constants, which holds only
-/// when the particle numbers are the same in every frame. Unchecked, a trajectory joined
-/// from two systems computes garbage silently. It is also what lets the main loop index
-/// every atom's type by the first frame's types.
-fn type_counts_per_frame(
-    traj: &Trajectory,
-    type_idx: &std::collections::HashMap<&str, usize>,
-    by: GroupBy,
-) -> ferro_core::Result<Vec<usize>> {
-    let first_frame = &traj.frames[0];
-    let count_types = |frame: &ferro_core::Frame| -> Vec<usize> {
-        let mut c = vec![0usize; type_idx.len()];
+impl GrLayout {
+    /// The bins of `r_max` clamped to `bound` and the types of `first`.
+    fn new(params: &GrParams, first: &Frame, bound: f64) -> ferro_core::Result<Self> {
+        // The minimum-image bound is half the smallest interplanar spacing over all frames.
+        // Beyond it the minimum image no longer finds every neighbour and the g(r) tail is
+        // pushed towards 0. Use spacings, not edge lengths: d < L in a non-orthogonal cell,
+        // so edge lengths would overstate the usable cutoff.
+        let r_max = params.r_max.min(bound);
+        // validate checked the requested range; the clamp can leave less than one bin, which
+        // `bins` would turn into a single bin narrower than asked
+        if r_max < params.r_max {
+            check::holds_a_bin(
+                "r range (r-max clamped to the minimum-image bound)", params.r_min, r_max, "dr", params.dr,
+            )?;
+        }
+
+        // At least one bin: validate (and holds_a_bin above, after the clamp) as in vanhove
+        let (n_bins, dr) = super::util::bins(params.r_min, r_max, params.dr);
+        // Everything downstream (histogram, normalisation, the S(q) integral) uses `dr`, the
+        // width actually used, never `params.dr`, the request
+
+        // ── 分组类型列表（元素或位点标签），按 (Z, 字符串) 升序 ──────────────
+        let by = params.group_by;
+        let types = sorted_types(first, by)?;
+        let n_types = types.len();
+        let type_idx: HashMap<String, usize> = types
+            .iter().enumerate().map(|(i, e)| (e.clone(), i)).collect();
+
+        // ── 无序对列表 (ti ≤ tj)，直方图按无序对累加，输出时展开为 n² 个有序对 ──
+        // O(1) 无序对索引查表
+        let mut pair_lookup = vec![vec![0usize; n_types]; n_types];
+        let mut pidx = 0;
+        for i in 0..n_types {
+            for j in i..n_types {
+                pair_lookup[i][j] = pidx;
+                pair_lookup[j][i] = pidx;
+                pidx += 1;
+            }
+        }
+
+        let mut key_element: BTreeMap<String, String> = BTreeMap::new();
+        for atom in first.atoms() {
+            let e = key_element.entry(group_key(atom, by).to_string())
+                .or_insert_with(|| atom.element.to_string());
+            if e != atom.element { e.clear(); }
+        }
+        let mut layout = GrLayout {
+            r_max, n_bins, dr, types, type_idx, counts: Vec::new(), key_element,
+            n_atoms: first.n_atoms(), pair_lookup,
+        };
+        layout.counts = layout.count_types(first, by);
+        Ok(layout)
+    }
+
+    fn count_types(&self, frame: &Frame, by: GroupBy) -> Vec<usize> {
+        let mut c = vec![0usize; self.types.len()];
         for atom in frame.atoms() {
-            if let Some(&ti) = type_idx.get(group_key(atom, by)) { c[ti] += 1; }
+            if let Some(&ti) = self.type_idx.get(group_key(atom, by)) { c[ti] += 1; }
         }
         c
-    };
-    let first_counts = count_types(first_frame);
-    for (fi, frame) in traj.frames.iter().enumerate().skip(1) {
-        if frame.n_atoms() != first_frame.n_atoms() {
+    }
+
+    /// Frame `k` has frame 0's atom count and per-type counts, or an error naming it.
+    ///
+    /// The normalisation takes N_A / N_B / N out of the sum as constants, which holds only
+    /// when the particle numbers are the same in every frame. Unchecked, a trajectory joined
+    /// from two systems computes garbage silently. It is also what lets the main loop index
+    /// every atom's type by the first frame's types.
+    fn check_counts(&self, k: usize, frame: &Frame, by: GroupBy) -> ferro_core::Result<()> {
+        if k == 0 {
+            return Ok(());
+        }
+        if frame.n_atoms() != self.n_atoms {
             return Err(ChemError(format!(
                 "atom count changes across the trajectory (frame 0 has {}, frame {} has {}); \
                  g(r) is normalised by a fixed particle number: analyse a stretch of frames \
                  that keeps one",
-                first_frame.n_atoms(), fi, frame.n_atoms()
+                self.n_atoms, k, frame.n_atoms()
             )));
         }
-        if count_types(frame) != first_counts {
+        if self.count_types(frame, by) != self.counts {
             let way_out = match by {
                 GroupBy::Label => "site labels that change between frames (Q^n labels) hold for \
                                    one frame at a time; select by element for several",
                 GroupBy::Element => "analyse a stretch of frames that keeps one composition",
             };
             return Err(ChemError(format!(
-                "per-type atom counts change at frame {fi}; g(r) is normalised by a fixed \
+                "per-type atom counts change at frame {k}; g(r) is normalised by a fixed \
                  particle number per type: {way_out}"
             )));
         }
+        Ok(())
     }
-    Ok(first_counts)
 }
 
 /// g(r), CN(r) and ⟨ρ_f·g_f⟩ of every ordered pair of types, from the summed histograms
@@ -892,6 +1002,76 @@ mod tests {
         assert!(res.r.last().copied().unwrap() <= 3.0 + 1e-9);
         assert!(res.r_max_used <= 3.0 + 1e-9);
         assert_eq!(res.params.r_max, 10.0, "params 保留请求值，截断值走 r_max_used");
+    }
+
+    /// Pushes `traj` one frame per chunk with no bound known, as a stream does, and a second
+    /// time with the tightest bound when the first pass says so: the g(r) and the pass count.
+    fn streamed(traj: &Trajectory, params: &GrParams) -> (GrResult, usize) {
+        let mut bound = None;
+        for pass in 1.. {
+            let mut acc = GrAccumulator::new(params, bound).unwrap();
+            for f in &traj.frames {
+                acc.push(std::slice::from_ref(f)).unwrap();
+            }
+            match acc.shrunk_to() {
+                Some(b) => bound = Some(b),
+                None => return (acc.finish().unwrap(), pass),
+            }
+        }
+        unreachable!()
+    }
+
+    fn assert_same_gr(a: &GrResult, b: &GrResult) {
+        assert_eq!((&a.r, &a.gr, &a.cn, &a.rho_g), (&b.r, &b.gr, &b.cn, &b.rho_g));
+        assert_eq!((a.r_max_used, a.dr_used, a.avg_volume, a.volume_std, a.rho, a.n_frames),
+                   (b.r_max_used, b.dr_used, b.avg_volume, b.volume_std, b.rho, b.n_frames));
+    }
+
+    /// An NPT box that shrinks below frame 0's minimum-image bound: the first pass stops
+    /// counting and names the tightest bound, the second clamps with it, and the result is
+    /// calc_gr's to the bit (review 2026-12-10 F8-1, D2 step 2)
+    #[test]
+    fn test_stream_redoes_a_pass_when_a_later_box_is_tighter() {
+        // A 4 x 3 Å crystal: bound 6 Å at scale 1, below r_max 10.005 at every scale
+        let traj = make_npt_traj(4, &[1.0, 0.95, 1.02, 0.9]);
+        let params = GrParams::default();
+        let (got, passes) = streamed(&traj, &params);
+        assert_eq!(passes, 2, "frame 3 is tighter than frame 0");
+        assert!((got.r_max_used - 0.9 * 6.0).abs() < 1e-9, "clamped to the tightest frame: {}", got.r_max_used);
+        assert_same_gr(&got, &calc_gr(&traj, &params).unwrap());
+    }
+
+    /// Frame 0 the tightest: one pass, calc_gr's result to the bit
+    #[test]
+    fn test_stream_makes_one_pass_when_frame_0_is_tightest() {
+        let traj = make_npt_traj(4, &[0.9, 1.0, 0.95]);
+        let (got, passes) = streamed(&traj, &GrParams::default());
+        assert_eq!(passes, 1);
+        assert_same_gr(&got, &calc_gr(&traj, &GrParams::default()).unwrap());
+        // r_max below every bound: no clamp, and no frame can fall below it
+        let small = GrParams { r_max: 4.0, ..Default::default() };
+        let (got, passes) = streamed(&make_npt_traj(4, &[1.0, 0.9]), &small);
+        assert_eq!((passes, got.r_max_used), (1, 4.0));
+    }
+
+    /// The errors of a frame pushed later name it by its number in the stream, not in its chunk
+    #[test]
+    fn test_stream_errors_name_the_frame_in_the_stream() {
+        let traj = make_npt_traj(2, &[1.0, 1.0, 1.0]);
+        let mut acc = GrAccumulator::new(&GrParams::default(), None).unwrap();
+        acc.push(&[]).unwrap(); // an empty chunk, even the first, counts nothing (review of c750ccc)
+        acc.push(&traj.frames[..2]).unwrap();
+        let mut short = traj.frames[2].clone();
+        let kept: Vec<Atom> = short.atoms().take(3).map(|a| Atom::new(a.element, a.position)).collect();
+        short.set_atoms(kept);
+        let err = acc.push(&[short]).unwrap_err().to_string();
+        assert!(err.contains("frame 0 has 8, frame 2 has 3"), "{err}");
+        let mut acc = GrAccumulator::new(&GrParams::default(), None).unwrap();
+        acc.push(&traj.frames[..1]).unwrap();
+        let err = acc.push(&[Frame::new()]).unwrap_err().to_string();
+        assert!(err.contains("frame 0 has a cell and frame 1 has none"), "{err}");
+        let err = GrAccumulator::new(&GrParams::default(), None).unwrap().finish().unwrap_err().to_string();
+        assert!(err.contains("trajectory is empty"), "{err}");
     }
 
     /// The minimum-image clamp can leave less than one bin: an error naming the clamp,

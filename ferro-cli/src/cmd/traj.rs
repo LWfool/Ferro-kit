@@ -12,14 +12,15 @@
 use anyhow::{anyhow, Result};
 use clap::{Args, Subcommand};
 use ferro_analysis::{
-    calc_angle, calc_bondlife, calc_gr, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
-    AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
+    calc_angle, calc_bondlife, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
+    AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrAccumulator, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
     RotCorrResult, SqParams, SqResult, VacfParams, VacfResult, VanHoveParams, VanHoveResult,
 };
 
 use ferro_core::units::{ANG2_FS_TO_CM2_S, ANG2_FS_TO_M2_S};
 
-use crate::args::common::{CommonArgs, SelectArgs};
+use crate::args::common::{CommonArgs, Frames, SelectArgs};
+use ferro_core::Frame;
 use crate::args::traj::{RotVectorCli, SqWeightingCli};
 use crate::batch::{self, Summary};
 
@@ -294,19 +295,21 @@ fn run_gr(c: &GrCmd) -> Result<usize> {
         Some((a, b)) => batch::file_label(&[a, b])?,
         None => batch::file_label::<&str>(&[])?,
     };
-    let (results, failures, out) = batch::drive(&c.common, Some(label), |_, traj, _| {
+    let (results, failures, out) = batch::drive_frames(&c.common, Some(label), |_, mut frames, _| {
         // Per input, as angle does: a missing pair skips this input, not the batch
         // (review 2026-11-13 C5-1). Checked on the first frame's types before the g(r) is
         // computed: calc_gr makes a pair of every two of them. GrResult::to_tables checks
         // again for library callers
-        if let (Some((a, b)), Some(first)) = (&pair, traj.frames.first()) {
-            let types = sorted_types(first, group_by)?;
-            if !types.contains(a) || !types.contains(b) {
-                return Err(anyhow!("pair '{a}-{b}' not found: this input has {} {}",
-                                   type_word(group_by), types.join(", ")));
+        gr_of(&mut frames, &params, |first| {
+            if let Some((a, b)) = &pair {
+                let types = sorted_types(first, group_by)?;
+                if !types.contains(a) || !types.contains(b) {
+                    return Err(anyhow!("pair '{a}-{b}' not found: this input has {} {}",
+                                       type_word(group_by), types.join(", ")));
+                }
             }
-        }
-        Ok(calc_gr(traj, &params)?)
+            Ok(())
+        })
     })?;
 
     let pair_ref = pair.as_ref().map(|(a, b)| (a.as_str(), b.as_str()));
@@ -341,6 +344,28 @@ fn run_gr(c: &GrCmd) -> Result<usize> {
     Ok(failures.len())
 }
 
+/// The g(r) of one input read frame by frame, `first` checking frame 0 before it is counted.
+/// One pass, and a second when a frame's box falls below the bound frame 0 clamped `r_max` to
+/// (`GrAccumulator`): the second knows the tightest frame's bound, so it cannot fall again.
+fn gr_of(frames: &mut Frames, params: &GrParams, mut first: impl FnMut(&Frame) -> Result<()>) -> Result<GrResult> {
+    let mut checked = false;
+    let mut bound = None;
+    loop {
+        let mut acc = GrAccumulator::new(params, bound)?;
+        frames.chunks(|chunk| {
+            if !checked {
+                first(&chunk[0])?;
+                checked = true;
+            }
+            Ok(acc.push(chunk)?)
+        })?;
+        match acc.shrunk_to() {
+            Some(tightest) => bound = Some(tightest),
+            None => return Ok(acc.finish()?),
+        }
+    }
+}
+
 fn run_sq(c: &SqCmd) -> Result<usize> {
     // S(q) 恒输出全部 partial 与两条 total:主产物是那两条 total,partial 是能加回
     // total 的诊断分解,只留一对反而看不出闭合。故这里没有类型选择,也没有 label 段
@@ -354,8 +379,8 @@ fn run_sq(c: &SqCmd) -> Result<usize> {
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     gr_params.validate()?;
     sq_params.validate()?;
-    let (results, failures, out) = batch::drive(&c.common, None, |_, traj, _| {
-        let gr = calc_gr(traj, &gr_params)?;
+    let (results, failures, out) = batch::drive_frames(&c.common, None, |_, mut frames, _| {
+        let gr = gr_of(&mut frames, &gr_params, |_| Ok(()))?;
         let sq = calc_sq_from_gr(&gr, &sq_params)?;
         Ok((gr, sq))
     })?;

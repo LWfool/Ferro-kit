@@ -12,11 +12,15 @@
 1. ✅ ferro-io 的按帧读入 `read_each`（2026-12-12）：xyz / extxyz / LAMMPS dump 真流式（reader 写进
    `FrameSink`，整读是 `Trajectory`、流式只留上一帧），其余格式整读后逐帧交出；`ferro info` 已改用，
    同规模实测峰值 RSS 59.0 → 7.4 MB。CLI 入口 `io_dispatch::read_frames`
-2. 与帧无关的统计（gr / angle / map / net）逐帧累加，`--last-n` 用环形缓冲。**口径要定**：gr 的 `r_max`
-   要先求全帧最小镜像上界 —— 先扫一遍只读盒子行，或按已读帧截断、遇更小盒子报错（改 NPT 口径）
+2. 与帧无关的统计（gr / angle / map / net）逐帧累加（2026-12-12 用户定口径：gr 单遍乐观 + 罕见回退、
+   `--last-n` 先数帧再跳过、ferro-py 仍整读）。CLI 入口 `batch::drive_frames` / `args::common::Frames`。
+   - ✅ gr / sq：`GrAccumulator`，5003 原子 × 400 帧峰值 RSS 73 → 27 MB（800 帧仍 27 MB）
+   - angle：类型按出现序编号，`rcut` 按规范序存（编号序 ≠ 规范序，Gemini 审查指出）
+   - net：组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；`--export-traj` 仍收集
+   - map density / velocity / force / radius：`build_avg_frame` 改按帧序累加
 3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子
 
-ferro-py 的 `read` 仍整读；要不要给 Python 一个逐帧接口随第 2 步一起定。
+ferro-py 的 `read` 仍整读，不给 Python 逐帧接口（2026-12-12 用户定）。
 
 ### 搁置项
 

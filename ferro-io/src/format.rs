@@ -168,6 +168,12 @@ impl Format {
         matches!(self, Format::Xyz | Format::Extxyz | Format::Pdb | Format::LammpsDump)
     }
 
+    /// Whether [`read_each`] reads it one frame at a time; any other format is read whole and
+    /// then handed on, so a caller reading it more than once holds the trajectory instead.
+    pub fn streamed(self) -> bool {
+        matches!(self, Format::Xyz | Format::Extxyz | Format::LammpsDump)
+    }
+
     /// The format a file NAME declares, without touching the disk; `None` when the
     /// name says nothing (an OUTCAR, a `.out`, an unknown extension).
     ///
@@ -373,7 +379,7 @@ pub fn read_each(
         Some(f) => f,
         None => Format::detect(path)?,
     };
-    if !matches!(detected, Format::Xyz | Format::Extxyz | Format::LammpsDump) {
+    if !detected.streamed() {
         let (traj, report) = match format {
             Some(f) => read_as(path, f, opts)?,
             None => read(path, opts)?,

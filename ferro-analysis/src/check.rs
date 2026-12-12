@@ -208,6 +208,21 @@ pub(crate) fn all_periodic_cells(
     })).collect()
 }
 
+/// [`all_periodic_cells`] for frame `k` of a trajectory taken frame by frame: its cell, or the
+/// error the whole check gives. A frame past the first with no cell follows frames that all had
+/// one, so it is named with frame 0, as the whole check names it. Only frame 0 with no cell reads
+/// otherwise: the whole check names a later frame with a cell when there is one.
+pub(crate) fn periodic_cell_at(k: usize, frame: &ferro_core::Frame) -> ferro_core::Result<PeriodicCell> {
+    let Some(cell) = &frame.cell else {
+        return Err(ChemError(if k == 0 {
+            "all frames must have a periodic cell (frame 0 has none)".into()
+        } else {
+            format!("frame 0 has a cell and frame {k} has none: every frame of a trajectory must be periodic, or none")
+        }));
+    };
+    PeriodicCell::new(cell, frame.pbc).map_err(|ChemError(m)| ChemError(format!("frame {k}: {m}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

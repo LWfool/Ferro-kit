@@ -6,12 +6,12 @@ use anyhow::{anyhow, Result};
 use clap::builder::TypedValueParser;
 use clap::Args;
 use ferro_analysis::GroupBy;
-use ferro_core::Trajectory;
+use ferro_core::{Frame, Trajectory};
 use ferro_io::{AtomStyle, Format, LammpsUnits};
 use std::path::{Path, PathBuf};
 
 use crate::batch;
-use crate::io_dispatch::{check_read_args, read_trajectory};
+use crate::io_dispatch::{check_read_args, read_frames_quietly, read_trajectory};
 
 /// A count of at least one (`--last-n`, `--ncore`, `build --dims`): 0 is a usage error. clap's own
 /// range parser would print the bound as `1..18446744073709551615` (review 2026-11-06 D15,
@@ -149,6 +149,12 @@ impl CommonArgs {
         Ok(traj)
     }
 
+    /// [`Self::load`] frame by frame: the frames of one input with `--last-n` applied, read
+    /// as often as the analysis needs and never held whole.
+    pub fn frames<'a>(&'a self, path: &'a Path) -> Frames<'a> {
+        Frames { path, read: &self.read, last_n: self.last_n, skip: None, noticed: false, held: None }
+    }
+
     /// Builds the naming/placement bundle for this run.
     ///
     /// `label` says what was analysed and lands in the file name; pass `None` for the
@@ -161,6 +167,73 @@ impl CommonArgs {
             suffix: self.suffix.clone(),
             mkdir: self.mkdir,
         }
+    }
+}
+
+/// One input read frame by frame ([`CommonArgs::frames`]): a chunk of frames is held at a
+/// time, never the trajectory (review 2026-12-10 F8-1, D2 step 2).
+pub struct Frames<'a> {
+    path: &'a Path,
+    read: &'a ReadArgs,
+    last_n: Option<usize>,
+    /// The frames `--last-n` drops, known once the file has been counted
+    skip: Option<usize>,
+    /// Whether the reader's notices are printed: a file read twice says them once
+    noticed: bool,
+    /// The trajectory of a format `read_each` reads whole anyway (`Format::streamed`): held
+    /// from the first read, so a second read costs no second parse (review of 5f8049d)
+    held: Option<Trajectory>,
+}
+
+impl Frames<'_> {
+    /// Hands the frames on in order, in chunks of two frames per thread, the batch
+    /// `par_map_in_order` maps at once. With `--last-n` the first call counts the frames in a
+    /// read of its own beforehand: holding the last N to drop the rest held N frames, which a
+    /// `--last-n` of half a long trajectory makes as large as the whole read. A format read
+    /// whole anyway is parsed once and held for every later read.
+    pub fn chunks(&mut self, mut each: impl FnMut(&[Frame]) -> Result<()>) -> Result<()> {
+        let skip = match (self.skip, self.last_n) {
+            (Some(s), _) => s,
+            (None, None) => 0,
+            (None, Some(n)) => self.read_through(|_, _| Ok(()))?.saturating_sub(n),
+        };
+        self.skip = Some(skip);
+        let batch = 2 * rayon::current_num_threads();
+        let mut chunk = Vec::with_capacity(batch);
+        self.read_through(|k, frame| {
+            if k >= skip {
+                chunk.push(frame.clone());
+                if chunk.len() == batch {
+                    each(&chunk)?;
+                    chunk.clear();
+                }
+            }
+            Ok(())
+        })?;
+        if !chunk.is_empty() {
+            each(&chunk)?;
+        }
+        Ok(())
+    }
+
+    /// One read of the file, its frames handed to `each`: the frame count.
+    fn read_through(&mut self, mut each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<usize> {
+        if !self.noticed && !self.read.format_in.map_or_else(|| Format::detect(self.path), Ok)?.streamed() {
+            self.held = Some(read_trajectory(self.path, self.read)?);
+            self.noticed = true;
+        }
+        if let Some(traj) = &self.held {
+            for (k, frame) in traj.frames.iter().enumerate() {
+                each(k, frame)?;
+            }
+            return Ok(traj.n_frames());
+        }
+        let summary = read_frames_quietly(self.path, self.read, each)?;
+        if !self.noticed {
+            crate::report::notices(self.path, &summary.report.warnings);
+            self.noticed = true;
+        }
+        Ok(summary.n_frames)
     }
 }
 
@@ -319,6 +392,64 @@ mod tests {
             assert_eq!((g.step, g.positions()), (w.step, w.positions()));
         }
         assert_eq!(load("99").n_frames(), 5, "more than there are keeps them all");
+    }
+
+    /// Frames::chunks hands on the frames load keeps, in order, however often it is called
+    #[test]
+    fn frames_hand_on_what_load_keeps() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            common: CommonArgs,
+        }
+        let input = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/43Z43P15A_NPT_5.lammpstrj");
+        for args in [vec![], vec!["--last-n", "3"], vec!["--last-n", "99"]] {
+            let common = Cli::try_parse_from([&["ferro", "-i", input][..], &args].concat()).unwrap().common;
+            let want = common.load(Path::new(input)).unwrap();
+            let mut frames = common.frames(Path::new(input));
+            for pass in 0..2 {
+                let mut got = Vec::new();
+                frames.chunks(|chunk| {
+                    assert!(!chunk.is_empty());
+                    got.extend(chunk.iter().map(|f| (f.step, f.positions().to_vec())));
+                    Ok(())
+                }).unwrap();
+                let want: Vec<_> = want.frames.iter().map(|f| (f.step, f.positions().to_vec())).collect();
+                assert_eq!(got, want, "{args:?}, pass {pass}");
+            }
+        }
+    }
+
+    /// A format read whole anyway (an OUTCAR) is parsed once: the count `--last-n` makes and
+    /// every later pass read the held trajectory, so they succeed with the file gone
+    /// (review of 5f8049d: each pass parsed it whole again).
+    #[test]
+    fn frames_parse_a_whole_read_format_once() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            common: CommonArgs,
+        }
+        let dir = std::env::temp_dir().join(format!("ferro_frames_held_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("OUTCAR");
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/vasp_OUTCAR_2frames"), &input).unwrap();
+        let common = Cli::try_parse_from(["ferro", "-i", input.to_str().unwrap(), "--last-n", "1"]).unwrap().common;
+        let want: Vec<_> = common.load(&input).unwrap().frames.iter().map(|f| f.positions().to_vec()).collect();
+        let mut frames = common.frames(&input);
+        let pass = |frames: &mut Frames| {
+            let mut got = Vec::new();
+            frames.chunks(|chunk| {
+                got.extend(chunk.iter().map(|f| f.positions().to_vec()));
+                Ok(())
+            }).unwrap();
+            got
+        };
+        assert_eq!(pass(&mut frames), want);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(pass(&mut frames), want, "the second pass read the file again");
     }
 
     /// Review R7-5: `--type-map` with a non-dump input used to fail only when that file's

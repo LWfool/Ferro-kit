@@ -53,10 +53,16 @@ pub fn read_trajectory(path: &Path, opts: &ReadArgs) -> Result<Trajectory> {
 /// [`read_trajectory`] frame by frame: each frame goes to `each` and is not kept
 /// (`ferro_io::read_each`), and what the reader noticed is printed after the last.
 pub fn read_frames(path: &Path, opts: &ReadArgs, each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
-    check_read_args(path, opts)?;
-    let summary = ferro_io::read_each(path, opts.format_in, &read_options(opts), each)?;
+    let summary = read_frames_quietly(path, opts, each)?;
     crate::report::notices(path, &summary.report.warnings);
     Ok(summary)
+}
+
+/// [`read_frames`] without printing what the reader noticed: for a file read more than once,
+/// whose notices are printed once (`args::common::Frames`).
+pub fn read_frames_quietly(path: &Path, opts: &ReadArgs, each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
+    check_read_args(path, opts)?;
+    ferro_io::read_each(path, opts.format_in, &read_options(opts), each)
 }
 
 fn read_options(opts: &ReadArgs) -> ReadOptions {

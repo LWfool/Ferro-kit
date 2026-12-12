@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{anyhow, bail, Result};
 use ferro_core::{Table, Trajectory};
 use ferro_io::write_table;
+use crate::args::common::Frames;
 use ferro_io::TableFormat;
 
 /// One input and the label it carries into the `file` column, `[inputs]` and the
@@ -261,6 +262,15 @@ pub fn drive<T>(
     label: Option<String>,
     calc: impl Fn(&Input, &Trajectory, &Output) -> Result<T>,
 ) -> Result<Driven<T>> {
+    drive_frames(common, label, |inp, _, out| calc(inp, &common.load(&inp.path)?, out))
+}
+
+/// [`drive`] handing `calc` each input frame by frame ([`Frames`]), not read whole.
+pub fn drive_frames<T>(
+    common: &crate::args::common::CommonArgs,
+    label: Option<String>,
+    calc: impl Fn(&Input, Frames, &Output) -> Result<T>,
+) -> Result<Driven<T>> {
     // 参数（含 --atom-style）在建目录、读第一个文件之前查完
     let inputs = common.inputs()?;
     let out = common.out(label);
@@ -268,7 +278,7 @@ pub fn drive<T>(
     common.init_threads();
     outln!("Inputs: {} file(s)", inputs.len());
 
-    let (results, failures) = map_inputs(&inputs, |inp| calc(inp, &common.load(&inp.path)?, &out));
+    let (results, failures) = map_inputs(&inputs, |inp| calc(inp, common.frames(&inp.path), &out));
     if results.is_empty() {
         return Err(anyhow!("every input failed; nothing to write"));
     }

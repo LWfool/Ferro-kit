@@ -315,6 +315,14 @@ command line alike; regenerate it rather than migrating it.
   output is unchanged. Rust library: `ferro_io::read_each(path, format, &opts, |k, frame| ...)`
   hands each frame to a callback, with the checks and type map of `read_as`, and returns a
   `ReadEach` (frame count, metadata, notices).
+- `ferro traj gr` and `sq` read their input frame by frame too, holding a few frames per thread
+  rather than the trajectory (5003 atoms × 400 frames: peak memory 73 MB → 27 MB, and 27 MB at
+  800 frames, where it was 128 MB); the products are unchanged to the bit. Two cases read the file
+  twice: `--last-n`, which counts the frames first, and an NPT box that shrinks below the first
+  frame's minimum-image bound when that bound clamps `r_max`. A reader's note on an input
+  that then fails, such as "a .xyz is read as plain XYZ", may come as part of the error instead.
+  Rust library: `ferro_analysis::GrAccumulator` sums a g(r) chunk by chunk (`new`, `push`,
+  `shrunk_to`, `finish`); `calc_gr` is unchanged.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)
