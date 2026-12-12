@@ -84,6 +84,19 @@ def test_prec_in_full(cfg, nvt, tmp_path):
         "全称不分大小写，按 Accurate 取 2·G_cut 的粗网格（未写 ENCUT 取最大 ENMAX，Zn 412）"
 
 
+@pytest.mark.parametrize("line", ["ENCUT = 0\nMETAGGA = R2SCAN", "ENCUT = -400\nMETAGGA = R2SCAN",
+                                  "KSPACING = 0", "KSPACING = -0.2", "KSPACING = inf", "KSPACING = nan",
+                                  "KSPACING = abc"])
+def test_template_encut_and_kspacing_are_positive_numbers(cfg, nvt, tmp_path, line):
+    """Review 2026-12-10 F7-G1 / F7-G2: ENCUT = 0 hung the generator, KSPACING = 0 escaped
+    as ZeroDivisionError, a negative or infinite KSPACING gave a silent Gamma-only mesh."""
+    tpl = tmp_path / "INCAR"
+    tpl.write_text(line + "\n")
+    key = line.split()[0]
+    with pytest.raises(JobError, match=f"{key} = .* (must be a positive number|is not a number)"):
+        VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl)
+
+
 def test_template_values_are_kept(cfg, nvt, tmp_path):
     tpl = tmp_path / "INCAR"
     tpl.write_text("KSPACING = 0.25  ! mine\nNCORE = 8\nTEBEG = 900\nIBRION = 0\nNSW = 5\n")
@@ -243,6 +256,17 @@ def test_fine_grid_rule():
     assert fine_grid([[10, 0, 0], [0, 10, 0], [0, 0, 10]], 800, 2.5)[1] == [240, 240, 240], "非整数倍向上取到 good size"
     # PREC = Normal：3·G_cut·L/2π = 69.2 → 70
     assert fine_grid([[10, 0, 0], [0, 10, 0], [0, 0, 10]], 800, 2, "Normal") == ([70, 70, 70], [140, 140, 140])
+    # A grid that rounds to 0 is the smallest good size, 2; _good_size(0) used to loop for ever
+    # (review 2026-12-10 F7-G1)
+    assert fine_grid([[10, 0, 0], [0, 10, 0], [0, 0, 10]], 0.01, 2) == ([2, 2, 2], [4, 4, 4])
+
+
+def test_a_tiny_template_encut_still_generates(cfg, nvt, tmp_path):
+    """Review 2026-12-10 F7-G1: a positive ENCUT so small the coarse grid rounds to 0 hung."""
+    tpl = tmp_path / "INCAR"
+    tpl.write_text("ENCUT = 0.0001\nMETAGGA = R2SCAN\n")
+    incar = Incar.from_str(VaspGenerator(cfg).generate(nvt, 0, JobOptions("sp"), tpl).files["INCAR"])
+    assert incar["NGXF"] == "4"
 
 
 def test_metagga_writes_fine_grid(cfg, nvt, tmp_path):

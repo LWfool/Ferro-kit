@@ -46,6 +46,12 @@ def test_write_table(tmp_path):
     # a bool used to be written as 1 / 0 (review 2026-11-22 D7-10)
     with pytest.raises(RuntimeError, match="booleans are not written"):
         ferro.write_table(str(path), [("a", [True, False])])
+    # a str went by character, a generator was used up: both said "all numbers or all strings"
+    # (review 2026-12-10 F7-G3)
+    for values, kind in [("ab", "str"), ((x for x in [1.0, 2.0]), "generator"), (iter([1.0]), "list_iterator")]:
+        with pytest.raises(RuntimeError, match=f"column a: give a list, tuple or array of values, not a {kind}"):
+            ferro.write_table(str(path), [("a", values)])
+    ferro.write_table(str(path), [("a", (1.0, 2.0))])
 
 
 def test_write_table_refuses_numpy_booleans(tmp_path):

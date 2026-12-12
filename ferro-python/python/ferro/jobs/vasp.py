@@ -202,8 +202,27 @@ class Incar:
 HBAR2_2M = 13.605826 * 0.529177249 ** 2
 
 
+def _positive(incar, key):
+    """The template's ``key`` as a positive finite number; a JobError otherwise.
+
+    ENCUT = 0 sent _good_size(0) round forever and KSPACING = 0 raised ZeroDivisionError in
+    kmesh; a negative or infinite KSPACING gave a silent 1 x 1 x 1 mesh (review 2026-12-10
+    F7-G1, F7-G2).
+    """
+    try:
+        value = float(incar[key])
+    except ValueError:
+        raise JobError(f"{key} = {incar[key]} is not a number") from None
+    if not (math.isfinite(value) and value > 0):
+        raise JobError(f"{key} = {incar[key]} must be a positive number")
+    return value
+
+
 def _good_size(m):
     """不小于 m 的最小偶数、且只含 2/3/5/7 因子（VASP 自己取的 FFT 尺寸）。"""
+    # 0 divides by 2 for ever: a grid that rounds to 0 (a tiny ENCUT, a very short cell
+    # vector) hung here. 2 is the smallest good size (review 2026-12-10 F7-G1)
+    m = max(m, 2)
     while True:
         if m % 2 == 0:
             r = m
@@ -303,7 +322,7 @@ class VaspGenerator(Generator):
         # gets them too, with a note that it rarely needs them
         if options.fine_grid is not None or (is_metagga and "NGXF" not in incar):
             factor = options.fine_grid if options.fine_grid is not None else 2
-            encut = float(incar["ENCUT"]) if "ENCUT" in incar else enmax
+            encut = _positive(incar, "ENCUT") if "ENCUT" in incar else enmax
             coarse, fine = fine_grid(one.cell(0), encut, factor, prec)
             for key, n in zip(("NGXF", "NGYF", "NGZF"), fine):
                 incar[key] = n
@@ -373,10 +392,7 @@ class VaspGenerator(Generator):
             incar["KSPACING"] = options.kspacing
         elif "KSPACING" not in incar:
             incar["KSPACING"] = DEFAULT_KSPACING
-        try:
-            spacing = float(incar["KSPACING"])
-        except ValueError:
-            raise JobError(f"KSPACING = {incar['KSPACING']} is not a number") from None
+        spacing = _positive(incar, "KSPACING")
         mesh = kmesh(one.cell(0), spacing)
         notes.append(f"PREC {prec}, KSPACING {spacing:g} -> mesh {' x '.join(map(str, mesh))}"
                      + (" (Gamma only: vasp_gam can run it)" if mesh == [1, 1, 1] else ""))

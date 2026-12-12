@@ -248,6 +248,12 @@ fn write_table(path: PathBuf, columns: Vec<(String, Bound<'_, PyAny>)>, meta: Ve
         table.meta_line(line);
     }
     for (name, values) in columns {
+        // A str iterates by character and a generator is used up by the boolean check below:
+        // both ended in "must be all numbers or all strings" (review 2026-12-10 F7-G3)
+        if values.is_instance_of::<pyo3::types::PyString>() || values.hasattr("__next__")? {
+            let kind = values.get_type().name()?;
+            return Err(pyerr(format!("column {name}: give a list, tuple or array of values, not a {kind}")));
+        }
         // A bool extracts as a number and was written as 1 / 0 (review 2026-11-22 D7-10). An
         // array (numpy, pandas) is judged once by its dtype; a list element by element, numpy's
         // bool scalar by its type name, as it is not a Python bool. A bool inside anything else
