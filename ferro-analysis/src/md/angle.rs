@@ -26,7 +26,7 @@ use ferro_core::ChemError;
 use crate::neighbor::NeighborList;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
-use ferro_core::{Table, Trajectory};
+use ferro_core::{Frame, Table, Trajectory};
 use super::gr::{GroupBy, group_key, sorted_types};
 use ferro_core::data::elements::canonical_cmp;
 
@@ -142,10 +142,10 @@ pub struct AngleResult {
 ///
 /// Returns `Err`, each with its own message, if (in the order checked; review 2026-12-10 F4-10):
 /// - a parameter is out of range ([`AngleParams::validate`])
+/// - frame by frame: a site label holds a `-`, which separates the names of a triplet; the
+///   frame has no cell or is not periodic on all three axes, or its cell is singular
 /// - the trajectory is empty
-/// - a site label holds a `-`, which separates the names of a triplet
-/// - a frame has no cell or is not periodic on all three axes, a cell is singular, or the
-///   larger cutoff exceeds a frame's minimum-image bound
+/// - the larger cutoff exceeds a frame's minimum-image bound (the tightest frame is named)
 /// - no triplet lies within the cutoffs and the angle window in any frame
 ///
 /// # Canonical key and counting convention
@@ -166,152 +166,247 @@ pub struct AngleResult {
 /// the neighbour enumeration order, so `min(rcut_ab, rcut_bc)` is applied to both —
 /// the only assignment that gives a reproducible result.
 pub fn calc_angle(traj: &Trajectory, params: &AngleParams) -> ferro_core::Result<AngleResult> {
-    params.validate()?;
-    if traj.frames.is_empty() {
-        return Err(ChemError("trajectory is empty".into()));
-    }
+    let mut acc = AngleAccumulator::new(params)?;
+    acc.push(&traj.frames)?;
+    acc.finish()
+}
 
-    // validate guarantees angle_min < angle_max and d_angle > 0, so at least one bin.
-    // Everything downstream (histogram, bin centres, header) uses the width actually used
-    let (n_bins, d_angle) = super::util::bins(params.angle_min, params.angle_max, params.d_angle);
-    let params = &AngleParams { d_angle, ..params.clone() };
-    let n_frames = traj.frames.len();
+/// [`calc_angle`] for frames that come one chunk at a time, such as a trajectory read frame
+/// by frame: `new`, then `push` every frame in order, then `finish`, which gives
+/// `calc_angle`'s result to the count (review 2026-12-10 F8-1, D2 step 2).
+///
+/// The types are numbered as they first appear, not in canonical order: a label may first
+/// appear in a later frame (labels from `ferro net --export-traj` do), and the canonical order
+/// of the types seen so far is not that of the whole trajectory. Which end of a triplet is the
+/// low one, the one `rcut_ab` goes to, is therefore read from each type's canonical rank, not
+/// from its number.
+pub struct AngleAccumulator {
+    /// As given, with `d_angle` the width actually used
+    params: AngleParams,
+    n_bins: usize,
+    rcut_name: &'static str,
+    max_rcut: f64,
+    n_frames: usize,
+    /// Frame 0's atom count
+    n_atoms: usize,
+    /// Every type seen, in the order it first appeared
+    types: Vec<String>,
+    index: HashMap<String, usize>,
+    /// `rank[t]`: the place of type `t` among `types` in canonical order
+    rank: Vec<usize>,
+    /// The cutoffs `(low end, high end)` of the end types `[lo][hi]`, `lo` the end of lower
+    /// rank; entries with `rank[lo] > rank[hi]` are never read
+    rcut: Vec<Vec<(f64, f64)>>,
+    /// The tightest frame and its bound, once a frame's minimum-image bound is below
+    /// `max_rcut`: the counting stops, and `finish` names it
+    exceeded: Option<(usize, f64)>,
+    by_type: HashMap<(usize, usize, usize), Vec<u64>>,
+}
 
-    // 类型列表（元素或位点标签），按 (Z, 字符串) 排序：字符串二级比较使同 Z 的
-    // 多个标签（O_f / O_b_P_P）顺序可复现，而非随 HashSet 迭代序漂移。
-    let first_frame = &traj.frames[0];
-    let by = params.group_by;
-    // Every frame's types, not the first frame's: a label that first appears later used to
-    // skip the '-' check (and be split wrongly) and to be missing from `elements` (review
-    // 2026-10-30 A2-L7). Unlike gr, the set may change between frames (labels from
-    // `ferro net --export-traj` do): angle counts no per-type normalisation
-    let mut elements: Vec<String> = Vec::new();
-    for f in &traj.frames {
-        for t in sorted_types(f, by)? {
-            if !elements.contains(&t) {
-                elements.push(t);
-            }
-        }
-    }
-    elements.sort_by(|a, b| canonical_cmp(a, b));
-
-    // Beyond the minimum-image bound each pair sees only its nearest image, so neighbours are missed
-    let (rcut_name, max_rcut) = if params.rcut_ab >= params.rcut_bc {
-        ("rcut-ab", params.rcut_ab)
-    } else {
-        ("rcut-bc", params.rcut_bc)
-    };
-    let cells = check::all_periodic_cells(traj, Some((rcut_name, max_rcut)))?;
-
-    // Each atom's type is its index into `elements`, the types of every frame in canonical
-    // order: ordering two ends is comparing two integers, and a triplet is counted under three
-    // of them until the end — not a canonical_cmp element-table scan and a format! per angle
-    // (review R3-4). Built once here, not per frame (review 2026-12-10 F4-2)
-    let index: HashMap<&str, usize> = elements.iter().enumerate().map(|(k, t)| (t.as_str(), k)).collect();
-    // The cutoffs of the end types (lo, hi), lo <= hi in canonical order, as `rcut[lo][hi]`:
-    // low end -> rcut_ab, high end -> rcut_bc, decided once rather than per angle
-    let rcut: Vec<Vec<(f64, f64)>> = (0..elements.len()).map(|lo| (0..elements.len()).map(|hi| {
-        if lo == hi {
-            // With both ends of one type, which is "lo" follows the neighbour enumeration
-            // order; only the smaller of the two gives a reproducible result
-            let m = params.rcut_ab.min(params.rcut_bc);
-            (m, m)
+impl AngleAccumulator {
+    pub fn new(params: &AngleParams) -> ferro_core::Result<Self> {
+        params.validate()?;
+        // validate guarantees angle_min < angle_max and d_angle > 0, so at least one bin.
+        // Everything downstream (histogram, bin centres, header) uses the width actually used
+        let (n_bins, d_angle) = super::util::bins(params.angle_min, params.angle_max, params.d_angle);
+        // Beyond the minimum-image bound each pair sees only its nearest image, so neighbours are missed
+        let (rcut_name, max_rcut) = if params.rcut_ab >= params.rcut_bc {
+            ("rcut-ab", params.rcut_ab)
         } else {
-            match &params.ends {
-                // The caller named the triplet: --rcut-ab belongs to the end written first.
-                // A swap is needed only when the user's A lands on the hi end.
-                Some((ea, ec)) if elements[hi] == *ea && elements[lo] == *ec => (params.rcut_bc, params.rcut_ab),
-                _ => (params.rcut_ab, params.rcut_bc),
+            ("rcut-bc", params.rcut_bc)
+        };
+        Ok(Self {
+            params: AngleParams { d_angle, ..params.clone() },
+            n_bins, rcut_name, max_rcut, n_frames: 0, n_atoms: 0,
+            types: Vec::new(), index: HashMap::new(), rank: Vec::new(), rcut: Vec::new(),
+            exceeded: None, by_type: HashMap::new(),
+        })
+    }
+
+    /// Counts `frames`, the next ones in order. Each frame's labels and cell are checked
+    /// as it comes, its errors naming it by its number in the whole stream.
+    /// An error leaves the accumulator part-way through `frames`: drop it, push and finish no more.
+    pub fn push(&mut self, frames: &[Frame]) -> ferro_core::Result<()> {
+        let by = self.params.group_by;
+        let mut cells = Vec::with_capacity(frames.len());
+        for frame in frames {
+            let k = self.n_frames;
+            if k == 0 {
+                self.n_atoms = frame.n_atoms();
             }
-        }
-    }).collect()).collect();
-
-    // Counted per frame in parallel: each thread keeps its own histograms, merged at the end
-    let init = HashMap::<(usize, usize, usize), Vec<u64>>::new;
-
-    let by_type: HashMap<(usize, usize, usize), Vec<u64>> = traj.frames.par_iter().zip(cells.par_iter())
-        .fold(init, |mut h, (frame, pc)| {
-            let n = frame.n_atoms();
-
-            // A linked-cell list per frame takes the neighbour search from O(N²) to O(N)
-            let cl = NeighborList::build(frame.positions(), pc, max_rcut)
-                .expect("checked against every frame's minimum-image bound at the entry");
-            let ti: Vec<usize> = frame.atoms().map(|a| index[group_key(a, by)]).collect();
-
-            let mut neighbors = Vec::new();
-            for b_idx in 0..n {
-                // Only the 27 adjacent bins are searched: ~30 atoms on average, not all N
-                cl.neighbors_into(b_idx, &mut neighbors);
-
-                // 枚举所有无序邻居对 (ai, ci)，ai < ci，避免重复计数
-                let nn = neighbors.len();
-                for ai in 0..nn {
-                    for ci in (ai + 1)..nn {
-                        let (a_idx, a_dist, a_vec) = neighbors[ai];
-                        let (c_idx, c_dist, c_vec) = neighbors[ci];
-
-                        // The same canonical_cmp order as canonical_triplet (`elements` is sorted
-                        // by it); otherwise which of two same-Z labels gets rcut_ab would
-                        // follow neighbour order
-                        let (a_t, c_t) = (ti[a_idx], ti[c_idx]);
-                        let (lo_t, lo_dist, lo_vec, hi_t, hi_dist, hi_vec) =
-                            if a_t <= c_t {
-                                (a_t, a_dist, a_vec, c_t, c_dist, c_vec)
-                            } else {
-                                (c_t, c_dist, c_vec, a_t, a_dist, a_vec)
-                            };
-                        let (rcut_lo, rcut_hi) = rcut[lo_t][hi_t];
-
-                        if lo_dist >= rcut_lo || hi_dist >= rcut_hi { continue; }
-                        // A coincident atom (the neighbour list keeps d = 0) has no bond
-                        // direction: 0/0 would be NaN, which `as usize` puts in bin 0
-                        if lo_dist == 0.0 || hi_dist == 0.0 { continue; }
-
-                        // 计算夹角 A-B-C（vec_BA · vec_BC）
-                        let dot = lo_vec[0]*hi_vec[0] + lo_vec[1]*hi_vec[1] + lo_vec[2]*hi_vec[2];
-                        let cos_a = (dot / (lo_dist * hi_dist)).clamp(-1.0, 1.0);
-                        let angle_deg = cos_a.acos().to_degrees();
-                        // 直方图区间可由调用方收窄，区间外的角丢弃。上界取闭区间：
-                        // 完全共线的三元组 acos(-1) 恰为 180.0，半开区间会把它整个丢掉
-                        if angle_deg < params.angle_min || angle_deg > params.angle_max {
-                            continue;
-                        }
-                        let bin = (((angle_deg - params.angle_min) / params.d_angle) as usize)
-                            .min(n_bins - 1);
-
-                        h.entry((lo_t, ti[b_idx], hi_t)).or_insert_with(|| vec![0u64; n_bins])[bin] += 1;
-                    }
+            // Every frame's types, not the first frame's: a label that first appears later used to
+            // skip the '-' check (and be split wrongly) and to be missing from `elements` (review
+            // 2026-10-30 A2-L7). Unlike gr, the set may change between frames (labels from
+            // `ferro net --export-traj` do): angle counts no per-type normalisation
+            let mut grew = false;
+            for t in sorted_types(frame, by)? {
+                if !self.index.contains_key(&t) {
+                    self.index.insert(t.clone(), self.types.len());
+                    self.types.push(t);
+                    grew = true;
                 }
             }
-            h
-        })
-        .reduce(init, |mut a, b| {
-            for (key, b_hist) in b {
-                let entry = a.entry(key).or_insert_with(|| vec![0u64; n_bins]);
-                for (x, y) in entry.iter_mut().zip(b_hist.iter()) { *x += y; }
+            if grew {
+                self.rank_types();
             }
-            a
-        });
-    // lo is already the low end; canonical_triplet keeps the key the other call sites make
-    let total_hist: BTreeMap<String, Vec<u64>> = by_type.into_iter()
-        .map(|((lo_t, b_t, hi_t), counts)| (canonical_triplet(&elements[lo_t], &elements[b_t], &elements[hi_t]), counts))
-        .collect();
+            let pc = check::periodic_cell_at(k, frame)?;
+            let bound = pc.mic_bound();
+            if self.max_rcut > bound && self.exceeded.is_none_or(|(_, b)| bound < b) {
+                self.exceeded = Some((k, bound));
+            }
+            cells.push(pc);
+            self.n_frames += 1;
+        }
+        // Past the bound the counts are wrong, and finish refuses them
+        if self.exceeded.is_some() {
+            return Ok(());
+        }
 
-    if total_hist.is_empty() {
-        return Err(ChemError(format!(
-            "no triplet within the cutoffs (rcut-ab {}, rcut-bc {}) and the window [{}, {}] in any frame",
-            params.rcut_ab, params.rcut_bc, params.angle_min, params.angle_max)));
+        let (params, n_bins, max_rcut) = (&self.params, self.n_bins, self.max_rcut);
+        let (index, rank, rcut) = (&self.index, &self.rank, &self.rcut);
+        // Counted per frame in parallel: each thread keeps its own histograms, merged at the end
+        let init = HashMap::<(usize, usize, usize), Vec<u64>>::new;
+        let chunk: HashMap<(usize, usize, usize), Vec<u64>> = frames.par_iter().zip(cells.par_iter())
+            .fold(init, |mut h, (frame, pc)| {
+                let n = frame.n_atoms();
+
+                // A linked-cell list per frame takes the neighbour search from O(N²) to O(N)
+                let cl = NeighborList::build(frame.positions(), pc, max_rcut)
+                    .expect("checked against the frame's minimum-image bound above");
+                let ti: Vec<usize> = frame.atoms().map(|a| index[group_key(a, by)]).collect();
+
+                let mut neighbors = Vec::new();
+                for b_idx in 0..n {
+                    // Only the 27 adjacent bins are searched: ~30 atoms on average, not all N
+                    cl.neighbors_into(b_idx, &mut neighbors);
+
+                    // 枚举所有无序邻居对 (ai, ci)，ai < ci，避免重复计数
+                    let nn = neighbors.len();
+                    for ai in 0..nn {
+                        for ci in (ai + 1)..nn {
+                            let (a_idx, a_dist, a_vec) = neighbors[ai];
+                            let (c_idx, c_dist, c_vec) = neighbors[ci];
+
+                            // The same canonical_cmp order as canonical_triplet (`rank` follows
+                            // it); otherwise which of two same-Z labels gets rcut_ab would
+                            // follow neighbour order
+                            let (a_t, c_t) = (ti[a_idx], ti[c_idx]);
+                            let (lo_t, lo_dist, lo_vec, hi_t, hi_dist, hi_vec) =
+                                if rank[a_t] <= rank[c_t] {
+                                    (a_t, a_dist, a_vec, c_t, c_dist, c_vec)
+                                } else {
+                                    (c_t, c_dist, c_vec, a_t, a_dist, a_vec)
+                                };
+                            let (rcut_lo, rcut_hi) = rcut[lo_t][hi_t];
+
+                            if lo_dist >= rcut_lo || hi_dist >= rcut_hi { continue; }
+                            // A coincident atom (the neighbour list keeps d = 0) has no bond
+                            // direction: 0/0 would be NaN, which `as usize` puts in bin 0
+                            if lo_dist == 0.0 || hi_dist == 0.0 { continue; }
+
+                            // 计算夹角 A-B-C（vec_BA · vec_BC）
+                            let dot = lo_vec[0]*hi_vec[0] + lo_vec[1]*hi_vec[1] + lo_vec[2]*hi_vec[2];
+                            let cos_a = (dot / (lo_dist * hi_dist)).clamp(-1.0, 1.0);
+                            let angle_deg = cos_a.acos().to_degrees();
+                            // 直方图区间可由调用方收窄，区间外的角丢弃。上界取闭区间：
+                            // 完全共线的三元组 acos(-1) 恰为 180.0，半开区间会把它整个丢掉
+                            if angle_deg < params.angle_min || angle_deg > params.angle_max {
+                                continue;
+                            }
+                            let bin = (((angle_deg - params.angle_min) / params.d_angle) as usize)
+                                .min(n_bins - 1);
+
+                            h.entry((lo_t, ti[b_idx], hi_t)).or_insert_with(|| vec![0u64; n_bins])[bin] += 1;
+                        }
+                    }
+                }
+                h
+            })
+            .reduce(init, merge_counts);
+        self.by_type = merge_counts(std::mem::take(&mut self.by_type), chunk);
+        Ok(())
     }
 
-    // 角度轴（bin 中心）
-    let angle: Vec<f64> = (0..n_bins)
-        .map(|i| params.angle_min + (i as f64 + 0.5) * params.d_angle)
-        .collect();
+    /// Ranks the types seen so far in canonical order and lays out their cutoffs again.
+    fn rank_types(&mut self) {
+        let mut order: Vec<usize> = (0..self.types.len()).collect();
+        order.sort_by(|&a, &b| canonical_cmp(&self.types[a], &self.types[b]));
+        self.rank = vec![0; order.len()];
+        for (r, &t) in order.iter().enumerate() {
+            self.rank[t] = r;
+        }
+        let (types, params) = (&self.types, &self.params);
+        // The cutoffs of the end types (lo, hi), lo the lower in canonical order, as
+        // `rcut[lo][hi]`: low end -> rcut_ab, high end -> rcut_bc, decided once rather than per angle
+        self.rcut = (0..types.len()).map(|lo| (0..types.len()).map(|hi| {
+            if lo == hi {
+                // With both ends of one type, which is "lo" follows the neighbour enumeration
+                // order; only the smaller of the two gives a reproducible result
+                let m = params.rcut_ab.min(params.rcut_bc);
+                (m, m)
+            } else {
+                match &params.ends {
+                    // The caller named the triplet: --rcut-ab belongs to the end written first.
+                    // A swap is needed only when the user's A lands on the hi end.
+                    Some((ea, ec)) if types[hi] == *ea && types[lo] == *ec => (params.rcut_bc, params.rcut_ab),
+                    _ => (params.rcut_ab, params.rcut_bc),
+                }
+            }
+        }).collect()).collect();
+    }
 
-    Ok(AngleResult {
-        angle, hist: total_hist, n_frames, n_atoms: first_frame.n_atoms(),
-        params: params.clone(), elements,
-    })
+    /// The angle distribution of the frames pushed.
+    pub fn finish(self) -> ferro_core::Result<AngleResult> {
+        if self.n_frames == 0 {
+            return Err(ChemError("trajectory is empty".into()));
+        }
+        if let Some((i, bound)) = self.exceeded {
+            // check::within_mic_bound's words, for the tightest frame as it names it
+            return Err(ChemError(format!(
+                "{} {:.3} Å exceeds the minimum-image bound {bound:.3} Å of the cell (frame {i})",
+                self.rcut_name, self.max_rcut
+            )));
+        }
+        let params = self.params;
+        // lo is already the low end; canonical_triplet keeps the key the other call sites make
+        let types = &self.types;
+        let total_hist: BTreeMap<String, Vec<u64>> = self.by_type.into_iter()
+            .map(|((lo_t, b_t, hi_t), counts)| (canonical_triplet(&types[lo_t], &types[b_t], &types[hi_t]), counts))
+            .collect();
+
+        if total_hist.is_empty() {
+            return Err(ChemError(format!(
+                "no triplet within the cutoffs (rcut-ab {}, rcut-bc {}) and the window [{}, {}] in any frame",
+                params.rcut_ab, params.rcut_bc, params.angle_min, params.angle_max)));
+        }
+
+        // 角度轴（bin 中心）
+        let angle: Vec<f64> = (0..self.n_bins)
+            .map(|i| params.angle_min + (i as f64 + 0.5) * params.d_angle)
+            .collect();
+
+        // 类型列表（元素或位点标签），按 (Z, 字符串) 排序：字符串二级比较使同 Z 的
+        // 多个标签（O_f / O_b_P_P）顺序可复现，而非随 HashSet 迭代序漂移。
+        let mut elements = self.types;
+        elements.sort_by(|a, b| canonical_cmp(a, b));
+        Ok(AngleResult { angle, hist: total_hist, n_frames: self.n_frames, n_atoms: self.n_atoms, params, elements })
+    }
+}
+
+/// Adds the counts of `b` into `a`.
+fn merge_counts(
+    mut a: HashMap<(usize, usize, usize), Vec<u64>>,
+    b: HashMap<(usize, usize, usize), Vec<u64>>,
+) -> HashMap<(usize, usize, usize), Vec<u64>> {
+    for (key, b_hist) in b {
+        match a.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                for (x, y) in e.get_mut().iter_mut().zip(&b_hist) { *x += y; }
+            }
+            std::collections::hash_map::Entry::Vacant(e) => { e.insert(b_hist); }
+        }
+    }
+    a
 }
 
 // ─── 输出函数 ────────────────────────────────────────────────────────────────
@@ -608,6 +703,59 @@ mod tests {
         t.add_frame(frame("O-b"));
         let err = calc_angle(&t, &p).unwrap_err().to_string();
         assert!(err.contains("'O-b'"), "{err}");
+    }
+
+    /// A type that first appears after one that sorts behind it: numbered later, it is still
+    /// the low end and takes rcut_ab. Frame 0 holds Zn only, frame 1 adds P (Z 15 < Zn's 30)
+    /// at 2.0 Å from O, with Zn at 2.4 Å (review 2026-12-10 D2 step 2, Gemini)
+    #[test]
+    fn test_a_later_type_of_lower_rank_takes_the_low_end_cutoff() {
+        let cell = Cell::from_lengths_angles(20.0, 20.0, 20.0, 90.0, 90.0, 90.0).unwrap();
+        let frame = |end: &str, x: f64| {
+            let mut f = Frame::with_cell(cell.clone(), [true; 3]);
+            f.add_atom(Atom::new("O", Vector3::zeros()));
+            f.add_atom(Atom::new("Zn", Vector3::new(x, 0.0, 0.0)));
+            f.add_atom(Atom::new(end, Vector3::new(0.0, 2.0, 0.0)));
+            f
+        };
+        let mut traj = Trajectory::from_frame(frame("Zn", 2.0));
+        traj.add_frame(frame("P", 2.4));
+        let hist = |rcut_ab, rcut_bc| {
+            let mut acc = AngleAccumulator::new(&AngleParams { rcut_ab, rcut_bc, ..Default::default() }).unwrap();
+            for f in &traj.frames {
+                acc.push(std::slice::from_ref(f)).unwrap();
+            }
+            acc.finish().unwrap().hist
+        };
+        // P (low) 2.0 < 2.5, Zn (high) 2.4 >= 2.2: not counted; the other way round it would be
+        assert!(!hist(2.5, 2.2).contains_key("P-O-Zn"));
+        assert!(hist(2.2, 2.5).contains_key("P-O-Zn"));
+        assert_eq!(hist(2.5, 2.2), calc_angle(&traj, &AngleParams { rcut_ab: 2.5, rcut_bc: 2.2, ..Default::default() }).unwrap().hist);
+    }
+
+    /// A cutoff past a frame's bound names the tightest frame, as the whole check did; a frame
+    /// pushed in a later chunk is named by its number in the stream
+    #[test]
+    fn test_stream_errors_name_the_tightest_frame_and_count_across_chunks() {
+        let frame = |side: f64| {
+            let cell = Cell::from_lengths_angles(side, side, side, 90.0, 90.0, 90.0).unwrap();
+            let mut f = Frame::with_cell(cell, [true; 3]);
+            f.add_atom(Atom::new("O", Vector3::zeros()));
+            f
+        };
+        let mut acc = AngleAccumulator::new(&AngleParams::default()).unwrap();
+        for side in [20.0, 4.0, 3.5, 4.2] {
+            acc.push(&[frame(side)]).unwrap();
+        }
+        let err = acc.finish().unwrap_err().to_string();
+        assert!(err.contains("rcut-ab 2.300 Å exceeds the minimum-image bound 1.750 Å of the cell (frame 2)"), "{err}");
+
+        let mut acc = AngleAccumulator::new(&AngleParams::default()).unwrap();
+        acc.push(&[frame(20.0)]).unwrap();
+        let err = acc.push(&[Frame::new()]).unwrap_err().to_string();
+        assert!(err.contains("frame 0 has a cell and frame 1 has none"), "{err}");
+        let err = AngleAccumulator::new(&AngleParams::default()).unwrap().finish().unwrap_err().to_string();
+        assert!(err.contains("trajectory is empty"), "{err}");
     }
 
     #[test]

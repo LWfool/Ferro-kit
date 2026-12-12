@@ -15,7 +15,8 @@
 2. 与帧无关的统计（gr / angle / map / net）逐帧累加（2026-12-12 用户定口径：gr 单遍乐观 + 罕见回退、
    `--last-n` 先数帧再跳过、ferro-py 仍整读）。CLI 入口 `batch::drive_frames` / `args::common::Frames`。
    - ✅ gr / sq：`GrAccumulator`，5003 原子 × 400 帧峰值 RSS 73 → 27 MB（800 帧仍 27 MB）
-   - angle：类型按出现序编号，`rcut` 按规范序存（编号序 ≠ 规范序，Gemini 审查指出）
+   - ✅ angle：`AngleAccumulator`，类型按出现序编号、低端按规范序的 `rank` 判（编号序 ≠ 规范序，Gemini
+     审查指出），峰值 RSS 73 → 17 MB
    - net：组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；`--export-traj` 仍收集
    - map density / velocity / force / radius：`build_avg_frame` 改按帧序累加
 3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子

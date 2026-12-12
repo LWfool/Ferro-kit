@@ -323,6 +323,10 @@ command line alike; regenerate it rather than migrating it.
   that then fails, such as "a .xyz is read as plain XYZ", may come as part of the error instead.
   Rust library: `ferro_analysis::GrAccumulator` sums a g(r) chunk by chunk (`new`, `push`,
   `shrunk_to`, `finish`); `calc_gr` is unchanged.
+- `ferro traj angle` reads frame by frame as well (same 400 frames: 73 MB → 17 MB); the products
+  are unchanged to the bit. A label that holds a `-` or a frame without a cell is reported when
+  its frame is read, so a file with both reports whichever comes first. Rust library:
+  `ferro_analysis::AngleAccumulator` (`new`, `push`, `finish`); `calc_angle` is unchanged.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)

@@ -12,8 +12,8 @@
 use anyhow::{anyhow, Result};
 use clap::{Args, Subcommand};
 use ferro_analysis::{
-    calc_angle, calc_bondlife, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
-    AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrAccumulator, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
+    calc_bondlife, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
+    AngleAccumulator, AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrAccumulator, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
     RotCorrResult, SqParams, SqResult, VacfParams, VacfResult, VanHoveParams, VanHoveResult,
 };
 
@@ -520,8 +520,10 @@ fn run_angle(c: &AngleCmd) -> Result<usize> {
 
     let triplet_keys = triplet.as_ref().map(|[a, b, cc]| (format!("{a}-{b}-{cc}"), format!("{cc}-{b}-{a}")));
 
-    let (results, failures, out) = batch::drive(&c.common, Some(label), |_, traj, _| {
-        let mut result = calc_angle(traj, &params)?;
+    let (results, failures, out) = batch::drive_frames(&c.common, Some(label), |_, mut frames, _| {
+        let mut acc = AngleAccumulator::new(&params)?;
+        frames.chunks(|chunk| Ok(acc.push(chunk)?))?;
+        let mut result = acc.finish()?;
         // 指定三元组时过滤输出（端原子已规范排序，两种顺序均检查）
         if let Some((key1, key2)) = &triplet_keys {
             result.hist.retain(|k, _| k == key1 || k == key2);

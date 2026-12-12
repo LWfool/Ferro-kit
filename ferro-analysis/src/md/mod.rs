@@ -35,7 +35,7 @@ pub(crate) mod util;
 pub use gr::{GrAccumulator, GrParams, GrResult, GroupBy, calc_gr, sorted_keys, sorted_types};
 pub use sq::{SqParams, SqResult, SqWeighting, calc_sq_from_gr};
 pub use msd::{MsdFit, MsdParams, MsdResult, calc_msd};
-pub use angle::{AngleParams, AngleResult, calc_angle};
+pub use angle::{AngleAccumulator, AngleParams, AngleResult, calc_angle};
 pub use vanhove::{VanHoveParams, VanHoveResult, calc_vanhove};
 pub use vacf::{VacfParams, VacfResult, calc_vacf};
 pub use bondlife::{BondLifeParams, BondLifeResult, calc_bondlife};
