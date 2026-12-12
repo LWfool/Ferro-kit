@@ -12,7 +12,7 @@
 1. ✅ ferro-io 的按帧读入 `read_each`（2026-12-12）：xyz / extxyz / LAMMPS dump 真流式（reader 写进
    `FrameSink`，整读是 `Trajectory`、流式只留上一帧），其余格式整读后逐帧交出；`ferro info` 已改用，
    同规模实测峰值 RSS 59.0 → 7.4 MB。CLI 入口 `io_dispatch::read_frames`
-2. 与帧无关的统计（gr / angle / map / net）逐帧累加（2026-12-12 用户定口径：gr 单遍乐观 + 罕见回退、
+2. ✅ 与帧无关的统计（gr / angle / map / net）逐帧累加（2026-12-13 完成，判据见 `decisions.md`「分析侧逐帧消费的口径」；2026-12-12 用户定口径：gr 单遍乐观 + 罕见回退、
    `--last-n` 先数帧再跳过、ferro-py 仍整读）。CLI 入口 `batch::drive_frames` / `args::common::Frames`。
    - ✅ gr / sq：`GrAccumulator`，5003 原子 × 400 帧峰值 RSS 73 → 27 MB（800 帧仍 27 MB）
    - ✅ angle：`AngleAccumulator`，类型按出现序编号、低端按规范序的 `rank` 判（编号序 ≠ 规范序，Gemini
