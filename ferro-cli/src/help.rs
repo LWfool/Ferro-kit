@@ -1093,7 +1093,7 @@ pub fn print_build_box() {
   Molecules are not kept whole: this is a starting structure for a melt.
 
 Parameters:
-  -c, --component SPEC    NAME:COUNT, a formula or a known compound name;
+  -c, --component SPEC    FORMULA:COUNT, a chemical formula;
                           repeat for each component: -c H2O:100 -c 'P2O5:10'
       --density RHO       Mass density [g/cm³]
       --min-dist LEN      Closest allowed distance between atoms [Å]     [1.5]

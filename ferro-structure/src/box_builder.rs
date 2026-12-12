@@ -7,7 +7,6 @@ use rand::{RngExt, SeedableRng};
 
 use ferro_core::Atom;
 use ferro_core::Cell;
-use crate::compounds;
 use ferro_core::data::elements;
 use ferro_core::{ChemError, Result};
 use ferro_core::Frame;
@@ -16,9 +15,8 @@ use ferro_core::units::AMU_ANG3_TO_G_CM3;
 /// A component in a mixed-compound system.
 #[derive(Clone, Debug)]
 pub struct Component {
-    /// Compound name or formula, looked up in the COMPOUNDS database first; anything
-    /// not there is parsed as a chemical formula (`Ca3(PO4)2`) and its molar mass summed
-    /// from atomic weights (see `resolve_component`).
+    /// A chemical formula (`H2O`, `Ca3(PO4)2`); its molar mass is summed from atomic
+    /// weights (see `resolve_component`).
     pub compound: String,
     /// Number of molecules of this compound.
     pub n_molecules: usize,
@@ -148,17 +146,13 @@ pub(crate) fn parse_formula(formula: &str) -> Result<BTreeMap<String, usize>> {
 
 /// Resolve a component spec into its element counts and molar mass (g/mol).
 ///
-/// The COMPOUNDS database is tried first, by name or formula, so the curated
-/// `molecular_mass` values keep being used verbatim for known compounds. Anything not in
-/// the database is parsed as a chemical formula and its mass summed from atomic weights —
-/// that fallback is what lets callers ask for `Ca3(PO4)2` without the database knowing it.
+/// The spec is a formula, its mass summed from atomic weights. There is no table of names:
+/// the solvent names it held (`water`, `thf`, ...) gave masses equal to that sum, and `thf`
+/// took the formula `ThF` for tetrahydrofuran (review 2026-12-10 F1-G1, D5)
 fn resolve_component(spec: &str) -> Result<(BTreeMap<String, usize>, f64)> {
-    if let Some(cd) = compounds::find(spec) {
-        return Ok((parse_formula(cd.formula)?, cd.molecular_mass));
-    }
     let counts = parse_formula(spec).map_err(|e| {
         ChemError(format!(
-            "'{}' is neither a known compound nor a valid formula ({})",
+            "'{}' is not a valid formula ({})",
             spec, e
         ))
     })?;
@@ -592,16 +586,19 @@ mod tests {
     // ── 数据库外公式回退 ─────────────────────────────────────────────────────
 
     #[test]
-    fn test_resolve_known_compound_uses_curated_mass() {
-        let (counts, mass) = resolve_component("water").unwrap();
-        assert_eq!(counts["H"], 2);
-        assert_eq!(counts["O"], 1);
-        assert_eq!(mass, compounds::find("water").unwrap().molecular_mass);
+    fn a_spec_is_a_formula_never_a_name() {
+        // ThF is thorium and fluorine; it used to match the name `thf`, tetrahydrofuran C4H8O
+        let (counts, mass) = resolve_component("ThF").unwrap();
+        assert_eq!(counts.into_iter().collect::<Vec<_>>(), [("F".to_string(), 1), ("Th".to_string(), 1)]);
+        let th_f = elements::by_symbol("Th").unwrap().atomic_mass + elements::by_symbol("F").unwrap().atomic_mass;
+        assert_eq!(mass, th_f);
+        let err = resolve_component("water").unwrap_err().to_string();
+        assert!(err.contains("'water' is not a valid formula"), "{err}");
     }
 
     #[test]
     fn test_resolve_unknown_formula_sums_atomic_masses() {
-        // Ca3(PO4)2 不在化合物库中，走公式回退；分子量 310.18 g/mol
+        // Ca3(PO4)2: molar mass 310.18 g/mol
         let (counts, mass) = resolve_component("Ca3(PO4)2").unwrap();
         assert_eq!(counts["Ca"], 3);
         assert_eq!(counts["O"], 8);
@@ -649,7 +646,7 @@ mod tests {
     fn test_estimate_box_length_water() {
         // 1000 个水分子，密度 1.0 g/cm³
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 1000,
         }];
         let box_len = estimate_box_length(&comps, 1.0).unwrap();
@@ -665,11 +662,11 @@ mod tests {
     fn test_estimate_box_length_multi_component() {
         let comps = vec![
             Component {
-                compound: "water".into(),
+                compound: "H2O".into(),
                 n_molecules: 500,
             },
             Component {
-                compound: "ethanol".into(),
+                compound: "C2H5OH".into(),
                 n_molecules: 500,
             },
         ];
@@ -683,7 +680,7 @@ mod tests {
     #[test]
     fn test_estimate_box_length_zero_density() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 100,
         }];
         assert!(estimate_box_length(&comps, 0.0).is_err());
@@ -692,7 +689,7 @@ mod tests {
     #[test]
     fn a_density_or_min_dist_that_is_not_finite_is_an_error() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 4,
         }];
         for bad in [f64::NAN, f64::INFINITY] {
@@ -714,7 +711,7 @@ mod tests {
     #[test]
     fn test_build_box_atom_count() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 10,
         }];
         let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
@@ -725,7 +722,7 @@ mod tests {
     #[test]
     fn test_build_box_element_counts() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 5,
         }];
         let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
@@ -736,7 +733,7 @@ mod tests {
     #[test]
     fn test_build_box_periodic() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 5,
         }];
         let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
@@ -746,7 +743,7 @@ mod tests {
     #[test]
     fn test_build_box_atoms_within_cell() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 20,
         }];
         let frame = clean(build_box(&comps, 1.0, 1.5, 500, 7).unwrap());
@@ -761,7 +758,7 @@ mod tests {
     #[test]
     fn test_build_box_no_overlaps_after_relax() {
         let comps = vec![Component {
-            compound: "water".into(),
+            compound: "H2O".into(),
             n_molecules: 20,
         }];
         let min_dist = 1.5;
@@ -790,11 +787,11 @@ mod tests {
     fn test_build_box_multi_component() {
         let comps = vec![
             Component {
-                compound: "water".into(),
+                compound: "H2O".into(),
                 n_molecules: 5,
             },
             Component {
-                compound: "methanol".into(),
+                compound: "CH3OH".into(),
                 n_molecules: 3,
             },
         ];
@@ -806,8 +803,8 @@ mod tests {
     #[test]
     fn the_same_seed_gives_the_same_box() {
         let comps = vec![
-            Component { compound: "water".into(), n_molecules: 5 },
-            Component { compound: "methanol".into(), n_molecules: 3 },
+            Component { compound: "H2O".into(), n_molecules: 5 },
+            Component { compound: "CH3OH".into(), n_molecules: 3 },
         ];
         let atoms = |seed| -> Vec<(String, [f64; 3])> {
             let frame = clean(build_box(&comps, 0.8, 1.5, 500, seed).unwrap());
@@ -880,7 +877,7 @@ mod tests {
     // Review A-11: 20 steps left 57 pairs under 1.35 A and the box came back as if fine
     #[test]
     fn test_pairs_left_too_close_are_counted() {
-        let comps = vec![Component { compound: "water".into(), n_molecules: 50 }];
+        let comps = vec![Component { compound: "H2O".into(), n_molecules: 50 }];
         assert!(build_box(&comps, 1.0, 1.5, 0, 7).unwrap().close > 0);
         assert_eq!(build_box(&comps, 1.0, 1.5, 500, 7).unwrap().close, 0);
     }

@@ -1,5 +1,4 @@
 mod box_builder;
-mod compounds;
 mod merge;
 mod supercell;
 mod vacuum;

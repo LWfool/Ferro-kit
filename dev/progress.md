@@ -88,7 +88,7 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
   `valence_electrons` / `is_transition_metal` 已随 `ferro job` 删除；`split_element_label`
   （按第一个下划线拆分，不做贪婪前缀匹配，避免 `Pb`→铅的静默误判）是 LAMMPS dump reader 的
   私有函数（`ferro-io/src/readers/lammps_dump.rs`）
-- 化合物表在 `ferro-structure/src/compounds.rs`（`box_builder` 唯一使用方）；Qn 形成子默认名单
+- 化合物表已删（2026-12-12，审查 2026-12-10 D5：标定分子量与化学式求和一致，`thf` 撞 `ThF`）；Qn 形成子默认名单
   `{B,P,Si}` 在 `ferro-analysis/src/network/qn_elements.rs`
 - `CubeData`、`charge_grid.rs`、`units.rs`（含 `AMU_ANG3_TO_G_CM3`，由 `AVOGADRO`
   导出，供 `ferro info` 报 g/cm³；`ASE_FS` = `ase.units.fs`，取 ASE 默认 CODATA 2014 下的值，
@@ -212,7 +212,7 @@ dump2analysis / dump2sq 在手，无法再跑一遍对拍 —— 下次跑之前
     它与 `make_supercell` 都保留 `Cell.origin`
 - `box_builder.rs`：随机放置 + soft-core 弛豫，O(N) cell-list 加速
   - `parse_formula` 栈式解析，支持嵌套 `()` / `[]`：`Ca3(PO4)2`、`(NH4)2SO4`、`K4[Fe(CN)6]`
-  - `resolve_component`：先查 COMPOUNDS，查不到则当化学式解析 → 可建库外化合物的盒子
+  - `resolve_component`：只收化学式，分子量按原子量求和（名字如 `water` 报错）
   - 拒绝空式、空组、零计数、括号错配、未知元素
 - CLI 入口 `ferro build supercell | vacuum | merge | box`（`ferro-cli/src/cmd/build.rs`，2026-10-23）；
   Python 四者都有（`supercell` / `add_vacuum_layer` / `merge` / `build_box`）

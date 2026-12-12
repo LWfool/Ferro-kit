@@ -165,7 +165,7 @@ pub struct MergeCmd {
 
 #[derive(Args, Debug)]
 pub struct BoxCmd {
-    /// One component, NAME:COUNT — a formula or a known name (H2O:100, 'Ca3(PO4)2:10'); repeat for more
+    /// One component, FORMULA:COUNT (H2O:100, 'Ca3(PO4)2:10'); repeat for more
     #[arg(short, long, value_name = "SPEC", value_parser = parse_component)]
     pub component: Vec<Component>,
 

@@ -67,7 +67,7 @@ const _: () = assert!(ferro_analysis::ml::dataset::DEFAULT_SEED == 666);
 const _: () = assert!(ferro_structure::DEFAULT_MIN_DIST == 1.5);
 const _: () = assert!(ferro_structure::DEFAULT_RELAX_STEPS == 500);
 
-/// Pack `components`, `[(name or formula, count), ...]`, at random into a cubic box of
+/// Pack `components`, `[(formula, count), ...]`, at random into a cubic box of
 /// `density` g/cm³; a one-frame trajectory. Defaults are those of `ferro build box`.
 #[pyfunction]
 #[pyo3(signature = (components, density, min_dist = 1.5, relax_steps = 500, seed = 666))]

@@ -156,10 +156,9 @@ Packs molecules at random into a cubic box of a given density.
 | `--seed <N>` | 666 | random seed |
 | `--format-out <EXT>` | vasp | output format |
 
-A component is a formula — nested brackets allowed, `Ca3(PO4)2`, `K4[Fe(CN)6]` — or
-one of the known solvent names (`water`, `methanol`, `ethanol`, `acetone`, `dmso`,
-`dmf`, `thf`, `benzene`, `toluene`, …), whose tabulated molar mass is used. Names are
-case-insensitive, formulas are not: `C2H6Os` is osmium, not dmso's sulfur. Quote a
+A component is a chemical formula — nested brackets allowed, `Ca3(PO4)2`, `K4[Fe(CN)6]` —
+whose molar mass is summed from atomic weights. Names are not accepted (write `H2O`, not
+`water`), and the formula is case-sensitive: `ThF` is thorium and fluorine. Quote a
 formula with brackets for the shell. Hydrate notation ($CuSO_4 \cdot 5H_2O$) is not
 accepted: list the water as its own component.
 

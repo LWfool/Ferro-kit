@@ -313,7 +313,7 @@ fn library_errors_carry_no_category_prefix() {
     let out = ferro(&["build", "box", "-c", "H2(O:3", "--density", "1", "-o", d.to_str().unwrap(), "--mkdir"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
-    assert!(err.contains("ferro: FerroError: 'H2(O' is neither a known compound nor a valid formula (unclosed '('"), "{err}");
+    assert!(err.contains("ferro: FerroError: 'H2(O' is not a valid formula (unclosed '('"), "{err}");
 }
 
 #[test]
@@ -332,7 +332,7 @@ fn dims_of_zero_are_refused_by_clap() {
 #[test]
 fn errors_name_the_options_and_a_way_out() {
     let d = scratch("errors");
-    let out = ferro(&["build", "box", "-c", "water:50", "--density", "1.0", "--relax-steps", "0",
+    let out = ferro(&["build", "box", "-c", "H2O:50", "--density", "1.0", "--relax-steps", "0",
                       "-o", d.join("o").to_str().unwrap(), "--mkdir"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1));

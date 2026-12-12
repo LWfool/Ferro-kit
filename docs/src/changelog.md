@@ -12,6 +12,14 @@ command line alike; regenerate it rather than migrating it.
 
 ## Unreleased
 
+### `ferro build box`: a component is a formula
+
+- **Edit your command lines:** `-c` (and ferro-py `build_box`) takes a chemical formula only:
+  `-c H2O:100`, not `-c water:100`. The table of 25 solvent names is gone; its masses were the
+  formula sums, and its `thf` took the formula `ThF` (thorium fluoride) for tetrahydrofuran,
+  $C_4H_8O$. A box built from a formula the table knew (`H2O`) may differ in the last bit of its
+  side, and so in every position, from one built before with the same seed.
+
 ### Renamed: `--r-cut` is `--rcut`
 
 - **Edit your command lines:** `ferro traj rotcorr --r-cut` is `--rcut`, and `ferro traj angle
