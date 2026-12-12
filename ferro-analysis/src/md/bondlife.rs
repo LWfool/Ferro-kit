@@ -60,10 +60,12 @@ impl BondLifeParams {
         check::positive("r-bond", self.r_bond)?;
         if let Some(r_break) = self.r_break {
             // 写成「合法则放行」，NaN 落到报错分支（同 check.rs）
-            let ok = r_break >= self.r_bond;
+            // inf passed, and a non-periodic trajectory has no bound to stop it (review
+            // 2026-12-10 F4-G4)
+            let ok = r_break.is_finite() && r_break >= self.r_bond;
             if !ok {
                 return Err(ChemError(format!(
-                    "r-break ({r_break}) must be >= r-bond ({})", self.r_bond)));
+                    "r-break ({r_break}) must be finite and >= r-bond ({})", self.r_bond)));
             }
         }
         check::frame_interval(self.dt)?;
@@ -710,6 +712,9 @@ mod tests {
         let err = calc_bondlife(&traj, &params()).unwrap_err().to_string();
         assert!(err.contains("no Si-O pair within r-bond = "), "{err}");
         assert!(calc_bondlife(&traj, &BondLifeParams { r_break: Some(1.0), ..params() }).is_err());
+        // Review 2026-12-10 F4-G4: like r-bond, r-break is finite
+        let err = BondLifeParams { r_break: Some(f64::INFINITY), ..params() }.validate().unwrap_err().to_string();
+        assert!(err.contains("r-break (inf) must be finite"), "{err}");
     }
 
     #[test]

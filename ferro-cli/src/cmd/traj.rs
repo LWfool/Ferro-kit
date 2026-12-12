@@ -750,7 +750,7 @@ mod tests {
             ("angle -a O -b P -c O --angle-max 200", "angle-max must be <= 180"),
             ("vacf --dt=-1", "dt must be"),
             ("rotcorr --dt 1 --center P --neighbor O --rcut 0", "rcut must be"),
-            ("bondlife --dt 1 --center P --neighbor O --r-bond 2 --r-break 1", "r-break (1) must be >= r-bond (2)"),
+            ("bondlife --dt 1 --center P --neighbor O --r-bond 2 --r-break 1", "r-break (1) must be finite and >= r-bond (2)"),
             ("vanhove --dt 1 --dr 0", "dr must be"),
             ("vanhove --dt 1 --shift 0", "shift must be >= 1"),
             ("msd", "--dt is required"),

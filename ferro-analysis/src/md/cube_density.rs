@@ -180,16 +180,15 @@ pub fn calc_cube_density(
 
     let voxel_vol = ref_cell.volume() / (nx * ny * nz) as f64;
 
+    // In place: a new grid here was a third one at the peak (review 2026-12-10 F4-G5)
     let data = match params.mode {
-        CubeMode::Density => count.mapv(|c| c / (n_frames as f64 * voxel_vol)),
-        CubeMode::Velocity | CubeMode::Force => Array3::from_shape_fn(
-            (nx, ny, nz),
-            |(ix, iy, iz)| {
-                let c = count[[ix, iy, iz]];
-                let sum = value_sum.as_ref().expect("held for a velocity / force map");
-                if c > 0.0 { sum[[ix, iy, iz]] / c } else { 0.0 }
-            },
-        ),
+        CubeMode::Density => count.mapv_into(|c| c / (n_frames as f64 * voxel_vol)),
+        CubeMode::Velocity | CubeMode::Force => {
+            let mut sum = value_sum.expect("held for a velocity / force map");
+            sum.zip_mut_with(&count, |s, &c| *s = if c > 0.0 { *s / c } else { 0.0 });
+            drop(count);
+            sum
+        }
     };
 
     let cube = cube_from_grid(traj, ref_cell, data);

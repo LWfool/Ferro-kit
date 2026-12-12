@@ -140,9 +140,13 @@ pub(crate) fn cube_from_grid(traj: &Trajectory, ref_cell: &Cell, data: Array3<f6
     );
     let mut frame = build_avg_frame(traj);
     frame.wrap_all();
+    // The grid's own buffer, not a copy of it (review 2026-12-10 F4-G5). Every caller builds
+    // its grid with zeros / from_shape_vec, so memory order is the row-major order cubes keep
+    assert!(data.is_standard_layout(), "cube grids are built row-major");
+    let (data, _) = data.into_raw_vec_and_offset();
     CubeData {
         frame,
-        data: data.into_iter().collect(),
+        data,
         shape: [nx, ny, nz],
         origin: spacing.transpose() * Vector3::repeat(0.5),
         spacing,

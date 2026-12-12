@@ -280,18 +280,21 @@ pub fn fit_diffusion(
 }
 
 /// Ordinary least squares `y = slope·x + intercept`. `None` when x has no variance.
+///
+/// Centred, with the variance judged against the scale of x: the one-pass `m·Σx² - (Σx)²`
+/// against an absolute `f64::EPSILON` called a fine time grid (`dt` of 1e-9) degenerate
+/// (review 2026-12-10 F4-G3)
 fn ols(xs: &[f64], ys: &[f64]) -> Option<(f64, f64)> {
     let m = xs.len() as f64;
-    let sx: f64 = xs.iter().sum();
-    let sy: f64 = ys.iter().sum();
-    let sxx: f64 = xs.iter().map(|x| x * x).sum();
-    let sxy: f64 = xs.iter().zip(ys).map(|(x, y)| x * y).sum();
-    let denom = m * sxx - sx * sx;
-    if denom.abs() < f64::EPSILON {
+    let x_mean = xs.iter().sum::<f64>() / m;
+    let y_mean = ys.iter().sum::<f64>() / m;
+    let sxx: f64 = xs.iter().map(|x| (x - x_mean).powi(2)).sum();
+    let sxy: f64 = xs.iter().zip(ys).map(|(x, y)| (x - x_mean) * (y - y_mean)).sum();
+    if sxx <= f64::EPSILON * xs.iter().map(|x| x * x).sum::<f64>() {
         return None;
     }
-    let slope = (m * sxy - sx * sy) / denom;
-    Some((slope, (sy - slope * sx) / m))
+    let slope = sxy / sxx;
+    Some((slope, y_mean - slope * x_mean))
 }
 
 // ─── 输出函数 ────────────────────────────────────────────────────────────────
@@ -344,6 +347,17 @@ mod tests {
     use super::*;
     use ferro_core::{Atom, Cell, Frame, Trajectory};
     use nalgebra::Vector3;
+
+    /// Review 2026-12-10 F4-G3: a fine time grid is no degenerate x, a constant one is
+    #[test]
+    fn ols_fits_a_fine_grid_and_refuses_a_constant_one() {
+        let xs = [0.0, 1e-9, 2e-9, 3e-9];
+        let ys: Vec<f64> = xs.iter().map(|x| 2.0 * x + 1.0).collect();
+        let (slope, intercept) = ols(&xs, &ys).expect("x varies");
+        assert!((slope - 2.0).abs() < 1e-6 && (intercept - 1.0).abs() < 1e-12, "{slope} {intercept}");
+        assert!(ols(&[1e3; 4], &[1.0, 2.0, 3.0, 4.0]).is_none());
+        assert!(ols(&[0.1; 3], &[1.0, 2.0, 3.0]).is_none());
+    }
 
     /// 构建 n 帧的 NVT 轨迹：单个 Fe 原子每帧沿 x 移动 v Å
     fn make_traj_linear(a: f64, v: f64, n: usize) -> Trajectory {
