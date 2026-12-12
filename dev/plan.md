@@ -20,7 +20,7 @@
 
 | 子文件 | 优先级 | 条目 |
 |---|---|---|
-| `plan/io.md` | 高 | dataset 额外键搬运；测试缺口（第 8 批，暂缓） |
+| `plan/io.md` | 高 | 测试缺口（第 8 批，暂缓） |
 | | 中 | 带速度的测试 fixture；VASP ML_FF 的 OUTCAR |
 | | 低 | DeePMD mixed type 读写（10-22 由高降）；`convert` 写 CIF 的空间群；MACE / NequIP 格式；`read_cube` 合并；CP2K EXTXYZ / XMOL（kind 名、Hartree 能量）；dataset 审查余项 |
 | `plan/analysis.md` | 中 | bondlife 手册口径；vanhove `tau` 列（搁置） |
