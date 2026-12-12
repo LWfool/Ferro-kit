@@ -5,7 +5,7 @@
 use std::path::Path;
 use anyhow::{bail, Context, Result};
 use ferro_core::Trajectory;
-use ferro_io::{Format, ReadOptions};
+use ferro_io::{Format, ReadOptionMisfit, ReadOptions};
 
 use crate::args::common::ReadArgs;
 
@@ -26,17 +26,16 @@ pub fn format_out(given: &str) -> Result<(String, Format)> {
 /// Batch commands call this on every input before reading the first one.
 pub fn check_read_args(path: &Path, opts: &ReadArgs) -> Result<()> {
     let format = opts.format_in.or_else(|| Format::from_name(path));
-    if opts.type_map.is_some() && format != Some(Format::LammpsDump) {
-        bail!("--type-map applies to LAMMPS dump input only, not {}", path.display());
-    }
-    if opts.atom_style.is_none() && format == Some(Format::LammpsData) {
-        bail!(
+    match ReadOptionMisfit::of(format, opts.type_map.is_some(), opts.atom_style.is_some()) {
+        Some(ReadOptionMisfit::TypeMapNotDump) =>
+            bail!("--type-map applies to LAMMPS dump input only, not {}", path.display()),
+        Some(ReadOptionMisfit::NoAtomStyle) => bail!(
             "{} is a LAMMPS data file: give its atom style with --atom-style atomic|charge|full \
              (Ferro never guesses it from the Atoms comment or the column count)",
             path.display()
-        );
+        ),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Reads any supported file or DeePMD directory, printing what the reader noticed.

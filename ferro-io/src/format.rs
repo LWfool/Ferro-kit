@@ -276,6 +276,30 @@ pub struct ReadOptions {
     pub type_map: Option<Vec<(u32, String)>>,
 }
 
+/// A read option that does not fit the format; each caller words it in its own option names.
+/// The rule was written three times, in [`read_as`], the CLI and the Python binding (review
+/// 2026-12-10 F8-7)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOptionMisfit {
+    /// A type map on anything but a LAMMPS dump
+    TypeMapNotDump,
+    /// A LAMMPS data file without its atom style, which is never guessed
+    NoAtomStyle,
+}
+
+impl ReadOptionMisfit {
+    /// The first option that does not fit `format` (`None` when it is not known), if any.
+    pub fn of(format: Option<Format>, type_map: bool, atom_style: bool) -> Option<Self> {
+        if type_map && format != Some(Format::LammpsDump) {
+            Some(Self::TypeMapNotDump)
+        } else if !atom_style && format == Some(Format::LammpsData) {
+            Some(Self::NoAtomStyle)
+        } else {
+            None
+        }
+    }
+}
+
 /// What a read noticed beyond the frames themselves.
 #[derive(Debug, Clone, Default)]
 pub struct ReadReport {
@@ -315,7 +339,9 @@ pub fn read(path: &Path, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)>
 
 /// Reads `path` as the given format.
 pub fn read_as(path: &Path, format: Format, opts: &ReadOptions) -> Result<(Trajectory, ReadReport)> {
-    if opts.type_map.is_some() && format != Format::LammpsDump {
+    // NoAtomStyle is the LammpsData arm's below, which takes the style out
+    if ReadOptionMisfit::of(Some(format), opts.type_map.is_some(), opts.atom_style.is_some())
+        == Some(ReadOptionMisfit::TypeMapNotDump) {
         bail!("a type map applies to LAMMPS dump input only, not {}", path.display());
     }
     let mut report = ReadReport::default();
@@ -625,6 +651,25 @@ mod tests {
     use super::*;
     use ferro_core::{Atom, Cell, Frame};
     use nalgebra::Vector3;
+
+    /// Review 2026-12-10 F8-7: the one judgement behind read_as, the CLI and the Python binding
+    #[test]
+    fn a_read_option_fits_its_format_or_names_the_misfit() {
+        use ReadOptionMisfit::*;
+        let (dump, data) = (Some(Format::LammpsDump), Some(Format::LammpsData));
+        for (format, type_map, atom_style, want) in [
+            (dump, true, false, None),
+            (Some(Format::Xyz), true, true, Some(TypeMapNotDump)),
+            (None, true, true, Some(TypeMapNotDump)),
+            (data, true, false, Some(TypeMapNotDump)),
+            (data, false, false, Some(NoAtomStyle)),
+            (data, false, true, None),
+            (None, false, false, None),
+            (Some(Format::Xyz), false, false, None),
+        ] {
+            assert_eq!(ReadOptionMisfit::of(format, type_map, atom_style), want, "{format:?} {type_map} {atom_style}");
+        }
+    }
 
     fn one_atom_traj() -> Trajectory {
         let mut frame = Frame::new();

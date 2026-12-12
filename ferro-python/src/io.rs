@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use ferro_io::{AtomStyle, Format, LammpsUnits, ReadOptions, read_aimd, TableFormat};
+use ferro_io::{AtomStyle, Format, LammpsUnits, ReadOptionMisfit, ReadOptions, read_aimd, TableFormat};
 use ferro_core::Table;
 use pyo3::prelude::*;
 
@@ -83,18 +83,20 @@ enum Wording {
 /// the Rust CLI's `io_dispatch::check_read_args`, in the words `wording` names.
 fn check_fits(path: &Path, given: Option<Format>, type_map: bool, atom_style: Option<&str>, wording: Wording) -> PyResult<()> {
     let by_name = given.or_else(|| Format::from_name(path));
-    if type_map && by_name != Some(Format::LammpsDump) {
-        let name = match wording { Wording::Cli => "--type-map", Wording::Python => "type_map" };
-        return Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {}", path.display())));
+    match ReadOptionMisfit::of(by_name, type_map, atom_style.is_some()) {
+        Some(ReadOptionMisfit::TypeMapNotDump) => {
+            let name = match wording { Wording::Cli => "--type-map", Wording::Python => "type_map" };
+            Err(pyerr(format!("{name} applies to LAMMPS dump input only, not {}", path.display())))
+        }
+        Some(ReadOptionMisfit::NoAtomStyle) => {
+            let how = match wording {
+                Wording::Cli => "give its atom style with --atom-style atomic|charge|full",
+                Wording::Python => "pass atom_style='atomic', 'charge' or 'full'",
+            };
+            Err(pyerr(format!("{} is a LAMMPS data file: {how}", path.display())))
+        }
+        None => Ok(()),
     }
-    if atom_style.is_none() && by_name == Some(Format::LammpsData) {
-        let how = match wording {
-            Wording::Cli => "give its atom style with --atom-style atomic|charge|full",
-            Wording::Python => "pass atom_style='atomic', 'charge' or 'full'",
-        };
-        return Err(pyerr(format!("{} is a LAMMPS data file: {how}", path.display())));
-    }
-    Ok(())
 }
 
 /// The frame-selection checks of `Trajectory.frame_indices` that need no trajectory.
