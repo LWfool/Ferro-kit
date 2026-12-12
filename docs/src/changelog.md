@@ -227,8 +227,48 @@ command line alike; regenerate it rather than migrating it.
   the number.
 - ferro-py `read_output`'s stats dict lists its keys by meaning (`format`, `version`,
   `version_note`, `step_range`, `steps`, `kept`, then the drops); they were alphabetical.
-- Less memory, the same output: `ferro traj msd` / `vanhove` no longer hold an unwrapped copy of
-  every selected atom's coordinates (peak about halved for all atoms); `ferro net --export-traj`
+- `ferro build supercell --min-atoms N` on a frame without atoms is an error; it returned the
+  frame as if N were met. `ferro doc` keeps table borders aligned in a narrow terminal when a code
+  span has punctuation glued to it.
+- LAMMPS dump: a triclinic header (`xy xz yz`) whose bounds line lacks its tilt is an error; the
+  tilt was taken as 0.
+- PDB: a `MODEL` with no `ENDMDL` before the next `MODEL`, a `CRYST1` or the end of the file is
+  its own frame, kept with a warning when its atom count matches the frame before, dropped as cut
+  otherwise; its atoms used to merge into the next model.
+- QE input: a namelist closed right after its name (`&ELECTRONS/`) is an empty namelist.
+- DeePMD: an empty `set.*` no longer decides that the system has no box.
+- VASP OUTCAR: a run appended with other species, or a header whose VRHFIN lines do not make whole
+  species lists, is an error; the later run's frames took the first run's elements.
+- CIF: a `;` text field keeps the rest of its opening line (`;P 21/c`); it read as empty.
+- XYZ / extended XYZ: an integer species or `Z` past 255 or negative is "no element has atomic
+  number ..."; in a species column it passed as an element of that name, and a wide `Z` in the
+  last field of the last line silently dropped the frame.
+- CP2K output: a `GLOBAL| Run type` line cut before its value names no run type.
+- Extended XYZ: a run killed inside its last comment line drops that frame, as for a cut atom
+  line; it failed the whole file. A bad field before the last one of the file's last line is an
+  error, not a cut frame.
+- Writers: a frame without a cell is written to a LAMMPS dump as `ff ff ff`; the CP2K and QE
+  writers refuse a singular or non-finite cell; a title or POSCAR comment holding a line break is
+  refused before the file is created (XYZ, POSCAR, LAMMPS data, PDB); a LAMMPS dump refuses an
+  atom name that is not one word; CIF treats an empty label as no label; PDB refuses a coordinate
+  whose formatted field is wider than 8 columns (`-999.9995`, NaN).
+- `ferro traj msd`: the diffusion fit works on a very fine time axis (`--dt 1e-9`); it called it
+  degenerate. `ferro traj bondlife --r-break inf` is an error, "must be finite and >= r-bond".
+- `ferro net`: the minimum-image bound is checked only for the cutoffs of element pairs present in
+  the input; a cutoff for an absent element failed the input.
+- `ferro dataset` frame table: a singular cell (zero or coplanar) leaves the density empty; it
+  was inf or a huge number counted in the summary.
+- `ferro dataset collect`: two input directories that land in one system (`foo/` and `foo.db/`,
+  or names differing only in case) are an error before anything is read; with `--overwrite` the
+  later one replaced the earlier.
+- `ferro-py job` (VASP): a template `ENCUT` or `KSPACING` that is not a positive number is an
+  error; `ENCUT = 0` or a tiny ENCUT hung, `KSPACING = 0` raised `ZeroDivisionError`, a negative
+  or infinite `KSPACING` gave a 1 x 1 x 1 mesh. ferro-py `write_table` names a `str` or iterator
+  column: "give a list, tuple or array of values".
+- Less memory, the same output: `ferro map density` / `velocity` / `force` / `radius` hold one
+  grid fewer (`velocity` / `force` peak two grids, was three); `ferro traj msd` / `vanhove` no
+  longer hold an unwrapped copy of every selected atom's coordinates (peak about halved for all
+  atoms); `ferro net --export-traj`
   labels each frame as it is classified (peak about halved); `ferro traj bondlife` keeps the
   distinct candidate pairs, not every frame's; the DeePMD writer (`ferro dataset`) builds one
   array of one set at a time; multi-frame readers (LAMMPS dump, CP2K, QE, OUTCAR, vasprun,
@@ -236,7 +276,9 @@ command line alike; regenerate it rather than migrating it.
 - Rust library: ferro-structure's `apply_type_labels` is `ferro_core::Frame::set_labels`, taking
   the labels by value; `ferro_analysis::calc_network_typed` hands each frame and its types to a
   callback and returns only the `NetworkResult`; `ferro_io::write_numbered` takes its numbers as
-  `Option<&[usize]>`, `None` numbering the files by position.
+  `Option<&[usize]>`, `None` numbering the files by position. `ferro_io::ReadOptionMisfit` names a read
+  option that does not fit the format (a type map off a LAMMPS dump, a LAMMPS data file without
+  its atom style).
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)
