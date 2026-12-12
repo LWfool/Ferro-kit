@@ -28,6 +28,14 @@ fn parse_poscar(content: &str) -> Result<(Trajectory, Vec<Notice>)> {
     //   1 行初始化状态 + 3 行晶格速度 + 3 行晶格矢量，其后一行才是速度的模式行
     // - 模式行之后首行不足两个词 = 没有速度（文件尾，或 MD 的预测校正块）
     let rest: Vec<&str> = lines.collect();
+    // An XDATCAR (fixed cell, or a header per frame) heads every frame after the first with a
+    // `Direct configuration=     2` line; read as a POSCAR it kept frame 0 with exit code 0, or blamed a
+    // "velocity block" (review 2026-12-10 F9-3). One frame still reads: VASP takes a snapshot cut out of
+    // an XDATCAR as a POSCAR. Trailing lines alone prove nothing: an MD CONTCAR carries a predictor-corrector block
+    if let Some(next) = rest.iter().find(|l| l.to_lowercase().contains("configuration=")) {
+        bail!("this is an XDATCAR (a second frame starts {:?}), which ferro does not read; a POSCAR reader \
+               would keep only its first frame", next.trim());
+    }
     let k = if rest.first().is_some_and(|l| l.trim_start().starts_with(['L', 'l'])) { 8 } else { 0 };
     let has_vel = rest.get(k + 1).is_some_and(|l| l.split_whitespace().count() >= 2);
     if has_vel {
@@ -272,6 +280,23 @@ Direct
         assert!(parse_poscar(BCC_FE).unwrap().1.is_empty());
     }
 
+
+    /// Read as a POSCAR, an XDATCAR with a header per frame kept frame 0 with exit code 0, and a
+    /// fixed-cell one blamed a "velocity block in direct coordinates" (review 2026-12-10 F9-3).
+    #[test]
+    fn an_xdatcar_is_an_error_naming_it() {
+        let frame = |k: usize| format!("Direct configuration=     {k}\n  0.0 0.0 0.0\n  0.5 0.5 0.5\n");
+        let header = BCC_FE.split("Direct\n").next().unwrap();
+        let fixed_cell = format!("{header}{}{}", frame(1), frame(2));
+        let per_frame = format!("{header}{}{header}{}", frame(1), frame(2));
+        for text in [fixed_cell, per_frame] {
+            let err = format!("{:#}", parse_traj(&text).unwrap_err());
+            assert!(err.contains("this is an XDATCAR"), "{err}");
+        }
+        // One frame (a snapshot cut out of an XDATCAR) is a POSCAR to VASP, and reads whole
+        let one = parse_traj(&format!("{header}{}", frame(500))).unwrap();
+        assert_eq!(one.frames[0].positions()[1].x, 1.435);
+    }
 
     #[test]
     fn test_scaling_factor() {

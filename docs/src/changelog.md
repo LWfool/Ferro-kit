@@ -250,6 +250,10 @@ command line alike; regenerate it rather than migrating it.
 - Extended XYZ: `Properties` columns and comment-line keys ferro does not read (`REF_forces`,
   `REF_energy`, `weight`, a `force` column beside `forces`, every frame's `config_type` after the first) are
   named in one note; they were dropped without a word.
+- An XDATCAR of more than one frame read with `--format-in vasp/poscar` (ferro-py `read(...,
+  format="vasp/poscar")`) is an error saying it is an XDATCAR (one frame still reads, as VASP takes
+  it); one with a header per frame kept only its first frame with exit code 0,
+  and a fixed-cell one was refused for a "velocity block in direct coordinates".
 - Writers: a frame without a cell is written to a LAMMPS dump as `ff ff ff`; the CP2K and QE
   writers refuse a singular or non-finite cell; a title or POSCAR comment holding a line break is
   refused before the file is created (XYZ, POSCAR, LAMMPS data, PDB); a LAMMPS dump refuses an
