@@ -53,6 +53,7 @@ pub struct Page {
     pub path: &'static [&'static str],
     /// The function's name, for main.rs's help_sync test, which reads the page's text from
     /// this file's source
+    #[cfg(test)]
     pub name: &'static str,
     pub print: fn(),
 }
@@ -61,7 +62,7 @@ pub struct Page {
 /// the page printed, so the two cannot drift (as doc.rs's `page!`, review 2026-12-09 E6-10).
 macro_rules! page {
     ([$($step:literal),+], $print:ident) => {
-        Page { path: &[$($step),+], name: stringify!($print), print: $print }
+        Page { path: &[$($step),+], #[cfg(test)] name: stringify!($print), print: $print }
     };
 }
 

@@ -4,13 +4,97 @@
 //! future script/REPL session (`read` → `gr` → `sq` without re-reading) needs every
 //! command in one process, and separate binaries would duplicate each command surface.
 
+// The doc comments on the clap structs double as `--help` text, which is what users
+// read: `[Å]` and `<suffix>` are right there, and escaping them for rustdoc would put
+// the backslashes into `--help`.  Real links elsewhere in this crate lose the check too;
+// that is the price of one text serving both readers.
+#![allow(rustdoc::broken_intra_doc_links, rustdoc::invalid_html_tags)]
+
+/// Writes one piece of screen output; behind [`outln!`], [`out!`], [`errln!`] and [`err!`].
+///
+/// `println!` / `eprintln!` panic when the reader of the stream has gone (`ferro info a.xyz |
+/// head -1`, also `2>&1 | head`): exit code 101 before the products are written. The screen
+/// text is a log, and the products are what the run is for, so a reader that has gone only
+/// stops the output on that stream; the run goes on, and later writes to it are skipped
+/// before anything is formatted. Gone is a closed pipe (EPIPE) or a terminal hung up under
+/// a run left going after the ssh session closed (EIO, ENXIO; Unix only, where the numbers mean
+/// that). The hung-up case counts only for a stream that was a terminal when the run began
+/// ([`check_terminals`], called first thing in `main`, and again by the first write here):
+/// both streams are checked then, since a hung-up terminal may no longer answer, and stderr
+/// may first be written long after the ssh session closed. A failing disk under
+/// `> info.txt` also gives EIO. Any other write error (a full disk under `> info.txt`) still
+/// panics, as `println!` did: stdout may be the result there,
+/// and a cut-short file must not end with exit code 0 (review 2026-11-22 D6-2). `clippy.toml`
+/// bans the std macros.
+fn write_screen(to_stderr: bool, args: std::fmt::Arguments) {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CLOSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+    let closed = &CLOSED[to_stderr as usize];
+    if closed.load(Ordering::Relaxed) {
+        return;
+    }
+    let terminal = check_terminals()[to_stderr as usize];
+    let written = if to_stderr {
+        std::io::stderr().write_fmt(args)
+    } else {
+        std::io::stdout().write_fmt(args)
+    };
+    match written {
+        Ok(()) => {}
+        // EIO 5 and ENXIO 6 have these numbers on Linux and macOS alike; on Windows 5 and 6
+        // are access denied and an invalid handle
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe
+            || (cfg!(unix) && terminal && matches!(e.raw_os_error(), Some(5 | 6))) =>
+        {
+            closed.store(true, Ordering::Relaxed)
+        }
+        Err(e) => panic!("failed printing to {}: {e}", if to_stderr { "stderr" } else { "stdout" }),
+    }
+}
+
+/// Whether stdout and stderr are terminals, checked once for both at the first call; see
+/// [`write_screen`].
+fn check_terminals() -> [bool; 2] {
+    use std::io::IsTerminal as _;
+    static TERMINAL: std::sync::OnceLock<[bool; 2]> = std::sync::OnceLock::new();
+    *TERMINAL.get_or_init(|| [std::io::stdout().is_terminal(), std::io::stderr().is_terminal()])
+}
+
+/// `println!` that outlives a closed stdout; see [`write_screen`].
+macro_rules! outln {
+    () => { $crate::write_screen(false, format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::write_screen(false, format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// `print!` that outlives a closed stdout; see [`write_screen`].
+macro_rules! out {
+    ($($arg:tt)*) => { $crate::write_screen(false, format_args!($($arg)*)) };
+}
+
+/// `eprintln!` that outlives a closed stderr; see [`write_screen`].
+macro_rules! errln {
+    () => { $crate::write_screen(true, format_args!("\n")) };
+    ($($arg:tt)*) => { $crate::write_screen(true, format_args!("{}\n", format_args!($($arg)*))) };
+}
+
+/// `eprint!` that outlives a closed stderr; see [`write_screen`].
+macro_rules! err {
+    ($($arg:tt)*) => { $crate::write_screen(true, format_args!($($arg)*)) };
+}
+
+mod args;
+mod batch;
+mod cmd;
+mod doc;
+mod help;
+mod io_dispatch;
+mod outpath;
+mod report;
+
 use anyhow::{bail, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 
-use ferro::cmd;
-use ferro::doc;
-use ferro::help;
-use ferro::report;
 
 #[derive(Parser)]
 #[command(
@@ -75,12 +159,12 @@ enum Command {
 
 fn main() {
     // Before a terminal can hang up under a long run (see write_screen)
-    ferro::check_terminals();
+    check_terminals();
     // One line in the shared layout, instead of anyhow's `Error:` and `Caused by:` block; exit code 1 as before
     let mut suffix = true;
     let result = run(&mut suffix);
     // A product replaced is said out loud, also when the run failed after writing it
-    ferro::outpath::report_overwritten(suffix);
+    crate::outpath::report_overwritten(suffix);
     match result {
         Err(e) => {
             report::error(report::PROGRAM, format!("{e:#}"));
@@ -285,9 +369,9 @@ mod help_sync {
         let rest = &HELP_SRC[at..];
         let end = rest.find("\n}\n").unwrap_or(rest.len());
         rest[..end]
-            .replace("{COMMON_OPTS}", ferro::help::COMMON_OPTS)
-            .replace("{READ_OPTS}", ferro::help::READ_OPTS)
-            .replace("{OUT_OPTS}", ferro::help::OUT_OPTS)
+            .replace("{COMMON_OPTS}", crate::help::COMMON_OPTS)
+            .replace("{READ_OPTS}", crate::help::READ_OPTS)
+            .replace("{OUT_OPTS}", crate::help::OUT_OPTS)
     }
 
     fn subcommand(path: &[&str]) -> clap::Command {
@@ -323,16 +407,16 @@ mod help_sync {
         leaves(&super::Cli::command(), &mut Vec::new(), &mut all);
         for path in all.iter().filter(|p| *p != &["doc"]) {
             assert!(
-                ferro::help::PAGES.iter().any(|p| p.path == path.as_slice()),
+                crate::help::PAGES.iter().any(|p| p.path == path.as_slice()),
                 "`ferro {}` has no entry in help::PAGES", path.join(" ")
             );
         }
-        assert_eq!(all.len(), ferro::help::PAGES.len() + 1, "every page is a subcommand's: {all:?}");
+        assert_eq!(all.len(), crate::help::PAGES.len() + 1, "every page is a subcommand's: {all:?}");
     }
 
     #[test]
     fn every_option_appears_on_its_page() {
-        for &ferro::help::Page { path, name: fname, .. } in ferro::help::PAGES {
+        for &crate::help::Page { path, name: fname, .. } in crate::help::PAGES {
             let text = page(fname);
             // A name counts only where a row names its option: the `-` words of the option
             // column (columns 2-25 of a block's first line; `-a ELEM  -b ELEM` names two).
@@ -421,7 +505,7 @@ mod help_sync {
             page == clap
                 || matches!((page.parse::<f64>(), clap.parse::<f64>()), (Ok(a), Ok(b)) if a == b)
         };
-        for &ferro::help::Page { path, name: fname, .. } in ferro::help::PAGES {
+        for &crate::help::Page { path, name: fname, .. } in crate::help::PAGES {
             let cmd = subcommand(path);
             for block in option_blocks(&page(fname)) {
                 let Some(long) = longs_in(block[0]).into_iter().next() else { continue };
@@ -598,7 +682,7 @@ mod help_sync {
         // The overview pages too: they name options in their examples (review 2026-10-30 A5-L3)
         let overviews = ["print_overview", "print_traj_overview", "print_map_overview",
                          "print_dataset_overview", "print_build_overview"];
-        for fname in ferro::help::PAGES.iter().map(|p| p.name).chain(overviews) {
+        for fname in crate::help::PAGES.iter().map(|p| p.name).chain(overviews) {
             for line in page(fname).lines() {
                 // 「there is no --from / --to flag」这类**否定陈述**正是在做对的事:
                 // 明说某个拼法不存在。断言它存在会把这句话判成错的
