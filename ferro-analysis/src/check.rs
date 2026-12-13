@@ -27,7 +27,13 @@ pub(crate) const WHOLE_STEPS_TOL: f64 = 1e-9;
 /// dump interval changed midway; the all-origins average takes every pair of frames as
 /// `lag × dt` apart, and both cases compute wrong silently.
 pub(crate) fn frame_spacing(traj: &Trajectory) -> Check {
-    let steps: Option<Vec<i64>> = traj.frames.iter().map(|f| f.step).collect();
+    step_spacing(&traj.frames.iter().map(|f| f.step).collect::<Vec<_>>())
+}
+
+/// [`frame_spacing`] on the frames' step numbers alone, for `TrackedFrames`, which holds
+/// them for frames it no longer keeps.
+pub(crate) fn step_spacing(steps: &[Option<i64>]) -> Check {
+    let steps: Option<Vec<i64>> = steps.iter().copied().collect();
     let Some(steps) = steps else { return Ok(()) };
     let Some(first_gap) = steps.get(1).map(|s1| s1 - steps[0]) else { return Ok(()) };
     for (k, &[prev, next]) in steps.array_windows().enumerate() {
@@ -52,9 +58,12 @@ pub(crate) fn frame_spacing(traj: &Trajectory) -> Check {
 
 /// [`Trajectory::check_same_atoms`], saying why a time-correlation analysis needs it.
 pub(crate) fn same_atoms(traj: &Trajectory) -> Check {
-    traj.check_same_atoms().map_err(|ChemError(m)| {
-        ChemError(format!("{m}; this analysis follows atoms by index and needs the same atoms in every frame"))
-    })
+    traj.check_same_atoms().map_err(follows_by_index)
+}
+
+/// The reason [`same_atoms`] gives, for `TrackedFrames`, which checks frame by frame.
+pub(crate) fn follows_by_index(ChemError(m): ChemError) -> ChemError {
+    ChemError(format!("{m}; this analysis follows atoms by index and needs the same atoms in every frame"))
 }
 
 /// The stored frame interval of a time-correlation analysis [fs]. Its `Default` is NaN,

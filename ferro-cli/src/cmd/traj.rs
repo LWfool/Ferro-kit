@@ -14,13 +14,13 @@ use clap::{Args, Subcommand};
 use ferro_analysis::{
     calc_bondlife, calc_msd, calc_rotcorr, calc_sq_from_gr, calc_vacf, calc_vanhove, sorted_types,
     AngleAccumulator, AngleParams, AngleResult, BondLifeParams, BondLifeResult, GroupBy, GrAccumulator, GrParams, GrResult, Legendre, MsdParams, MsdResult, RotCorrParams,
-    RotCorrResult, SqParams, SqResult, VacfParams, VacfResult, VanHoveParams, VanHoveResult,
+    RotCorrResult, SqParams, SqResult, TrackedFrames, VacfParams, VacfResult, VanHoveParams, VanHoveResult,
 };
 
 use ferro_core::units::{ANG2_FS_TO_CM2_S, ANG2_FS_TO_M2_S};
 
 use crate::args::common::{CommonArgs, Frames, SelectArgs};
-use ferro_core::Frame;
+use ferro_core::{Frame, Trajectory};
 use crate::args::traj::{RotVectorCli, SqWeightingCli};
 use crate::batch::{self, Summary};
 
@@ -426,6 +426,15 @@ fn run_sq(c: &SqCmd) -> Result<usize> {
     Ok(failures.len())
 }
 
+/// One input as a time-correlation analysis keeps it ([`TrackedFrames`]): read frame by
+/// frame, holding only the atoms of `elements` (`None` = all) and the velocities when asked
+/// (review 2026-12-10 F8-1, D2 step 3).
+fn tracked(mut frames: Frames, elements: Option<&[String]>, velocities: bool) -> Result<Trajectory> {
+    let mut kept = TrackedFrames::new(elements, velocities);
+    let metadata = frames.chunks(|chunk| Ok(kept.push(chunk)?))?;
+    Ok(kept.finish(metadata)?)
+}
+
 fn run_msd(c: &MsdCmd) -> Result<usize> {
     let fit_range = match &c.fit_range {
         None => None,
@@ -445,7 +454,9 @@ fn run_msd(c: &MsdCmd) -> Result<usize> {
     params.validate()?;
     let label = batch::set_label(c.elements.as_ref())?;
     let (results, failures, out) =
-        batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_msd(traj, &params)?))?;
+        batch::drive_frames(&c.common, Some(label), |_, frames, _| {
+            Ok(calc_msd(&tracked(frames, params.elements.as_deref(), false)?, &params)?)
+        })?;
 
     let tables = batch::stack(&results, |r: &MsdResult| Ok(r.to_tables()))?;
 
@@ -567,7 +578,9 @@ fn run_vacf(c: &VacfCmd) -> Result<usize> {
     params.validate()?;
     let label = batch::set_label(c.elements.as_ref())?;
     let (results, failures, out) =
-        batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_vacf(traj, &params)?))?;
+        batch::drive_frames(&c.common, Some(label), |_, frames, _| {
+            Ok(calc_vacf(&tracked(frames, params.elements.as_deref(), true)?, &params)?)
+        })?;
 
     let tables = batch::stack(&results, |r: &VacfResult| Ok(r.to_tables()))?;
     // Green-Kubo 积分的末值逐文件不同，放进清单方便横向比（D 要看 diffusion 列走平处）
@@ -610,7 +623,10 @@ fn run_rotcorr(c: &RotcorrCmd) -> Result<usize> {
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     params.validate()?;
     let (results, failures, out) =
-        batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_rotcorr(traj, &params)?))?;
+        batch::drive_frames(&c.common, Some(label), |_, frames, _| {
+            let pair = [params.center.clone(), params.neighbor.clone()];
+            Ok(calc_rotcorr(&tracked(frames, Some(&pair), false)?, &params)?)
+        })?;
 
     let tables = batch::stack(&results, |r: &RotCorrResult| Ok(r.to_tables()))?;
     // valid_fraction: share of (molecule, frame) with an orientation vector -- low means rcut does not hold the neighbours
@@ -651,7 +667,10 @@ fn run_bondlife(c: &BondlifeCmd) -> Result<usize> {
     // 取值范围（含 r-break >= r-bond）在建目录、读第一个文件之前查完
     params.validate()?;
     let (results, failures, out) =
-        batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_bondlife(traj, &params)?))?;
+        batch::drive_frames(&c.common, Some(label), |_, frames, _| {
+            let pair = [params.center.clone(), params.neighbor.clone()];
+            Ok(calc_bondlife(&tracked(frames, Some(&pair), false)?, &params)?)
+        })?;
 
     let tables = batch::stack(&results, |r: &BondLifeResult| Ok(r.to_tables()))?;
     let mut summary = Summary::new(&[
@@ -694,7 +713,9 @@ fn run_vanhove(c: &VanhoveCmd) -> Result<usize> {
     // 取值范围在建目录、读第一个文件之前查完（审查 M3）
     params.validate()?;
     let label = batch::set_label(c.elements.as_ref())?;
-    let (results, failures, out) = batch::drive(&c.common, Some(label), |_, traj, _| Ok(calc_vanhove(traj, &params)?))?;
+    let (results, failures, out) = batch::drive_frames(&c.common, Some(label), |_, frames, _| {
+        Ok(calc_vanhove(&tracked(frames, params.elements.as_deref(), false)?, &params)?)
+    })?;
 
     let tables = batch::stack(&results, |r: &VanHoveResult| Ok(r.to_tables()))?;
     // tau differs per file under the N/2 default (and time = tau*dt with it), as do

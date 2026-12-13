@@ -10,7 +10,8 @@
 //!   - [`rotcorr`]  — rotational autocorrelation of a bond / plane vector
 //!   - [`bondlife`] — intermittent and continuous bond lifetimes
 //!   - [`shell`]    — first-shell cutoffs from the first minimum of g(r)
-//!   - [`correlate`] — FFT autocorrelation shared by msd, vacf, rotcorr and bondlife
+//!   - [`correlate`] — FFT autocorrelation shared by msd, vacf, rotcorr and bondlife; [`TrackedFrames`], the
+//!     frames the time-correlation analyses keep when read one at a time
 //!   - [`scattering_data`] — X-ray form factors and neutron lengths for S(q)
 //!   - `cube_*`     — spatial maps written as Gaussian cube files
 //!
@@ -35,6 +36,7 @@ pub(crate) mod util;
 pub use gr::{GrAccumulator, GrParams, GrResult, GroupBy, calc_gr, sorted_keys, sorted_types};
 pub use sq::{SqParams, SqResult, SqWeighting, calc_sq_from_gr};
 pub use msd::{MsdFit, MsdParams, MsdResult, calc_msd};
+pub use correlate::TrackedFrames;
 pub use angle::{AngleAccumulator, AngleParams, AngleResult, calc_angle};
 pub use vanhove::{VanHoveParams, VanHoveResult, calc_vanhove};
 pub use vacf::{VacfParams, VacfResult, calc_vacf};

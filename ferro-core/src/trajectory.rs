@@ -159,25 +159,7 @@ impl Trajectory {
     pub fn check_same_atoms(&self) -> Result<()> {
         let Some(first) = self.frames.first() else { return Ok(()) };
         for (k, frame) in self.frames.iter().enumerate().skip(1) {
-            if frame.n_atoms() != first.n_atoms() {
-                return Err(ChemError(format!(
-                    "frame {k} has {} atoms but frame 0 has {}",
-                    frame.n_atoms(), first.n_atoms()
-                )));
-            }
-            if frame.shares_sites_with(first) {
-                continue;
-            }
-            // Elements only, not labels: in a trajectory `net` exported, labels change
-            // from frame to frame while the atoms stay the same
-            if let Some(j) = (0..first.n_atoms())
-                .find(|&j| frame.element(j) != first.element(j))
-            {
-                return Err(ChemError(format!(
-                    "atom {j} is {} in frame {k} but {} in frame 0",
-                    frame.element(j), first.element(j)
-                )));
-            }
+            frame.check_same_atoms_as(first, k)?;
         }
         Ok(())
     }

@@ -217,6 +217,30 @@ impl Frame {
         Arc::ptr_eq(&self.sites, &other.sites)
     }
 
+    /// [`crate::Trajectory::check_same_atoms`] for one frame: this frame, frame `k` of a
+    /// trajectory, holds the atoms of `first`, its frame 0 — same count, same element at
+    /// every index. For a caller that sees the frames one at a time.
+    pub fn check_same_atoms_as(&self, first: &Frame, k: usize) -> Result<()> {
+        if self.n_atoms() != first.n_atoms() {
+            return Err(ChemError(format!(
+                "frame {k} has {} atoms but frame 0 has {}",
+                self.n_atoms(), first.n_atoms()
+            )));
+        }
+        if self.shares_sites_with(first) {
+            return Ok(());
+        }
+        // Elements only, not labels: in a trajectory `net` exported, labels change
+        // from frame to frame while the atoms stay the same
+        if let Some(j) = (0..first.n_atoms()).find(|&j| self.element(j) != first.element(j)) {
+            return Err(ChemError(format!(
+                "atom {j} is {} in frame {k} but {} in frame 0",
+                self.element(j), first.element(j)
+            )));
+        }
+        Ok(())
+    }
+
     /// Makes this frame use `other`'s site table when the two are equal, so a
     /// trajectory stores it once.
     pub fn share_sites_with(&mut self, other: &Frame) {

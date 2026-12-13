@@ -22,7 +22,15 @@
    - ✅ map density / velocity / force / radius：`CubeDensityAccumulator` / `CubeRadiusAccumulator`，参考结构
      `build_avg_frame` 改为逐帧累加的 `util::AvgFrame`；峰值 RSS density 70 → 20 MB、radius 60 → 11 MB。
      `map sdf` / `jump` 随挂起组仍整读（`AvgFrame::of`）
-3. 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子
+3. ✅ 时间相关分析（msd / vacf / vanhove / rotcorr / bondlife）只把存储缩到选中原子（2026-12-13）：
+   `TrackedFrames` 逐帧收下选中的原子（`--elements`，或 `--center` ∪ `--neighbor`），每帧只留坐标、胞、
+   周期性、步号，vacf 另留速度；力、电荷、标签不存。`calc_*` 不变，产物、报错及其先后逐字节相同。
+   CLI 入口 `traj.rs::tracked`。同 400 帧（文件带速度）峰值 RSS：msd 全原子 114 → 64 MB、Zn 114 → 25 MB，
+   vanhove Zn 114 → 25 MB，rotcorr P–O 128 → 64 MB，bondlife Zn–O 132 → 76 MB，vacf Zn 114 → 35 MB；
+   vacf 全原子 114 → 115 MB（坐标与速度本就都存，多出第 0 帧与读入块）。时间序列本身仍随帧数线性涨。
+   **遗留**：非逐帧格式（`Format::streamed()` 为假：OUTCAR、vasprun、QE、CP2K、DeePMD…）读入期间
+   `Frames` 持有整条轨迹、`TrackedFrames` 同时收瘦轨迹，峰值高于整读，vacf 全原子时近两倍；要改须让
+   `Frames` 把持有的帧交出所有权（Gemini 审查 `91b3937` 指出）
 
 ferro-py 的 `read` 仍整读，不给 Python 逐帧接口（2026-12-12 用户定）。
 
