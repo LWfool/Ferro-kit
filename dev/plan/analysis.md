@@ -18,7 +18,10 @@
    - ✅ angle：`AngleAccumulator`，类型按出现序编号、低端按规范序的 `rank` 判（编号序 ≠ 规范序，Gemini
      审查指出），峰值 RSS 73 → 17 MB
    - ✅ net：`NetworkAccumulator`，组成 / 截断逐帧查；`auto` 截断先流式 gr 再流式 net；峰值 RSS 85 → 42 MB。
-     **遗留**：`--export-traj` 仍把带标注的帧收齐再写（400 帧 327 MB），要改须给 ferro-io 一个逐帧追加的 writer
+     `--export-traj`（2026-12-13 方案 A，用户选）：分类时每原子每帧只存类型编号（u16），带标注的帧交给
+     `ferro_io::WritePlan::see`；统计成功后重读输入、套标签、`FrameWriter` 逐帧写出。峰值 362 → 49 MB
+     （不导出 44 MB），挂钟 1.6 → 2.0 s。被否：分类两遍（方案 B，分类最慢）、type 编号由参数预先枚举（方案 C，
+     产物 type 号变，破坏性）
    - ✅ map density / velocity / force / radius：`CubeDensityAccumulator` / `CubeRadiusAccumulator`，参考结构
      `build_avg_frame` 改为逐帧累加的 `util::AvgFrame`；峰值 RSS density 70 → 20 MB、radius 60 → 11 MB。
      `map sdf` / `jump` 随挂起组仍整读（`AvgFrame::of`）

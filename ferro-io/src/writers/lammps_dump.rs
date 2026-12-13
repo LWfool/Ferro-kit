@@ -1,10 +1,10 @@
 use std::path::Path;
 use crate::readers::lammps_dump::LammpsUnits;
-use ferro_core::{AtomRef, Trajectory};
+use ferro_core::{AtomRef, Frame, Trajectory};
 use ferro_core::units::{convert_energy, convert_time, EnergyUnit, TimeUnit};
 use std::fs::File;
 use std::io::{BufWriter, Write};
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use crate::readers::util::symbol_case;
 use crate::lammps_box::{frame_box, lammps_cell, reduce_tilts, BoxParams};
 
@@ -72,74 +72,160 @@ pub fn write_lammps_dump(
     units: Option<LammpsUnits>,
     drop_partial: bool,
 ) -> Result<()> {
-    let path_ = path.display();
-    // 先查再建文件，免得报错后留下一个空文件
-    if units.is_none() && trajectory.frames.iter().any(|f| f.velocities().is_some() || f.forces().is_some()) {
-        bail!(
-            "{path_}: the trajectory carries velocities/forces, and their numbers in a dump depend \
-             on the LAMMPS `units` the reader will use; give it explicitly \
-             (CLI: --units real|metal, Python: units=\"real\"|\"metal\")"
-        );
-    }
-    if let Some(k) = trajectory.frames.iter().position(|f| f.cell.is_none() && f.n_atoms() == 0) {
-        // the box would be the bounding box of nothing, ±f64::MAX (review R2-10)
-        bail!("{path_}: frame {k} has no cell and no atoms, so no box to write");
-    }
-    let has_charge: Vec<bool> = trajectory.frames.iter().enumerate()
-        .map(|(k, f)| super::partial_column("charge", f, |a| a.charge.is_some(), k, drop_partial))
-        .collect::<Result<_>>()?;
-    // A singular cell fails the fractional conversion halfway through the file (review 2026-10-30 A1-L9)
-    for (k, f) in trajectory.frames.iter().enumerate() {
-        if let Some(c) = &f.cell {
-            c.check(&format!("frame {k}: the cell"))?;
-        }
-        // The element column is one whitespace-separated word: a name with a blank in it (or
-        // none at all) would shift every column after it (review 2026-12-10 F3-G5)
-        if let Some(a) = f.atoms().find(|a| dump_name(*a).is_empty() || dump_name(*a).contains(char::is_whitespace)) {
-            bail!("{path_}: frame {k}: atom name {:?} is not one word, as the dump's element column needs", dump_name(a));
-        }
-        // An atom with no mass of its own and none in the table would fail the mass column
-        // halfway through the file
-        if f.atoms().any(|a| a.mass.is_some()) {
-            for a in f.atoms() {
-                a.effective_mass().with_context(|| format!("{path_}: frame {k}: cannot write the mass column"))?;
-            }
-        }
-    }
-    let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
-    let mut w = BufWriter::new(file);
-
-    // type 编号在**整条轨迹**上确定一次。逐帧重建会让编号跟着「该帧碰巧先出现
-    // 哪个名字」走 —— 元素只有几种时看不出来,但写位点标签时(某帧恰好没有 P_4)
-    // 同一个 type 会在不同帧指向不同的东西
-    // Names in symbol case, as the reader requires (`fe_3` -> `Fe_3`); `fe` and `Fe` are one type
-    let mut elem_types: Vec<String> = Vec::new();
+    let mut plan = DumpPlan::new(units, drop_partial);
     for frame in &trajectory.frames {
-        for atom in frame.atoms() {
+        plan.see(frame);
+    }
+    let mut w = plan.open(path)?;
+    for frame in &trajectory.frames {
+        w.write(frame)?;
+    }
+    w.finish()
+}
+
+/// What a frame of a dump can fail on, besides the whole-file checks of [`DumpPlan::open`]
+enum Fault {
+    Cell(anyhow::Error),
+    Name(String),
+    Mass(anyhow::Error),
+}
+
+/// The dump writer's first pass: every frame is seen before the file is created, so a refusal
+/// leaves no half-written file, and the type numbers are fixed over the whole trajectory. The
+/// refusals keep the order the writer always checked them in: units, a frame with no box, a
+/// partial charge column, then frame by frame its cell, atom names and masses.
+pub(crate) struct DumpPlan {
+    units: Option<LammpsUnits>,
+    drop_partial: bool,
+    /// Frames seen
+    n: usize,
+    /// Whether any frame carries velocities or forces
+    vectors: bool,
+    /// The first frame with no cell and no atoms
+    no_box: Option<usize>,
+    /// The first partial charge column refused
+    partial: Option<anyhow::Error>,
+    /// The first frame that fails a check of its own
+    fault: Option<(usize, Fault)>,
+    /// The names of the type numbers, in the order met
+    elem_types: Vec<String>,
+}
+
+impl DumpPlan {
+    pub(crate) fn new(units: Option<LammpsUnits>, drop_partial: bool) -> Self {
+        DumpPlan { units, drop_partial, n: 0, vectors: false, no_box: None, partial: None, fault: None, elem_types: Vec::new() }
+    }
+
+    pub(crate) fn see(&mut self, f: &Frame) {
+        let k = self.n;
+        self.n += 1;
+        self.vectors |= f.velocities().is_some() || f.forces().is_some();
+        if self.no_box.is_none() && f.cell.is_none() && f.n_atoms() == 0 {
+            self.no_box = Some(k);
+        }
+        if self.partial.is_none() {
+            self.partial = super::partial_column("charge", f, |a| a.charge.is_some(), k, self.drop_partial).err();
+        }
+        if self.fault.is_none() {
+            self.fault = frame_fault(f, k).map(|fault| (k, fault));
+        }
+        // type 编号在**整条轨迹**上确定一次。逐帧重建会让编号跟着「该帧碰巧先出现
+        // 哪个名字」走 —— 元素只有几种时看不出来,但写位点标签时(某帧恰好没有 P_4)
+        // 同一个 type 会在不同帧指向不同的东西
+        // Names in symbol case, as the reader requires (`fe_3` -> `Fe_3`); `fe` and `Fe` are one type
+        for atom in f.atoms() {
             let name = symbol_case(dump_name(atom));
-            if !elem_types.iter().any(|e| *e == name) {
-                elem_types.push(name.into_owned());
+            if !self.elem_types.iter().any(|e| *e == name) {
+                self.elem_types.push(name.into_owned());
             }
         }
     }
 
-    let type_of: std::collections::HashMap<&str, usize> =
-        elem_types.iter().enumerate().map(|(i, e)| (e.as_str(), i + 1)).collect();
-    // real: Å/fs (no-op), metal: Å/fs → Å/ps by the factor that turns 1 ps into fs (×1000),
-    // the reader's inverse. With units None a trajectory with velocities or forces was
-    // refused at the start
-    let vscale = match units {
-        Some(LammpsUnits::Metal) => convert_time(1.0, TimeUnit::Picosecond, TimeUnit::Femtosecond),
-        _ => 1.0,
-    };
-    // real: eV/Å → kcal/(mol·Å), metal: eV/Å (no-op)
-    let fscale = match units {
-        Some(LammpsUnits::Metal) => 1.0,
-        // The reader's inverse, through the unit enum (review 2026-10-30 A4-L9)
-        _ => convert_energy(1.0, EnergyUnit::EV, EnergyUnit::KcalPerMol),
-    };
+    /// The first refusal, or the file created and ready for the frames seen
+    pub(crate) fn open(self, path: &Path) -> Result<DumpWriter> {
+        let path_ = path.display();
+        // 先查再建文件，免得报错后留下一个空文件
+        if self.units.is_none() && self.vectors {
+            bail!(
+                "{path_}: the trajectory carries velocities/forces, and their numbers in a dump depend \
+                 on the LAMMPS `units` the reader will use; give it explicitly \
+                 (CLI: --units real|metal, Python: units=\"real\"|\"metal\")"
+            );
+        }
+        if let Some(k) = self.no_box {
+            // the box would be the bounding box of nothing, ±f64::MAX (review R2-10)
+            bail!("{path_}: frame {k} has no cell and no atoms, so no box to write");
+        }
+        if let Some(e) = self.partial {
+            return Err(e);
+        }
+        match self.fault {
+            None => {}
+            Some((_, Fault::Cell(e))) => return Err(e),
+            Some((k, Fault::Name(name))) => {
+                bail!("{path_}: frame {k}: atom name {name:?} is not one word, as the dump's element column needs")
+            }
+            Some((k, Fault::Mass(e))) => return Err(e.context(format!("{path_}: frame {k}: cannot write the mass column"))),
+        }
+        let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
+        let type_of = self.elem_types.into_iter().enumerate().map(|(i, e)| (e, i + 1)).collect();
+        // real: Å/fs (no-op), metal: Å/fs → Å/ps by the factor that turns 1 ps into fs (×1000),
+        // the reader's inverse. With units None a trajectory with velocities or forces was
+        // refused at the start
+        let vscale = match self.units {
+            Some(LammpsUnits::Metal) => convert_time(1.0, TimeUnit::Picosecond, TimeUnit::Femtosecond),
+            _ => 1.0,
+        };
+        // real: eV/Å → kcal/(mol·Å), metal: eV/Å (no-op)
+        let fscale = match self.units {
+            Some(LammpsUnits::Metal) => 1.0,
+            // The reader's inverse, through the unit enum (review 2026-10-30 A4-L9)
+            _ => convert_energy(1.0, EnergyUnit::EV, EnergyUnit::KcalPerMol),
+        };
+        Ok(DumpWriter { w: BufWriter::new(file), type_of, vscale, fscale, drop_partial: self.drop_partial, ts: 0 })
+    }
+}
 
-    for (ts, frame) in trajectory.frames.iter().enumerate() {
+/// A frame's own refusal: a singular cell, an atom name that is not one word, a mass column
+/// an atom cannot fill.
+fn frame_fault(f: &Frame, k: usize) -> Option<Fault> {
+    // A singular cell fails the fractional conversion halfway through the file (review 2026-10-30 A1-L9)
+    if let Some(c) = &f.cell
+        && let Err(e) = c.check(&format!("frame {k}: the cell")) {
+        return Some(Fault::Cell(e.into()));
+    }
+    // The element column is one whitespace-separated word: a name with a blank in it (or
+    // none at all) would shift every column after it (review 2026-12-10 F3-G5)
+    if let Some(a) = f.atoms().find(|a| dump_name(*a).is_empty() || dump_name(*a).contains(char::is_whitespace)) {
+        return Some(Fault::Name(dump_name(a).to_string()));
+    }
+    // An atom with no mass of its own and none in the table would fail the mass column
+    // halfway through the file
+    if f.atoms().any(|a| a.mass.is_some()) {
+        for a in f.atoms() {
+            if let Err(e) = a.effective_mass() {
+                return Some(Fault::Mass(e.into()));
+            }
+        }
+    }
+    None
+}
+
+/// The dump writer's second pass: the frames [`DumpPlan`] saw, written in the same order.
+pub(crate) struct DumpWriter {
+    w: BufWriter<File>,
+    type_of: std::collections::HashMap<String, usize>,
+    vscale: f64,
+    fscale: f64,
+    drop_partial: bool,
+    /// Frames written so far: the step of a frame without one
+    ts: usize,
+}
+
+impl DumpWriter {
+    pub(crate) fn write(&mut self, frame: &Frame) -> Result<()> {
+        let (w, ts, vscale, fscale) = (&mut self.w, self.ts, self.vscale, self.fscale);
+        self.ts += 1;
         let n = frame.n_atoms();
 
         // 有原步号就写原步号，往返后时间相关分析的间隔检查仍看得到原来的步距
@@ -150,7 +236,7 @@ pub fn write_lammps_dump(
 
         let (lo, (lx, ly, lz, xy, xz, yz)) = frame_box(frame);
         let pbc = if frame.cell.is_some() { frame.pbc } else { [false; 3] };
-        write_box(&mut w, pbc, lo, (lx, ly, lz, xy, xz, yz))?;
+        write_box(w, pbc, lo, (lx, ly, lz, xy, xz, yz))?;
 
         // ATOMS header
         // A frame's velocity / force arrays have one entry per atom (`set_velocities` checks)
@@ -158,7 +244,8 @@ pub fn write_lammps_dump(
         let forces = frame.forces();
         let has_vel = vels.is_some();
         let has_force = forces.is_some();
-        let has_charge = has_charge[ts];
+        // DumpPlan refused the frame if its charges were partial and not to be dropped
+        let has_charge = super::partial_column("charge", frame, |a| a.charge.is_some(), ts, self.drop_partial)?;
         let has_mass = frame.atoms().any(|a| a.mass.is_some());
 
         let mut header = "ITEM: ATOMS id type element x y z".to_string();
@@ -187,7 +274,9 @@ pub fn write_lammps_dump(
         let o = frame.cell.as_ref().map_or_else(nalgebra::Vector3::zeros, |c| c.origin);
         for (i, atom) in frame.atoms().enumerate() {
             let name = symbol_case(dump_name(atom));
-            let tp = type_of[name.as_ref()];
+            // A frame the plan did not see may hold a name it has no type number for
+            let tp = *self.type_of.get(name.as_ref())
+                .ok_or_else(|| anyhow!("frame {ts}: atom name {name} is in no frame the writer saw before the file was created"))?;
             let pos = to_lammps(atom.position - o) + o;
 
             write!(w, "{} {tp} {} {:.10} {:.10} {:.10}", i + 1, name, pos.x, pos.y, pos.z)?;
@@ -208,10 +297,13 @@ pub fn write_lammps_dump(
             }
             writeln!(w)?;
         }
+        Ok(())
     }
 
-    w.flush()?;
-    Ok(())
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.w.flush()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

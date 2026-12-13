@@ -686,112 +686,251 @@ pub fn write_numbered(
 /// What writing `traj` as `format` loses or changes, for the caller to show: a left-handed
 /// cell mirrored, a cell or pbc the format cannot hold, dump labels folded into their element.
 fn write_notes(traj: &Trajectory, format: Format) -> Vec<Notice> {
-    // A LAMMPS box is right-handed by construction (a along x, b in the xy plane, lz > 0):
-    // a left-handed cell goes in as its mirror image, the same lengths and angles, with the
-    // atoms through fractional coordinates. Harmless for a bulk, not for a chiral structure;
-    // ASE does the same silently (review 2026-11-10 B3-2, user: warn). CIF and PDB store
-    // lengths and angles only, read back as a right-handed cell: the same mirror image
-    // (review 2026-11-22 D3-2)
-    let mut warnings = Vec::new();
-    let right_handed = match format {
-        Format::LammpsDump | Format::LammpsData => Some("a LAMMPS box is right-handed".to_string()),
-        Format::Cif | Format::Pdb => Some(format!(
-            "{} stores the cell as lengths and angles, which read back right-handed", format.name())),
-        _ => None,
-    };
-    if let Some(why) = right_handed {
-        let left = traj.frames.iter()
-            .filter(|f| f.cell.as_ref().is_some_and(|c| c.matrix.determinant() < 0.0)).count();
-        if left > 0 {
-            warnings.push(Notice::warning(None, format!(
-                "{left} of {} frames have a left-handed cell; {why}, \
-                 so those frames are written as their mirror image", traj.n_frames())));
+    let mut notes = WriteNotes::new(format);
+    for frame in &traj.frames {
+        notes.see(frame);
+    }
+    notes.finish()
+}
+
+/// [`write_notes`] gathered frame by frame, for [`WritePlan`], which sees the frames one at a
+/// time: counts and first instances, the notes worded once every frame is in.
+struct WriteNotes {
+    format: Format,
+    /// Frames seen
+    n: usize,
+    /// Frame 0's pbc
+    first_pbc: [bool; 3],
+    /// Frames with a left-handed cell
+    left: usize,
+    /// Frames with a cell periodic along some axis
+    periodic: usize,
+    /// Frames with the 1 x 1 x 1 cell PDB reads back as no cell
+    placeholder: usize,
+    /// Frames with a cell, pbc not all true and no placeholder cell; the first one's pbc
+    partial: usize,
+    partial_pbc: Option<[bool; 3]>,
+    /// Dump labels dropped, in the order met; the set answers membership: a Vec search per atom
+    /// is labels x atoms x frames comparisons on a long trajectory
+    lost: Vec<String>,
+    seen: std::collections::HashSet<String>,
+}
+
+impl WriteNotes {
+    fn new(format: Format) -> Self {
+        WriteNotes {
+            format, n: 0, first_pbc: [false; 3], left: 0, periodic: 0, placeholder: 0,
+            partial: 0, partial_pbc: None, lost: Vec::new(), seen: Default::default(),
         }
     }
-    // Each note below ends with `; write extxyz ...`: `dataset collect --type inspect`
-    // (ferro-cli cmd/dataset/inspect.rs) cuts its notes there, as its formats are fixed
-    // XYZ is the one written format without a cell: a supercell or a slab written to it
-    // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
-    // A molecule in a box (pbc all false) loses no periodicity; POSCAR is one file per frame,
-    // so a trajectory is pointed at extxyz alone, and so is a slab, whose pbc POSCAR loses
-    if format == Format::Xyz {
-        let periodic = traj.frames.iter().filter(|f| f.cell.is_some() && f.pbc.contains(&true)).count();
-        if periodic > 0 {
-            let (what, keep) = match traj.n_frames() {
-                1 if traj.frames[0].pbc == [true; 3] => ("the cell is".to_string(), "extxyz or POSCAR"),
+
+    fn see(&mut self, f: &Frame) {
+        if self.n == 0 {
+            self.first_pbc = f.pbc;
+        }
+        self.n += 1;
+        if f.cell.as_ref().is_some_and(|c| c.matrix.determinant() < 0.0) {
+            self.left += 1;
+        }
+        if f.cell.is_some() && f.pbc.contains(&true) {
+            self.periodic += 1;
+        }
+        let placeholder = self.format == Format::Pdb && f.cell.as_ref().is_some_and(|c| {
+            c.lengths().iter().all(|&l| format!("{l:.3}") == "1.000")
+                && c.angles().iter().all(|&g| format!("{g:.2}") == "90.00")
+        });
+        if placeholder {
+            self.placeholder += 1;
+        }
+        if f.pbc != [true; 3] && f.cell.is_some() && !placeholder {
+            self.partial += 1;
+            self.partial_pbc.get_or_insert(f.pbc);
+        }
+        if self.format == Format::LammpsDump {
+            for l in f.atoms()
+                .filter_map(|a| a.label.filter(|l| *l != a.element && crate::writers::dump_name(a) == a.element))
+            {
+                if !self.seen.contains(l) {
+                    self.seen.insert(l.to_string());
+                    self.lost.push(l.to_string());
+                }
+            }
+        }
+    }
+
+    fn finish(self) -> Vec<Notice> {
+        let (format, n) = (self.format, self.n);
+        // A LAMMPS box is right-handed by construction (a along x, b in the xy plane, lz > 0):
+        // a left-handed cell goes in as its mirror image, the same lengths and angles, with the
+        // atoms through fractional coordinates. Harmless for a bulk, not for a chiral structure;
+        // ASE does the same silently (review 2026-11-10 B3-2, user: warn). CIF and PDB store
+        // lengths and angles only, read back as a right-handed cell: the same mirror image
+        // (review 2026-11-22 D3-2)
+        let mut warnings = Vec::new();
+        let right_handed = match format {
+            Format::LammpsDump | Format::LammpsData => Some("a LAMMPS box is right-handed".to_string()),
+            Format::Cif | Format::Pdb => Some(format!(
+                "{} stores the cell as lengths and angles, which read back right-handed", format.name())),
+            _ => None,
+        };
+        if let Some(why) = right_handed
+            && self.left > 0 {
+            warnings.push(Notice::warning(None, format!(
+                "{} of {n} frames have a left-handed cell; {why}, \
+                 so those frames are written as their mirror image", self.left)));
+        }
+        // Each note below ends with `; write extxyz ...`: `dataset collect --type inspect`
+        // (ferro-cli cmd/dataset/inspect.rs) cuts its notes there, as its formats are fixed
+        // XYZ is the one written format without a cell: a supercell or a slab written to it
+        // loses the periodicity it was built for (review 2026-11-13, doubtful item turned fix)
+        // A molecule in a box (pbc all false) loses no periodicity; POSCAR is one file per frame,
+        // so a trajectory is pointed at extxyz alone, and so is a slab, whose pbc POSCAR loses
+        if format == Format::Xyz && self.periodic > 0 {
+            let (what, keep) = match n {
+                1 if self.first_pbc == [true; 3] => ("the cell is".to_string(), "extxyz or POSCAR"),
                 1 => ("the cell is".to_string(), "extxyz"),
-                n => (format!("the cells of {periodic} of {n} frames are"), "extxyz"),
+                n => (format!("the cells of {} of {n} frames are", self.periodic), "extxyz"),
             };
             warnings.push(Notice::note(None, format!(
                 "XYZ stores no cell: {what} dropped; write {keep} to keep it")));
         }
-    }
-    // These store a cell but no pbc, and read back periodic along all three axes: a slab
-    // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3).
-    // A PDB cell written as `CRYST1 1 1 1 90 90 90` reads back as the placeholder for no cell
-    // (readers/pdb.rs), not as periodic: it gets a note of its own, whatever the pbc, as the
-    // whole cell is lost (a molecule in a box loses its box). extxyz alone is suggested, since a dump with forces or velocities
-    // also needs its units
-    if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
-        let placeholder = |f: &Frame| format == Format::Pdb && f.cell.as_ref().is_some_and(|c| {
-            c.lengths().iter().all(|&l| format!("{l:.3}") == "1.000")
-                && c.angles().iter().all(|&g| format!("{g:.2}") == "90.00")
-        });
-        let lost = traj.frames.iter().filter(|f| placeholder(f)).count();
-        if lost > 0 {
-            let what = match traj.n_frames() {
-                1 => "the cell is 1 x 1 x 1 cubic".to_string(),
-                n => format!("{lost} of {n} frames have a 1 x 1 x 1 cubic cell"),
-            };
-            warnings.push(Notice::note(None, format!(
-                "{what}, written as CRYST1 1 1 1 90 90 90, \
-                 which PDB reads back as the placeholder for no cell; write extxyz to keep it")));
-        }
-        let partial: Vec<&Frame> = traj.frames.iter()
-            .filter(|f| f.pbc != [true; 3] && f.cell.is_some() && !placeholder(f))
-            .collect();
-        if let Some(first) = partial.first() {
-            let pbc = first.pbc.map(|p| if p { "T" } else { "F" }).join(" ");
-            let what = match traj.n_frames() {
-                1 => format!("pbc = {pbc} reads"),
-                n => format!("{} of {n} frames (the first with pbc = {pbc}) read", partial.len()),
-            };
-            warnings.push(Notice::note(None, format!(
-                "{} stores no pbc: {what} back as periodic along all three axes; \
-                 write extxyz to keep it", format.name())));
-        }
-    }
-    // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
-    // `O1`) is written as its element and lost, which the manual promises to say (review
-    // 2026-11-22 D3-4). A CIF can name dozens of sites: the first few met are named, the rest
-    // counted
-    if format == Format::LammpsDump {
-        // The Vec keeps the order met, the set answers membership: a Vec search per atom is
-        // labels x atoms x frames comparisons on a long trajectory
-        let mut lost: Vec<&str> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for l in traj.frames.iter()
-            .flat_map(|f| f.atoms())
-            .filter_map(|a| a.label.filter(|l| *l != a.element && crate::writers::dump_name(a) == a.element))
-        {
-            if seen.insert(l) {
-                lost.push(l);
+        // These store a cell but no pbc, and read back periodic along all three axes: a slab
+        // (T T F) or a molecule in a box loses its pbc as XYZ loses the cell (review 2026-11-22 D3-3).
+        // A PDB cell written as `CRYST1 1 1 1 90 90 90` reads back as the placeholder for no cell
+        // (readers/pdb.rs), not as periodic: it gets a note of its own, whatever the pbc, as the
+        // whole cell is lost (a molecule in a box loses its box). extxyz alone is suggested, since a dump with forces or velocities
+        // also needs its units
+        if matches!(format, Format::Poscar | Format::Cif | Format::Pdb | Format::LammpsData) {
+            if self.placeholder > 0 {
+                let what = match n {
+                    1 => "the cell is 1 x 1 x 1 cubic".to_string(),
+                    n => format!("{} of {n} frames have a 1 x 1 x 1 cubic cell", self.placeholder),
+                };
+                warnings.push(Notice::note(None, format!(
+                    "{what}, written as CRYST1 1 1 1 90 90 90, \
+                     which PDB reads back as the placeholder for no cell; write extxyz to keep it")));
+            }
+            if let Some(pbc) = self.partial_pbc {
+                let pbc = pbc.map(|p| if p { "T" } else { "F" }).join(" ");
+                let what = match n {
+                    1 => format!("pbc = {pbc} reads"),
+                    n => format!("{} of {n} frames (the first with pbc = {pbc}) read", self.partial),
+                };
+                warnings.push(Notice::note(None, format!(
+                    "{} stores no pbc: {what} back as periodic along all three axes; \
+                     write extxyz to keep it", format.name())));
             }
         }
-        if !lost.is_empty() {
+        // A dump folds only `<element>_<suffix>` labels into its one name column; any other (a CIF
+        // `O1`) is written as its element and lost, which the manual promises to say (review
+        // 2026-11-22 D3-4). A CIF can name dozens of sites: the first few met are named, the rest
+        // counted
+        if !self.lost.is_empty() {
             const SHOWN: usize = 5;
-            let names: Vec<&str> = lost.iter().copied().take(SHOWN).collect();
-            let more = match lost.len().saturating_sub(SHOWN) {
+            let names: Vec<&str> = self.lost.iter().map(String::as_str).take(SHOWN).collect();
+            let more = match self.lost.len().saturating_sub(SHOWN) {
                 0 => String::new(),
                 n => format!(" and {n} more"),
             };
             warnings.push(Notice::note(None, format!(
                 "{} site label(s) not of the form <element>_<suffix> ({}{more}): the dump's one name \
                  column holds their element and the labels are dropped; write extxyz to keep them",
-                lost.len(), names.join(", "))));
+                self.lost.len(), names.join(", "))));
+        }
+        warnings
+    }
+}
+
+/// A multi-frame file written one frame at a time, for a caller that cannot hold the
+/// trajectory (`ferro net --export-traj`, review 2026-12-10 F8-1): [`Self::see`] every frame,
+/// then [`Self::open`] and hand [`FrameWriter::write`] the same frames in the same order. The
+/// refusals, in their order, the notes and the file are those of [`write_numbered`] on the
+/// whole trajectory, the refusals decided before the file is created; the writers of the two
+/// formats are themselves these two passes. LAMMPS dump and extxyz only.
+pub struct WritePlan {
+    kind: PlanKind,
+    notes: WriteNotes,
+}
+
+enum PlanKind {
+    Dump(crate::writers::lammps_dump::DumpPlan),
+    Extxyz(crate::writers::extxyz::ExtxyzPlan),
+}
+
+impl WritePlan {
+    pub fn new(format: Format, opts: &WriteOptions) -> Result<Self> {
+        let kind = match format {
+            Format::LammpsDump => PlanKind::Dump(crate::writers::lammps_dump::DumpPlan::new(opts.units, opts.drop_partial)),
+            Format::Extxyz => PlanKind::Extxyz(crate::writers::extxyz::ExtxyzPlan::new(StressKey::Stress, opts.drop_partial)),
+            other => bail!("{} is not written frame by frame", other.name()),
+        };
+        Ok(WritePlan { kind, notes: WriteNotes::new(format) })
+    }
+
+    /// The next frame, first pass
+    pub fn see(&mut self, frame: &Frame) {
+        self.notes.see(frame);
+        match &mut self.kind {
+            PlanKind::Dump(p) => p.see(frame),
+            PlanKind::Extxyz(p) => p.see(frame),
         }
     }
-    warnings
+
+    /// The first refusal, or `path` created for the frames seen
+    pub fn open(self, path: &Path) -> Result<FrameWriter> {
+        if self.notes.n == 0 {
+            bail!("cannot write an empty trajectory");
+        }
+        let kind = match self.kind {
+            PlanKind::Dump(p) => WriterKind::Dump(p.open(path)?),
+            PlanKind::Extxyz(p) => WriterKind::Extxyz(p.open(path)?),
+        };
+        let seen = self.notes.n;
+        Ok(FrameWriter { kind, path: path.to_path_buf(), warnings: self.notes.finish(), seen, written: 0 })
+    }
+}
+
+/// The second pass of a [`WritePlan`]: it takes the frames the plan saw, all of them, in the
+/// same order, and checks none of them again (a frame the plan did not see may fail where the
+/// whole write would have refused it before creating the file). A frame more or fewer is an error.
+pub struct FrameWriter {
+    kind: WriterKind,
+    path: PathBuf,
+    warnings: Vec<Notice>,
+    /// Frames the plan saw, and written so far
+    seen: usize,
+    written: usize,
+}
+
+enum WriterKind {
+    Dump(crate::writers::lammps_dump::DumpWriter),
+    Extxyz(crate::writers::extxyz::ExtxyzWriter),
+}
+
+impl FrameWriter {
+    /// The next frame the plan saw
+    pub fn write(&mut self, frame: &Frame) -> Result<()> {
+        if self.written == self.seen {
+            bail!("{}: a frame more than the {} the writer saw before the file was created", self.path.display(), self.seen);
+        }
+        self.written += 1;
+        match &mut self.kind {
+            WriterKind::Dump(w) => w.write(frame),
+            WriterKind::Extxyz(w) => w.write(frame),
+        }
+    }
+
+    /// The file and the notes, as [`write_numbered`] reports them
+    pub fn finish(self) -> Result<WriteReport> {
+        if self.written < self.seen {
+            bail!("{}: {} of the {} frames seen were written", self.path.display(), self.written, self.seen);
+        }
+        match self.kind {
+            WriterKind::Dump(w) => w.finish()?,
+            WriterKind::Extxyz(w) => w.finish()?,
+        }
+        Ok(WriteReport { files: vec![self.path], warnings: self.warnings })
+    }
 }
 
 /// The files [`write_numbered`] writes frames numbered `numbers` to: `path` itself when
@@ -1468,5 +1607,104 @@ mod tests {
         }
         let as_chgcar = crate::testutil::write_tmp("ferro_grid_dispatch_AECCAR0", &text);
         assert_eq!(read_charge_grid(&as_chgcar).unwrap().1.shape, [8, 8, 8]);
+    }
+
+    /// Three frames for the frame-by-frame writer: a label a dump folds (`Fe_2`) and one it
+    /// drops (`Fe1`), a left-handed cell in frame 1, velocities in frame 2 and, with `bad`, a
+    /// partial charge column in frame 2 besides
+    fn plan_traj(bad: bool) -> Trajectory {
+        let mut traj = Trajectory::new();
+        for k in 0..3 {
+            let mut f = crate::testutil::bcc_fe();
+            f.sites_mut()[0].label = Some("Fe_2".into());
+            f.sites_mut()[1].label = Some("Fe1".into());
+            if k == 1 {
+                let c = f.cell.as_mut().unwrap();
+                c.matrix = -c.matrix;
+            }
+            if k == 2 {
+                f.set_velocities(Some(vec![Vector3::new(0.01, 0.0, 0.0); f.n_atoms()])).unwrap();
+                if bad {
+                    let mut atoms: Vec<Atom> = f.atoms().map(|a| a.to_atom()).collect();
+                    atoms[0].charge = Some(0.5);
+                    let v = f.velocities().map(<[_]>::to_vec);
+                    f.set_atoms(atoms);
+                    f.set_velocities(v).unwrap();
+                }
+            }
+            traj.add_frame(f);
+        }
+        traj
+    }
+
+    /// WritePlan + FrameWriter on the frames of `traj`, as ferro net writes them
+    fn write_by_frame(traj: &Trajectory, path: &Path, format: Format, opts: &WriteOptions) -> Result<WriteReport> {
+        let mut plan = WritePlan::new(format, opts)?;
+        traj.frames.iter().for_each(|f| plan.see(f));
+        let mut w = plan.open(path)?;
+        for f in &traj.frames {
+            w.write(f)?;
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn test_write_plan_gives_the_file_and_notes_of_the_whole_write() {
+        let traj = plan_traj(false);
+        for (format, units) in [(Format::LammpsDump, Some(LammpsUnits::Metal)), (Format::Extxyz, None)] {
+            let opts = WriteOptions { units, drop_partial: false };
+            let whole = crate::testutil::tmp_path(&format!("plan_whole.{}", format.extensions()[0]));
+            let by_frame = crate::testutil::tmp_path(&format!("plan_frame.{}", format.extensions()[0]));
+            let want = write_numbered(&traj, &whole, format, &opts, None).unwrap();
+            let got = write_by_frame(&traj, &by_frame, format, &opts).unwrap();
+            assert_eq!(std::fs::read(&whole).unwrap(), std::fs::read(&by_frame).unwrap(), "{format:?}");
+            assert_eq!(format!("{:?}", got.warnings), format!("{:?}", want.warnings), "{format:?}");
+            assert_eq!(got.files, vec![by_frame]);
+            if format == Format::LammpsDump {
+                // The left-handed frame and the dropped label are both noted
+                assert_eq!(want.warnings.len(), 2, "{:?}", want.warnings);
+            }
+        }
+    }
+
+    #[test]
+    fn test_write_plan_refuses_as_the_whole_write_and_leaves_no_file() {
+        // Velocities without units (any frame) are refused before the partial charges of frame
+        // 2, by both; with units, the charges
+        let bad = plan_traj(true);
+        for units in [None, Some(LammpsUnits::Real)] {
+            let opts = WriteOptions { units, drop_partial: false };
+            let whole = crate::testutil::tmp_path("plan_refused_whole.lammpstrj");
+            let by_frame = crate::testutil::tmp_path("plan_refused_frame.lammpstrj");
+            let want = format!("{:#}", write_numbered(&bad, &whole, Format::LammpsDump, &opts, None).unwrap_err());
+            let got = format!("{:#}", write_by_frame(&bad, &by_frame, Format::LammpsDump, &opts).unwrap_err());
+            assert_eq!(got.replace("plan_refused_frame", "plan_refused_whole"), want);
+            assert!(!by_frame.exists(), "{units:?}: a refusal leaves no file");
+        }
+        let empty = crate::testutil::tmp_path("plan_empty.extxyz");
+        let err = write_by_frame(&Trajectory::new(), &empty, Format::Extxyz, &WriteOptions::default()).unwrap_err();
+        assert_eq!(err.to_string(), "cannot write an empty trajectory");
+        assert!(WritePlan::new(Format::Cif, &WriteOptions::default()).is_err(), "CIF is one file per frame");
+    }
+
+    /// FrameWriter takes the frames its plan saw: one more or one fewer is an error
+    #[test]
+    fn test_frame_writer_takes_as_many_frames_as_seen() {
+        let traj = plan_traj(false);
+        let path = crate::testutil::tmp_path("plan_count.extxyz");
+        let open = || {
+            let mut plan = WritePlan::new(Format::Extxyz, &WriteOptions::default()).unwrap();
+            traj.frames.iter().for_each(|f| plan.see(f));
+            plan.open(&path).unwrap()
+        };
+        let mut w = open();
+        w.write(&traj.frames[0]).unwrap();
+        w.write(&traj.frames[1]).unwrap();
+        let err = w.finish().unwrap_err().to_string();
+        assert!(err.ends_with("2 of the 3 frames seen were written"), "{err}");
+        let mut w = open();
+        traj.frames.iter().for_each(|f| w.write(f).unwrap());
+        let err = w.write(&traj.frames[0]).unwrap_err().to_string();
+        assert!(err.contains("a frame more than the 3 the writer saw"), "{err}");
     }
 }

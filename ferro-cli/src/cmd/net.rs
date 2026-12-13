@@ -18,13 +18,13 @@ use anyhow::{anyhow, bail, Result};
 use clap::{Args, ValueEnum};
 use ferro_analysis::{shell_cutoffs, GrResult, ShellCutoff, SHELL_GR_PARAMS};
 use ferro_analysis::{AtomType, NetworkAccumulator, NetworkResult, TypeParams};
-use ferro_core::{Frame, Trajectory};
+use ferro_core::Frame;
 use std::ffi::OsString;
 use std::path::Path;
-use ferro_io::{write_numbered, Format, LammpsUnits, WriteOptions};
+use ferro_io::{Format, LammpsUnits, WriteOptions, WritePlan};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::args::common::CommonArgs;
+use crate::args::common::{CommonArgs, Frames};
 use crate::batch::{self, Summary};
 use crate::cmd::traj::gr_of;
 
@@ -116,23 +116,30 @@ pub fn run(cmd: &NetCmd, pair_args: &[String]) -> Result<usize> {
             })?;
             resolve_auto(&params, &auto, &gr, present.as_deref().expect("gr_of saw frame 0"), &inp.path)?
         };
-        // One classification feeds both the statistics and the labelled trajectory; each
-        // frame is labelled as its types arrive (review 2026-12-10 F5-1). The labelled frames
-        // are still held until they are written
+        // One classification feeds both the statistics and the labelled trajectory (review
+        // 2026-12-10 F5-1). Each frame's types are kept as numbers and its labelled frame is seen
+        // by the writer's first pass; the file is written once the statistics succeed, reading
+        // the input again: the labelled frames held until then took 327 MB for 5003 atoms x 400
+        // frames (review 2026-12-10 F8-1)
         let mut acc = NetworkAccumulator::new(&params)?;
-        let mut labelled_frames = Vec::new();
-        let metadata = frames.chunks(|chunk| {
+        let mut export = match cmd.export_traj {
+            Some(fmt) => Some((fmt, export_plan(fmt, cmd.common.read.units)?, TypeIds::default())),
+            None => None,
+        };
+        frames.chunks(|chunk| {
             if present.is_none() {
                 present = Some(say_absent(&chunk[0], &named, &inp.path));
             }
-            Ok(acc.push(chunk, |frame, types| if cmd.export_traj.is_some() {
-                labelled_frames.push(labelled(frame, types));
+            Ok(acc.push(chunk, |frame, types| if let Some((_, plan, ids)) = &mut export {
+                let frame = labelled(frame, types);
+                ids.push(&frame);
+                plan.see(&frame);
             })?)
         })?;
         let result = acc.finish()?;
-        if let Some(fmt) = cmd.export_traj {
-            let labelled_traj = Trajectory { frames: labelled_frames, metadata };
-            export_labelled(&labelled_traj, &inp.label, out, fmt, cmd.common.read.units)?;
+        if let Some((fmt, plan, ids)) = export {
+            let path = out.join(&batch::product_name(&["network", "types", &inp.label], out.suffix.as_deref(), fmt.ext()));
+            write_relabelled(plan, &path, &ids, &mut frames)?;
         }
         Ok((result, shells))
     })?;
@@ -290,22 +297,96 @@ fn labelled(frame: &Frame, types: Vec<AtomType>) -> Frame {
 /// The labels live in `Atom::label` throughout; the LAMMPS dump writer folds the
 /// `<element>_<suffix>` ones into its element column (`dump_name`), on every write path,
 /// and names in a note the labels it has to drop.
+///
+/// Frame by frame: `plan` has seen every labelled frame, and `frames` hands each to the
+/// writer again, in order. A failure on the way removes the part written.
 fn export_labelled(
-    out_traj: &Trajectory,
-    label: &str,
-    out: &batch::Output,
-    fmt: ExportFormat,
-    units: Option<LammpsUnits>,
+    plan: WritePlan,
+    path: &Path,
+    frames: impl FnOnce(&mut dyn FnMut(&Frame) -> Result<()>) -> Result<()>,
 ) -> Result<()> {
-    let path = out.join(&batch::product_name(&["network", "types", label], out.suffix.as_deref(), fmt.ext()));
-    // As convert: the --units the input was read with; without one, frames with velocities or
-    // forces are refused by the writer. Both formats are multi-frame: one file, no numbers
-    crate::outpath::claim(&path);
-    let report = write_numbered(out_traj, &path, fmt.format(), &WriteOptions { units, drop_partial: false }, None)?;
+    crate::outpath::claim(path);
+    let mut writer = plan.open(path)?;
+    let written = frames(&mut |frame| writer.write(frame));
+    let report = written.and_then(|()| writer.finish());
+    let report = match report {
+        Ok(report) => report,
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            return Err(e);
+        }
+    };
     // The dump writer names the labels it drops (review of 634b50e: net counted them a second time)
-    crate::report::notices(&path, &report.warnings);
+    crate::report::notices(path, &report.warnings);
     outln!("        traj -> {}", path.display());
     Ok(())
+}
+
+/// The second pass of the export: the input read again, each frame given the labels `ids`
+/// kept for it, written through `plan` ([`export_labelled`]).
+fn write_relabelled(plan: WritePlan, path: &Path, ids: &TypeIds, frames: &mut Frames) -> Result<()> {
+    let n = ids.frames.len();
+    let mut k = 0;
+    export_labelled(plan, path, |write| {
+        // A run still writing the input appends frames between the two reads: those past the
+        // frames classified are left out, as the single read never saw them (`--last-n` skips
+        // the count of the first read again)
+        frames.chunks(|chunk| chunk.iter().take(n - k).try_for_each(|frame| {
+            k += 1;
+            write(&ids.relabel(k - 1, frame)?)
+        }))?;
+        if k < n {
+            bail!("the input gave {k} frames when read again to write them, {n} when classified: it changed in between");
+        }
+        Ok(())
+    })
+}
+
+/// The writer's first pass for `fmt`. As convert: the --units the input was read with; without
+/// one, frames with velocities or forces are refused by the writer. Both formats are multi-frame:
+/// one file, no numbers
+fn export_plan(fmt: ExportFormat, units: Option<LammpsUnits>) -> Result<WritePlan> {
+    WritePlan::new(fmt.format(), &WriteOptions { units, drop_partial: false })
+}
+
+/// Every frame's network types as numbers into one table of labels: 2 bytes an atom, where the
+/// labelled frames held whole took the frames over again (review 2026-12-10 F8-1).
+#[derive(Default)]
+struct TypeIds {
+    names: Vec<String>,
+    number: std::collections::HashMap<String, u16>,
+    frames: Vec<Vec<u16>>,
+    /// Every frame's step, to tell the input read again is the one classified
+    steps: Vec<Option<i64>>,
+}
+
+impl TypeIds {
+    /// The labels of the next frame, [`labelled`]
+    fn push(&mut self, frame: &Frame) {
+        let ids = frame.atoms().map(|a| {
+            let label = a.label.expect("labelled gives every atom a label");
+            *self.number.entry(label.to_string()).or_insert_with(|| {
+                self.names.push(label.to_string());
+                u16::try_from(self.names.len() - 1).expect("fewer than 65536 network types")
+            })
+        }).collect();
+        self.frames.push(ids);
+        self.steps.push(frame.step);
+    }
+
+    /// Frame `k` of the input read again, one of the frames pushed, with the labels pushed
+    /// for it; an error when it is not the frame classified (its step or atom count differs)
+    fn relabel(&self, k: usize, frame: &Frame) -> Result<Frame> {
+        let changed = |what: String| anyhow!("frame {k} of the input changed since it was classified: {what}");
+        if frame.step != self.steps[k] {
+            let step = |s: Option<i64>| s.map_or_else(|| "none".to_string(), |s| s.to_string());
+            return Err(changed(format!("step {}, was {}", step(frame.step), step(self.steps[k]))));
+        }
+        let mut out = frame.clone();
+        out.set_labels(self.frames[k].iter().map(|&i| self.names[usize::from(i)].clone()).collect())
+            .map_err(|e| changed(e.to_string()))?;
+        Ok(out)
+    }
 }
 
 // ─── Pair 参数解析 ────────────────────────────────────────────────────────────
@@ -529,6 +610,7 @@ fn parse_pairs(pair_args: &[String]) -> Result<BTreeMap<(String, String), Option
 mod tests {
     use super::*;
     use ferro_analysis::{calc_gr, calc_network, calc_network_typed};
+    use ferro_core::Trajectory;
 
     fn args(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
@@ -715,17 +797,84 @@ mod tests {
         out.prepare().unwrap();
         let mut frames = Vec::new();
         calc_network_typed(&traj, &p, |frame, types| frames.push(labelled(frame, types))).unwrap();
-        let traj = Trajectory { frames, metadata: traj.metadata.clone() };
-
-        export_labelled(&traj, "box", &out, ExportFormat::Lammpstrj, Some(LammpsUnits::Metal)).unwrap();
         let path = dir.join("network_types_box.lammpstrj");
+        // The two passes run_net makes: the plan sees every labelled frame, then they are written
+        let export = |units| {
+            let mut plan = export_plan(ExportFormat::Lammpstrj, units)?;
+            frames.iter().for_each(|f| plan.see(f));
+            export_labelled(plan, &path, |write| frames.iter().try_for_each(write))
+        };
+        export(Some(LammpsUnits::Metal)).unwrap();
         let opts = ferro_io::ReadOptions { units: Some(LammpsUnits::Metal), ..Default::default() };
         let back = ferro_io::read_as(&path, ferro_io::Format::LammpsDump, &opts).unwrap().0;
         let got = back.frames[0].velocities().unwrap()[0];
         assert!((got - v).norm() < 1e-12, "按 metal 写出再按 metal 读回应不变，得到 {got:?}");
 
-        let err = export_labelled(&traj, "box", &out, ExportFormat::Lammpstrj, None).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        let err = export(None).unwrap_err();
+        assert!(!path.exists(), "a refusal leaves no file");
         assert!(format!("{err:#}").contains("--units"), "没给 --units 且有速度应报错：{err:#}");
+    }
+
+    /// The export's second read is checked against the first: frames a run appends in between
+    /// are left out; fewer frames, another step or other elements are an error that leaves no
+    /// file, not a short file or a panic (review of d64334c)
+    #[test]
+    fn test_export_reads_the_classified_frames_again_or_fails() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            common: CommonArgs,
+        }
+        let dir = std::env::temp_dir().join(format!("ferro_net_reread_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = dir.join("in.lammpstrj");
+        let out = dir.join("types.lammpstrj");
+        let dump = |steps: &[i64], element_of_atom_1: &str| {
+            let mut traj = Trajectory::new();
+            for &step in steps {
+                let mut f = phosphate_box().frames.remove(0);
+                f.sites_mut()[1].element = element_of_atom_1.into();
+                f.step = Some(step);
+                traj.add_frame(f);
+            }
+            ferro_io::write_numbered(&traj, &input, Format::LammpsDump, &WriteOptions::default(), None).unwrap();
+        };
+        let common = Cli::try_parse_from(["ferro", "-i", input.to_str().unwrap()]).unwrap().common;
+        // The first pass on three frames, steps 0, 10, 20; then the input is rewritten and the
+        // second pass reads it
+        let export_after = |steps: &[i64], element: &str| {
+            dump(&[0, 10, 20], "O");
+            let mut frames = common.frames(&input);
+            let (mut plan, mut ids) = (export_plan(ExportFormat::Lammpstrj, None).unwrap(), TypeIds::default());
+            frames.chunks(|chunk| {
+                for f in chunk {
+                    let mut f = f.clone();
+                    f.set_labels(f.atoms().map(|a| format!("{}_1", a.element)).collect()).unwrap();
+                    ids.push(&f);
+                    plan.see(&f);
+                }
+                Ok(())
+            }).unwrap();
+            dump(steps, element);
+            let _ = std::fs::remove_file(&out);
+            write_relabelled(plan, &out, &ids, &mut frames)
+        };
+
+        export_after(&[0, 10, 20, 30], "O").unwrap();
+        let back = ferro_io::read_as(&out, Format::LammpsDump, &Default::default()).unwrap().0;
+        assert_eq!(back.frames.iter().map(|f| f.step).collect::<Vec<_>>(), [Some(0), Some(10), Some(20)]);
+        for (steps, element, says) in [
+            (&[0, 10][..], "O", "gave 2 frames when read again"),
+            (&[0, 10, 30][..], "O", "frame 2 of the input changed since it was classified: step 30, was 20"),
+            (&[0, 10, 20][..], "Ar", "atom name Ar is in no frame the writer saw"),
+        ] {
+            let err = format!("{:#}", export_after(steps, element).unwrap_err());
+            assert!(err.contains(says), "{steps:?} {element}: {err}");
+            assert!(!out.exists(), "{steps:?} {element}: a failed export leaves no file");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

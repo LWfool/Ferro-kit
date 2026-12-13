@@ -14,7 +14,7 @@ const SAME_MASS_TOL: f64 = 1e-6;
 
 pub use format::{
     is_deepmd_system, read, read_as, read_each, read_charge_grid, ReadEach, write, write_numbered, numbered_paths, Format, ReadOptionMisfit, ReadOptions, ReadReport,
-    WriteOptions, WriteReport,
+    FrameWriter, WriteOptions, WritePlan, WriteReport,
 };
 
 pub use notice::{Level, Notice};

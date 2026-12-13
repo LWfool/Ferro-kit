@@ -85,20 +85,68 @@ pub fn write_extxyz_with(
     stress_key: StressKey,
     drop_partial: bool,
 ) -> Result<()> {
-    let path_ = path.display();
-    // What each frame writes is decided for every frame before the file is created, so a
-    // refusal leaves no half-written file
-    let columns: Vec<Columns> = trajectory.frames.iter().enumerate()
-        .map(|(fi, frame)| frame_columns(frame, fi, stress_key, drop_partial))
-        .collect::<Result<_>>()?;
-    let file = File::create(path).with_context(|| format!("cannot create {path_}"))?;
-    let mut w = BufWriter::new(file);
+    let mut plan = ExtxyzPlan::new(stress_key, drop_partial);
+    for frame in &trajectory.frames {
+        plan.see(frame);
+    }
+    let mut w = plan.open(path)?;
+    for frame in &trajectory.frames {
+        w.write(frame)?;
+    }
+    w.finish()
+}
 
-    // Nine numbers in row-major order, the one place the layout is decided (array_order.rs)
-    let nine = |m: &Matrix3<f64>| matrix3_row_major(m).map(|v| Num(v).to_string()).join(" ");
-    for (frame, &Columns { masses: has_mass, charges: has_charge, magmoms: has_magmom, stress })
-        in trajectory.frames.iter().zip(&columns)
-    {
+/// The extxyz writer's first pass: what each frame writes is decided for every frame before
+/// the file is created, so a refusal leaves no half-written file; the first frame refused is
+/// reported.
+pub(crate) struct ExtxyzPlan {
+    stress_key: StressKey,
+    drop_partial: bool,
+    /// Frames seen
+    n: usize,
+    refused: Option<anyhow::Error>,
+}
+
+impl ExtxyzPlan {
+    pub(crate) fn new(stress_key: StressKey, drop_partial: bool) -> Self {
+        ExtxyzPlan { stress_key, drop_partial, n: 0, refused: None }
+    }
+
+    pub(crate) fn see(&mut self, frame: &Frame) {
+        if self.refused.is_none() {
+            self.refused = frame_columns(frame, self.n, self.stress_key, self.drop_partial).err();
+        }
+        self.n += 1;
+    }
+
+    /// The first refusal, or the file created and ready for the frames seen
+    pub(crate) fn open(self, path: &Path) -> Result<ExtxyzWriter> {
+        if let Some(e) = self.refused {
+            return Err(e);
+        }
+        let file = File::create(path).with_context(|| format!("cannot create {}", path.display()))?;
+        Ok(ExtxyzWriter { w: BufWriter::new(file), stress_key: self.stress_key, drop_partial: self.drop_partial, fi: 0 })
+    }
+}
+
+/// The extxyz writer's second pass: the frames [`ExtxyzPlan`] saw, written in the same order.
+pub(crate) struct ExtxyzWriter {
+    w: BufWriter<File>,
+    stress_key: StressKey,
+    drop_partial: bool,
+    /// Frames written so far
+    fi: usize,
+}
+
+impl ExtxyzWriter {
+    pub(crate) fn write(&mut self, frame: &Frame) -> Result<()> {
+        // ExtxyzPlan refused the trajectory if any frame failed here
+        let Columns { masses: has_mass, charges: has_charge, magmoms: has_magmom, stress } =
+            frame_columns(frame, self.fi, self.stress_key, self.drop_partial)?;
+        self.fi += 1;
+        let w = &mut self.w;
+        // Nine numbers in row-major order, the one place the layout is decided (array_order.rs)
+        let nine = |m: &Matrix3<f64>| matrix3_row_major(m).map(|v| Num(v).to_string()).join(" ");
         // Line 1: atom count
         writeln!(w, "{}", frame.n_atoms())?;
 
@@ -175,10 +223,13 @@ pub fn write_extxyz_with(
             }
             writeln!(w)?;
         }
+        Ok(())
     }
 
-    w.flush()?;
-    Ok(())
+    pub(crate) fn finish(mut self) -> Result<()> {
+        self.w.flush()?;
+        Ok(())
+    }
 }
 
 /// A number as the file writes it, `{:.10}`: -0.0 and 0.0 do not differ here, but

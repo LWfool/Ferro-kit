@@ -349,6 +349,17 @@ command line alike; regenerate it rather than migrating it.
   several, are unchanged to the bit. Rust library: `ferro_analysis::TrackedFrames` (`new`, `push`,
   `finish`) collects such a trajectory; `ferro_core::Frame::check_same_atoms_as` is
   `Trajectory::check_same_atoms` for one frame. `calc_msd` and the others are unchanged.
+- `ferro net --export-traj` no longer holds the labelled frames: each frame's types are kept as
+  numbers, and once the statistics succeed the input is read again and the labelled trajectory
+  written frame by frame (same 400 frames: 362 MB → 49 MB, 44 MB without the export; 1.6 s →
+  2.0 s for the second read). The files, notes and refusals are unchanged to the bit; a refused
+  export still leaves no file. Frames a running simulation appends to the input between the two
+  reads are left out of the export, as the statistics never saw them; an input that lost frames
+  or changed in between (another step, other elements) fails the input with a message and leaves
+  no file. Rust library: `ferro_io::WritePlan` (`new`, `see`, `open`) and
+  `FrameWriter` (`write`, `finish`) write a LAMMPS dump or extxyz one frame at a time, every frame
+  seen first so the refusals and notes are those of `write_numbered`; a frame more or fewer than
+  seen is an error.
 - Building ferro (and ferro-py) needs Rust 1.100 or newer; it needed 1.89. The code is edition 2024.
 
 ### Code review fixes (2026-11-22)
