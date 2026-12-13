@@ -218,12 +218,37 @@ impl Frames<'_> {
         Ok(read.metadata)
     }
 
-    /// One read of the file, its frames handed to `each`.
-    fn read_through(&mut self, mut each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
+    /// The trajectory of a format read whole anyway (`Format::streamed` is false), `--last-n`
+    /// applied as [`CommonArgs::load`] does; for a format read frame by frame, these `Frames`
+    /// back, to be read so. Taken by value: once the trajectory is taken nothing is held, and a
+    /// later read would parse the file again (Gemini review of ee0fc76). For an
+    /// analysis that keeps a part of every frame (`TrackedFrames`): the whole trajectory is in
+    /// memory regardless, so a kept copy beside it only raised the peak above the whole read,
+    /// and handing the frames on by value freed nothing the copy could reuse (macOS malloc
+    /// keeps the arrays of a parse for their own size; Gemini review of 91b3937).
+    pub fn into_held(mut self) -> Result<std::result::Result<Trajectory, Self>> {
+        self.hold()?;
+        let Some(mut traj) = self.held.take() else { return Ok(Err(self)) };
+        if let Some(n) = self.last_n {
+            let start = traj.n_frames().saturating_sub(n);
+            traj.frames.drain(..start);
+        }
+        Ok(Ok(traj))
+    }
+
+    /// Parses a format `read_each` reads whole anyway, once, into `held` (its notices
+    /// printed by the whole read).
+    fn hold(&mut self) -> Result<()> {
         if !self.noticed && !self.read.format_in.map_or_else(|| Format::detect(self.path), Ok)?.streamed() {
             self.held = Some(read_trajectory(self.path, self.read)?);
             self.noticed = true;
         }
+        Ok(())
+    }
+
+    /// One read of the file, its frames handed to `each`.
+    fn read_through(&mut self, mut each: impl FnMut(usize, &Frame) -> Result<()>) -> Result<ReadEach> {
+        self.hold()?;
         if let Some(traj) = &self.held {
             for (k, frame) in traj.frames.iter().enumerate() {
                 each(k, frame)?;
@@ -421,6 +446,36 @@ mod tests {
                 assert_eq!(got, want, "{args:?}, pass {pass}");
             }
         }
+    }
+
+    /// Frames::into_held gives what load gives for a format read whole, before or after a
+    /// read by chunks, and nothing for a streamed one
+    #[test]
+    fn frames_into_held_is_load_for_a_whole_read_format() {
+        use clap::Parser;
+        #[derive(Parser)]
+        struct Cli {
+            #[command(flatten)]
+            common: CommonArgs,
+        }
+        let outcar = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/vasp_OUTCAR_2frames");
+        let steps_and_positions = |t: &Trajectory| t.frames.iter().map(|f| (f.step, f.positions().to_vec())).collect::<Vec<_>>();
+        for args in [vec![], vec!["--last-n", "1"], vec!["--last-n", "99"]] {
+            let common = Cli::try_parse_from([&["ferro", "-i", outcar][..], &args].concat()).unwrap().common;
+            let want = steps_and_positions(&common.load(Path::new(outcar)).unwrap());
+            let alone = common.frames(Path::new(outcar)).into_held().unwrap().ok().expect("an OUTCAR is read whole");
+            assert_eq!(steps_and_positions(&alone), want, "{args:?}");
+            let mut frames = common.frames(Path::new(outcar));
+            frames.chunks(|_| Ok(())).unwrap();
+            assert_eq!(steps_and_positions(&frames.into_held().unwrap().ok().unwrap()), want, "{args:?}, after chunks");
+        }
+        let dump = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/43Z43P15A_NPT_5.lammpstrj");
+        let common = Cli::try_parse_from(["ferro", "-i", dump]).unwrap().common;
+        // A streamed format gives the Frames back, and they read as before
+        let mut back = common.frames(Path::new(dump)).into_held().unwrap().expect_err("a dump is read frame by frame");
+        let mut n = 0;
+        back.chunks(|chunk| { n += chunk.len(); Ok(()) }).unwrap();
+        assert_eq!(n, common.load(Path::new(dump)).unwrap().n_frames());
     }
 
     /// A format read whole anyway (an OUTCAR) is parsed once: the count `--last-n` makes and

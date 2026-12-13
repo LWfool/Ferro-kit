@@ -28,9 +28,9 @@
    CLI 入口 `traj.rs::tracked`。同 400 帧（文件带速度）峰值 RSS：msd 全原子 114 → 64 MB、Zn 114 → 25 MB，
    vanhove Zn 114 → 25 MB，rotcorr P–O 128 → 64 MB，bondlife Zn–O 132 → 76 MB，vacf Zn 114 → 35 MB；
    vacf 全原子 114 → 115 MB（坐标与速度本就都存，多出第 0 帧与读入块）。时间序列本身仍随帧数线性涨。
-   **遗留**：非逐帧格式（`Format::streamed()` 为假：OUTCAR、vasprun、QE、CP2K、DeePMD…）读入期间
-   `Frames` 持有整条轨迹、`TrackedFrames` 同时收瘦轨迹，峰值高于整读，vacf 全原子时近两倍；要改须让
-   `Frames` 把持有的帧交出所有权（Gemini 审查 `91b3937` 指出）
+   非逐帧格式（`Format::streamed()` 为假：OUTCAR、vasprun、QE、CP2K、DeePMD…）整条轨迹本就在内存里，
+   `tracked` 经 `Frames::into_held` 直接整条交给分析，峰值同整读（2026-12-13；初版并存瘦轨迹，OUTCAR
+   全原子 msd 55 → 71 MB，Gemini 审查 `796c673` 前身 `91b3937` 指出；按值交出再释放无效，见 `issues.md`）
 
 ferro-py 的 `read` 仍整读，不给 Python 逐帧接口（2026-12-12 用户定）。
 

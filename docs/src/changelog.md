@@ -344,9 +344,8 @@ command line alike; regenerate it rather than migrating it.
   count. Same 400 frames, with velocities in the file: msd 114 MB → 64 MB for all atoms and 25 MB
   for `--elements Zn`, vanhove (Zn) 114 MB → 25 MB, rotcorr (P–O) 128 MB → 64 MB, bondlife (Zn–O)
   132 MB → 76 MB, vacf (Zn) 114 MB → 35 MB; vacf over all atoms stays at 115 MB. A format that is
-  read whole anyway (OUTCAR, vasprun, QE, CP2K, DeePMD…) holds the whole trajectory and the kept
-  atoms together while it is read, so its peak is higher than before, up to about twice for
-  `vacf` over all atoms. The products and messages, and which error comes first when an input has
+  read whole anyway (OUTCAR, vasprun, QE, CP2K, DeePMD…) is analysed whole, as before, with the
+  same peak: its trajectory is in memory regardless. The products and messages, and which error comes first when an input has
   several, are unchanged to the bit. Rust library: `ferro_analysis::TrackedFrames` (`new`, `push`,
   `finish`) collects such a trajectory; `ferro_core::Frame::check_same_atoms_as` is
   `Trajectory::check_same_atoms` for one frame. `calc_msd` and the others are unchanged.

@@ -429,7 +429,14 @@ fn run_sq(c: &SqCmd) -> Result<usize> {
 /// One input as a time-correlation analysis keeps it ([`TrackedFrames`]): read frame by
 /// frame, holding only the atoms of `elements` (`None` = all) and the velocities when asked
 /// (review 2026-12-10 F8-1, D2 step 3).
-fn tracked(mut frames: Frames, elements: Option<&[String]>, velocities: bool) -> Result<Trajectory> {
+///
+/// A format read whole anyway (an OUTCAR) is analysed whole, as before: its trajectory is in
+/// memory regardless, and a kept copy beside it only raised the peak.
+fn tracked(frames: Frames, elements: Option<&[String]>, velocities: bool) -> Result<Trajectory> {
+    let mut frames = match frames.into_held()? {
+        Ok(traj) => return Ok(traj),
+        Err(frames) => frames,
+    };
     let mut kept = TrackedFrames::new(elements, velocities);
     let metadata = frames.chunks(|chunk| Ok(kept.push(chunk)?))?;
     Ok(kept.finish(metadata)?)
